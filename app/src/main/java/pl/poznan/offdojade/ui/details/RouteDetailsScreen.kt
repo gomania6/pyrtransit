@@ -785,8 +785,8 @@ private fun JourneyHeaderSummary(
                 if (isOverHour) {
                     Text(
                         text = TimeFormatUtils.formatClock(busDepSec),
-                        fontSize = 27.sp,
-                        lineHeight = 29.sp,
+                        fontSize = 24.sp,
+                        lineHeight = 26.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         softWrap = false
@@ -798,9 +798,9 @@ private fun JourneyHeaderSummary(
                             isDeparted -> "-${deltaMins.coerceAtLeast(1)}"
                             else -> "$deltaMins"
                         },
-                        fontSize = if (isDeparted) 31.sp else 34.sp,
+                        fontSize = if (isDeparted) 27.sp else 30.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 36.sp,
+                        lineHeight = 32.sp,
                         color = countdownColor,
                         maxLines = 1,
                         softWrap = false,
@@ -808,8 +808,8 @@ private fun JourneyHeaderSummary(
                     )
                     Text(
                         text = s.minShort,
-                        fontSize = 12.5.sp,
-                        lineHeight = 14.sp,
+                        fontSize = 11.sp,
+                        lineHeight = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -1250,7 +1250,7 @@ private fun JakdojadeWalkOrWaitRow(
                         .padding(vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    // 1-я строка: «Идти {distance} м» или «Переход на другую платформу» | справа «{walkMins} мин»
+                    // 1-я строка: «Идти {distance} м» или «Смена платформы» | справа «{walkMins} мин»
                     if (showWalkRow) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1259,17 +1259,18 @@ private fun JakdojadeWalkOrWaitRow(
                         ) {
                             Text(
                                 text = row1Label,
-                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.5.sp,
+                                lineHeight = 15.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                maxLines = 2,
                                 modifier = Modifier.weight(1f)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(10.dp))
                             Text(
                                 text = row1DurationText,
-                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.5.sp,
+                                lineHeight = 15.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
@@ -1286,16 +1287,17 @@ private fun JakdojadeWalkOrWaitRow(
                     ) {
                         Text(
                             text = s.waitForTransferLabel,
-                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 12.5.sp,
+                            lineHeight = 15.5.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            maxLines = 2,
                             modifier = Modifier.weight(1f)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                         Text(
                             text = "$waitMins ${s.minShort}",
-                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 12.5.sp,
+                            lineHeight = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1402,17 +1404,18 @@ private fun JakdojadeWalkOrWaitRow(
             ) {
                 Text(
                     text = titleText,
-                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 2,
                     modifier = Modifier.weight(1f)
                 )
                 if (needsWalk) {
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Text(
                         text = "$walkMins ${s.minShort}",
-                        style = MaterialTheme.typography.titleSmall,
+                        fontSize = 13.sp,
+                        lineHeight = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1422,7 +1425,8 @@ private fun JakdojadeWalkOrWaitRow(
             }
             Text(
                 text = subtitleText,
-                style = MaterialTheme.typography.bodySmall,
+                fontSize = 11.5.sp,
+                lineHeight = 14.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -1522,7 +1526,8 @@ private fun JakdojadeTransitLegBlock(
                     }
                     Text(
                         text = leg.boardingStop.stopName,
-                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 14.5.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -1531,7 +1536,8 @@ private fun JakdojadeTransitLegBlock(
                 }
                 Text(
                     text = depStatusText,
-                    style = MaterialTheme.typography.labelMedium,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
                     color = depStatusColor
                 )
             }
@@ -1601,15 +1607,17 @@ private fun JakdojadeTransitLegBlock(
                         ) {
                             Text(
                                 text = leg.routeShortName,
-                                style = MaterialTheme.typography.titleSmall,
+                                fontSize = 13.sp,
+                                lineHeight = 16.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (isNightLine) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                         Text(
                             text = "→ ${leg.headsign.ifBlank { s.onRoute }}",
-                            style = MaterialTheme.typography.bodyMedium,
+                            fontSize = 13.sp,
+                            lineHeight = 16.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1617,18 +1625,20 @@ private fun JakdojadeTransitLegBlock(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = TimeFormatUtils.formatDuration(((leg.durationSec + 30) / 60).coerceAtLeast(1), s),
-                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
 
-                // Примерная частота отправлений и альтернативные линии (как на скриншоте Jakdojade)
+                // Примерная частота отправлений и альтернативные линии
                 if (insight?.approxHeadwayMinutes != null) {
                     Text(
                         text = s.approxEveryMinutes(insight.approxHeadwayMinutes),
-                        style = MaterialTheme.typography.bodySmall,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -1758,7 +1768,8 @@ private fun JakdojadeTransitLegBlock(
                             }
                             Text(
                                 text = midStop.stopName,
-                                style = MaterialTheme.typography.bodyMedium,
+                                fontSize = 12.5.sp,
+                                lineHeight = 15.5.sp,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1859,7 +1870,8 @@ private fun JakdojadeTransitLegBlock(
                     }
                     Text(
                         text = leg.alightingStop.stopName,
-                        style = MaterialTheme.typography.titleMedium,
+                        fontSize = 14.5.sp,
+                        lineHeight = 18.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,

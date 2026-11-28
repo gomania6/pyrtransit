@@ -1,6 +1,9 @@
 package pl.poznan.offdojade
 
 import android.Manifest
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -125,20 +128,24 @@ class MainActivity : ComponentActivity() {
             transitGraphRepository.ensureLoadedForToday()
             transitGraphRepository.searchStopGroups("", limit = 1)
             val settings = preferencesRepository.getAppSettings()
-            if (settings.autoUpdateSchedule) {
+            if (settings.autoUpdateSchedule && isOnUnmeteredWifi()) {
                 checkAndAutoUpdateScheduleInBackground()
             }
         }
 
-        // Фоново догружаем офлайн-граф пешеходных дорожек и адресную базу FTS5 (если их ещё нет)
+        // Фоново по Wi-Fi проверяем обновления карты (PMTiles + SHA-256), пешеходного графа и FTS5-адресов
         lifecycleScope.launch(Dispatchers.IO) {
-            mapDownloader.syncOfflineOsmPacksIfMissing(
-                onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
-                onAddressesUpdated = {
-                    offlineAddressDatabase.reloadIfPresent()
-                    addressSearchProvider.clearCache()
-                }
-            )
+            val settings = preferencesRepository.getAppSettings()
+            if (settings.autoUpdateSchedule && isOnUnmeteredWifi()) {
+                mapDownloader.syncMapAndOsmPacksIfUpdated(
+                    forceDownload = false,
+                    onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
+                    onAddressesUpdated = {
+                        offlineAddressDatabase.reloadIfPresent()
+                        addressSearchProvider.clearCache()
+                    }
+                )
+            }
         }
 
         lifecycleScope.launch {
@@ -232,6 +239,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun isOnUnmeteredWifi(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+        val active = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(active) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
     /**

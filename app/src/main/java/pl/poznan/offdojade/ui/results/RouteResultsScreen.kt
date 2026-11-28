@@ -13,6 +13,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -22,6 +23,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -97,10 +99,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -108,6 +114,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
+import pl.poznan.offdojade.R
 import pl.poznan.offdojade.data.location.GpsReadiness
 import pl.poznan.offdojade.data.realtime.DepartureStatus
 import pl.poznan.offdojade.data.realtime.DepartureStatusResolver
@@ -261,18 +268,20 @@ fun RouteResultsScreen(
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = fromLabel,
-                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 14.5.sp,
+                            lineHeight = 18.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = toLabel,
-                            style = MaterialTheme.typography.titleMedium,
+                            fontSize = 14.5.sp,
+                            lineHeight = 18.sp,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -347,7 +356,19 @@ fun RouteResultsScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        CircularProgressIndicator()
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(18.dp)
+                        ) {
+                            PyrTransitWatermark(
+                                pulsing = true,
+                                modifier = Modifier.size(164.dp)
+                            )
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(26.dp),
+                                strokeWidth = 2.6.dp
+                            )
+                        }
                     }
                 }
 
@@ -361,6 +382,13 @@ fun RouteResultsScreen(
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
+                        PyrTransitWatermark(
+                            pulsing = false,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp)
+                                .size(128.dp)
+                        )
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -502,6 +530,13 @@ fun RouteResultsScreen(
                     }
 
                     Box(modifier = Modifier.fillMaxSize()) {
+                        PyrTransitWatermark(
+                            pulsing = false,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 6.dp)
+                                .size(112.dp)
+                        )
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -751,13 +786,13 @@ private fun MinimalJourneyCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Левая колонка: крупные цифры и подпись «мин» ровно по нижней базовой линии цифр
+            // Левая колонка: компактные цифры и подпись «мин» ровно по нижней базовой линии цифр
             Column(
-                modifier = Modifier.widthIn(min = 90.dp, max = 114.dp),
+                modifier = Modifier.widthIn(min = 82.dp, max = 104.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
@@ -771,8 +806,8 @@ private fun MinimalJourneyCard(
                             isOverHour -> s.onSchedule
                             else -> s.departingCaption
                         },
-                        fontSize = 10.sp,
-                        lineHeight = 12.sp,
+                        fontSize = 9.5.sp,
+                        lineHeight = 11.5.sp,
                         color = if (isDepartingNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (isDepartingNow) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
@@ -789,8 +824,8 @@ private fun MinimalJourneyCard(
                     if (isOverHour) {
                         Text(
                             text = TimeFormatUtils.formatClock(predictedDepSec),
-                            fontSize = 27.sp,
-                            lineHeight = 29.sp,
+                            fontSize = 24.sp,
+                            lineHeight = 26.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -799,9 +834,9 @@ private fun MinimalJourneyCard(
                     } else if (isDepartingNow) {
                         Text(
                             text = "<1",
-                            fontSize = 34.sp,
+                            fontSize = 30.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 36.sp,
+                            lineHeight = 32.sp,
                             color = departingNowColor,
                             maxLines = 1,
                             softWrap = false,
@@ -809,8 +844,8 @@ private fun MinimalJourneyCard(
                         )
                         Text(
                             text = s.minShort,
-                            fontSize = 12.5.sp,
-                            lineHeight = 14.sp,
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -820,9 +855,9 @@ private fun MinimalJourneyCard(
                     } else {
                         Text(
                             text = if (isDeparted) "-${deltaMins.coerceAtLeast(1)}" else "$deltaMins",
-                            fontSize = if (isDeparted) 31.sp else 34.sp,
+                            fontSize = if (isDeparted) 27.sp else 30.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 36.sp,
+                            lineHeight = 32.sp,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false,
@@ -830,8 +865,8 @@ private fun MinimalJourneyCard(
                         )
                         Text(
                             text = s.minShort,
-                            fontSize = 12.5.sp,
-                            lineHeight = 14.sp,
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -873,7 +908,7 @@ private fun MinimalJourneyCard(
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = TimeFormatUtils.formatDuration(journey.totalDurationMinutes, s),
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false
@@ -1014,14 +1049,14 @@ private fun MinimalLineChip(
         ) {
             Text(
                 text = shortName,
-                fontSize = if (compact) 12.5.sp else 14.sp,
-                lineHeight = if (compact) 15.sp else 17.sp,
+                fontSize = if (compact) 11.5.sp else 12.5.sp,
+                lineHeight = if (compact) 14.sp else 15.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (isNightLine) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 modifier = Modifier.padding(
-                    horizontal = if (compact) 5.dp else 7.dp,
-                    vertical = if (compact) 1.5.dp else 2.dp
+                    horizontal = if (compact) 5.dp else 6.5.dp,
+                    vertical = if (compact) 1.dp else 1.5.dp
                 )
             )
         }
@@ -1055,13 +1090,46 @@ private fun CompactTimeBadge(
     ) {
         Text(
             text = text,
-            fontSize = 10.5.sp,
-            lineHeight = 13.sp,
+            fontSize = 9.5.sp,
+            lineHeight = 12.sp,
             fontWeight = FontWeight.Bold,
             color = contentColor,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.5.dp)
         )
     }
+}
+
+/**
+ * Полупрозрачный монохромный силуэт логотипа PyrTransit (картошка + геопин) без зелёного фона
+ * для состояния загрузки и водяного знака в верхней области выдачи маршрутов.
+ */
+@Composable
+private fun PyrTransitWatermark(
+    pulsing: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val alpha = if (pulsing) {
+        val transition = rememberInfiniteTransition(label = "pyrWatermarkPulse")
+        val animated by transition.animateFloat(
+            initialValue = 0.05f,
+            targetValue = 0.13f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pyrWatermarkAlpha"
+        )
+        animated
+    } else {
+        0.07f
+    }
+
+    Image(
+        painter = painterResource(id = R.drawable.ic_pyrtransit_logo),
+        contentDescription = null,
+        colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface, BlendMode.SrcIn),
+        modifier = modifier.graphicsLayer { this.alpha = alpha }
+    )
 }

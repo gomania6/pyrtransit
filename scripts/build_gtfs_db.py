@@ -17,6 +17,7 @@ import csv
 import datetime as dt
 import gzip
 import hashlib
+import heapq
 import io
 import json
 import math
@@ -60,9 +61,9 @@ RAPTOR_BUNDLE_MAGIC = 0x4F445242  # "ODRB" (OffDojade Raptor Bundle)
 RAPTOR_BUNDLE_VERSION = 1
 RAPTOR_PREBUILD_DAYS = 7
 
-FOOTPATH_MAX_METERS = 300.0
+FOOTPATH_MAX_METERS = 350.0
 RAIL_FOOTPATH_MAX_METERS = 450.0
-WALKING_SPEED_MPS = 1.2
+WALKING_SPEED_MPS = 1.25
 EARTH_RADIUS_METERS = 6_371_000.0
 CELL_LAT_DEG = 0.0045
 CELL_LON_DEG = 0.0075
@@ -299,26 +300,136 @@ def download_gtfs_zip(url: str, dest: Path) -> None:
         shutil.copyfileobj(resp, out, length=64 * 1024)
 
 
-def generate_footpaths(stops: list[tuple[str, float, float]], existing: set[tuple[str, str]]) -> list[tuple[str, str, int, int, int]]:
+class PtwgPedestrianGraph:
+    """Лёгкий ридер бинарного пешеходного графа OSM (`PTWG` v1) для предрасчёта footpaths в Python."""
+
+    def __init__(self, path: Path) -> None:
+        raw = gzip.open(path, "rb").read() if path.name.endswith(".gz") else path.read_bytes()
+        if len(raw) < 40 or raw[:4] != b"PTWG":
+            raise ValueError(f"Invalid PTWG header in {path}")
+        (
+            version,
+            self.node_count,
+            self.edge_count,
+            _flags,
+            self.min_lat_e6,
+            self.min_lon_e6,
+            self.cell_size_e6,
+            self.grid_rows,
+            self.grid_cols,
+        ) = struct.unpack_from("<IIIIiiiII", raw, 4)
+        if version != 1:
+            raise ValueError(f"Unsupported PTWG version: {version}")
+        off = 40
+        n = self.node_count
+        e = self.edge_count
+        total_cells = self.grid_rows * self.grid_cols
+        self.lat_e6 = struct.unpack_from(f"<{n}i", raw, off); off += 4 * n
+        self.lon_e6 = struct.unpack_from(f"<{n}i", raw, off); off += 4 * n
+        self.adj_offsets = struct.unpack_from(f"<{n + 1}I", raw, off); off += 4 * (n + 1)
+        self.edge_to = struct.unpack_from(f"<{e}I", raw, off); off += 4 * e
+        self.edge_dist = struct.unpack_from(f"<{e}H", raw, off); off += 2 * e
+        self.cell_offsets = struct.unpack_from(f"<{total_cells + 1}I", raw, off); off += 4 * (total_cells + 1)
+        self.cell_node_ids = struct.unpack_from(f"<{n}I", raw, off)
+
+    def find_nearest_node(self, lat: float, lon: float, max_radius_m: float = 200.0) -> tuple[int, float] | None:
+        t_lat = round(lat * 1_000_000)
+        t_lon = round(lon * 1_000_000)
+        cr = max(0, min(self.grid_rows - 1, (t_lat - self.min_lat_e6) // self.cell_size_e6))
+        cc = max(0, min(self.grid_cols - 1, (t_lon - self.min_lon_e6) // self.cell_size_e6))
+        best_node = -1
+        best_d = max_radius_m + 1e-6
+        for r in range(max(0, cr - 1), min(self.grid_rows, cr + 2)):
+            for c in range(max(0, cc - 1), min(self.grid_cols, cc + 2)):
+                ci = r * self.grid_cols + c
+                for idx in range(self.cell_offsets[ci], self.cell_offsets[ci + 1]):
+                    nid = self.cell_node_ids[idx]
+                    d = haversine_meters(lat, lon, self.lat_e6[nid] / 1e6, self.lon_e6[nid] / 1e6)
+                    if d < best_d:
+                        best_d = d
+                        best_node = nid
+        return (best_node, best_d) if best_node != -1 else None
+
+    def shortest_walk_meters(
+        self,
+        start_snap: tuple[int, float],
+        goal_snap: tuple[int, float],
+        straight_m: float,
+    ) -> int | None:
+        s_node, s_snap_d = start_snap
+        g_node, g_snap_d = goal_snap
+        if s_node == g_node:
+            return max(1, round(max(straight_m, s_snap_d + g_snap_d)))
+        g_lat = self.lat_e6[g_node] / 1e6
+        g_lon = self.lon_e6[g_node] / 1e6
+        m_lon = 111_412.84 * math.cos(math.radians(g_lat))
+        max_graph_d = straight_m * 2.8 + 250.0
+
+        g_score = {s_node: 0.0}
+        heap: list[tuple[float, int]] = [(straight_m, s_node)]
+        expanded = 0
+        while heap and expanded < 2500:
+            curr_f, u = heapq.heappop(heap)
+            curr_g = g_score.get(u, 1e18)
+            if u == g_node:
+                return max(1, round(s_snap_d + curr_g + g_snap_d))
+            if curr_f > curr_g + max_graph_d:
+                continue
+            expanded += 1
+            for e in range(self.adj_offsets[u], self.adj_offsets[u + 1]):
+                v = self.edge_to[e]
+                ng = curr_g + self.edge_dist[e]
+                if ng > max_graph_d:
+                    continue
+                if ng + 0.01 < g_score.get(v, 1e18):
+                    g_score[v] = ng
+                    dy = (g_lat - self.lat_e6[v] / 1e6) * 111_132.92
+                    dx = (g_lon - self.lon_e6[v] / 1e6) * m_lon
+                    heapq.heappush(heap, (ng + math.hypot(dx, dy), v))
+        return None
+
+
+def generate_footpaths(
+    stops: list[tuple[str, float, float]],
+    existing: set[tuple[str, str]],
+    pedestrian_graph: PtwgPedestrianGraph | None = None,
+) -> list[tuple[str, str, int, int, int]]:
     grid: dict[tuple[int, int], list[tuple[str, float, float]]] = defaultdict(list)
+    stop_snaps: dict[str, tuple[int, float] | None] = {}
     for stop_id, lat, lon in stops:
         grid[(math.floor(lat / CELL_LAT_DEG), math.floor(lon / CELL_LON_DEG))].append((stop_id, lat, lon))
+        if pedestrian_graph is not None:
+            stop_snaps[stop_id] = pedestrian_graph.find_nearest_node(lat, lon)
 
     generated: list[tuple[str, str, int, int, int]] = []
+    osm_routed_count = 0
     for s_id, s_lat, s_lon in stops:
         s_is_rail = s_id.startswith(RAIL_ID_PREFIX)
         c_lat = math.floor(s_lat / CELL_LAT_DEG)
         c_lon = math.floor(s_lon / CELL_LON_DEG)
+        s_snap = stop_snaps.get(s_id) if pedestrian_graph is not None else None
         for d_lat in (-1, 0, 1):
             for d_lon in (-1, 0, 1):
                 for t_id, t_lat, t_lon in grid.get((c_lat + d_lat, c_lon + d_lon), ()):
                     if s_id == t_id or (s_id, t_id) in existing:
                         continue
                     max_dist = RAIL_FOOTPATH_MAX_METERS if (s_is_rail or t_id.startswith(RAIL_ID_PREFIX)) else FOOTPATH_MAX_METERS
-                    dist = haversine_meters(s_lat, s_lon, t_lat, t_lon)
-                    if dist <= max_dist:
-                        walk_sec = max(15, math.ceil(dist / WALKING_SPEED_MPS))
-                        generated.append((s_id, t_id, 2, walk_sec, round(dist)))
+                    straight = haversine_meters(s_lat, s_lon, t_lat, t_lon)
+                    if straight <= max_dist:
+                        real_dist: float = straight
+                        if pedestrian_graph is not None and straight > 25.0 and s_snap is not None:
+                            t_snap = stop_snaps.get(t_id)
+                            if t_snap is not None:
+                                routed_m = pedestrian_graph.shortest_walk_meters(s_snap, t_snap, straight)
+                                if routed_m is not None and routed_m <= max_dist * 2.2:
+                                    real_dist = float(routed_m)
+                                    osm_routed_count += 1
+                        elif straight > 35.0:
+                            real_dist = straight * 1.18
+                        walk_sec = max(15, math.ceil(real_dist / WALKING_SPEED_MPS))
+                        generated.append((s_id, t_id, 2, walk_sec, round(real_dist)))
+    if pedestrian_graph is not None:
+        print(f"Precalculated {len(generated)} footpaths ({osm_routed_count} routed via OSM sidewalks A*).")
     return generated
 
 
@@ -1106,6 +1217,7 @@ def build_database(
     rail_zip_path: Path | None = None,
     ztm_zip_sha256: str | None = None,
     feed_version: str | None = None,
+    pedestrian_graph_path: Path | None = None,
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     db_path = output_dir / "poznan_schedule.db"
@@ -1297,7 +1409,14 @@ def build_database(
         rail_stops_count, rail_trips_count = merge_rail_gtfs(cur, rail_zip_path, stops_coords)
         print(f"Merged rail data: {rail_stops_count} stops, {rail_trips_count} trips.")
 
-    footpaths = generate_footpaths(stops_coords, existing_transfers)
+    ped_graph = None
+    if pedestrian_graph_path is not None and pedestrian_graph_path.exists():
+        try:
+            ped_graph = PtwgPedestrianGraph(pedestrian_graph_path)
+            print(f"Loaded OSM pedestrian graph ({ped_graph.node_count} nodes) for footpath precomputation.")
+        except Exception as exc:
+            print(f"WARNING: Could not load pedestrian graph {pedestrian_graph_path}: {exc}")
+    footpaths = generate_footpaths(stops_coords, existing_transfers, pedestrian_graph=ped_graph)
     cur.executemany("INSERT OR IGNORE INTO transfers VALUES (?, ?, ?, ?, ?)", footpaths)
 
     create_room_indexes(conn)
@@ -1380,6 +1499,12 @@ def main() -> None:
         default=None,
         help="Optional Markdown summary file path (defaults to $GITHUB_STEP_SUMMARY if set)",
     )
+    parser.add_argument(
+        "--pedestrian-graph",
+        type=Path,
+        default=None,
+        help="Optional pedestrian_graph.bin(.gz) to precalculate real OSM sidewalk footpaths (<= 350 m)",
+    )
     args = parser.parse_args()
 
     check_time_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
@@ -1440,6 +1565,7 @@ def main() -> None:
             rail_zip_path=rail_zip_path,
             ztm_zip_sha256=ztm_zip_sha256,
             feed_version=feed_version,
+            pedestrian_graph_path=args.pedestrian_graph,
         )
         status_label = "Обновлено (принудительно)" if args.force_rebuild else "Обновлено"
         write_job_summary(

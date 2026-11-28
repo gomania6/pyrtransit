@@ -45,7 +45,7 @@ val appModule = module {
     single { AddressSearchProvider(androidContext(), get(), get()) }
     single { WalkingRouteProvider(get()) }
     single { PedestrianRouter(androidContext(), get()) }
-    single { MapDownloader(androidContext(), get()) }
+    single { MapDownloader(androidContext(), get(), get()) }
     single { PrebuiltDbDownloader(androidContext(), get(), get(), get()) }
     single { GtfsImporter(get(), get(), get()) }
     single { GtfsRtClient(get()) }

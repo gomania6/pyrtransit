@@ -86,6 +86,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -185,9 +186,9 @@ fun HomeScreen(
     fun launchQuickRouteWithGps(dest: QuickDestination) {
         proceedWithGpsCheck(needsGps = true) {
             scope.launch {
-                val resolved = viewModel.resolveQuickDestinationStop(dest)
-                if (resolved != null) {
-                    val ok = viewModel.prepareQuickRouteFromGps(resolved.first, resolved.second)
+                val endpoint = viewModel.resolveQuickDestinationEndpoint(dest)
+                if (endpoint != null) {
+                    val ok = viewModel.prepareQuickRouteToEndpointFromGps(endpoint)
                     if (ok) {
                         onOpenRouteResults()
                     } else {
@@ -261,7 +262,13 @@ fun HomeScreen(
     }
     var showTimePickerDialog by remember { mutableStateOf(false) }
     var mapPickerField by remember { mutableStateOf<ActiveStopField?>(null) }
+    var mapPickerQuickSlot by remember { mutableStateOf<QuickDestinationSlot?>(null) }
     var mapPickerStops by remember { mutableStateOf<List<StopGroup>>(emptyList()) }
+    LaunchedEffect(mapPickerQuickSlot) {
+        if (mapPickerQuickSlot != null && mapPickerStops.isEmpty()) {
+            mapPickerStops = viewModel.getAllStopGroupsForMap()
+        }
+    }
 
     BackHandler(enabled = isSearchMode) {
         focusManager.clearFocus()
@@ -1180,9 +1187,40 @@ fun HomeScreen(
         )
     }
 
-    // Диалог выбора остановки для быстрой карточки
+    // Диалог выбора адреса или остановки на карте для быстрой карточки («Домой» / «На работу» / «В центр»)
+    val quickSlotOnMap = mapPickerQuickSlot
+    if (quickSlotOnMap != null) {
+        val initLat = state.userLocation?.latitude ?: AppConfig.POZNAN_CENTER_LAT
+        val initLon = state.userLocation?.longitude ?: AppConfig.POZNAN_CENTER_LON
+        val slotTitle = when (quickSlotOnMap) {
+            QuickDestinationSlot.HOME -> s.quickHome
+            QuickDestinationSlot.CENTER -> s.quickCenter
+            QuickDestinationSlot.WORK -> s.quickWork
+        }
+        MapLocationPickerDialog(
+            title = s.stopForSlotTitle(slotTitle),
+            localMapFile = remember { viewModel.getLocalMapFile() },
+            initialLat = initLat,
+            initialLon = initLon,
+            stopGroups = mapPickerStops,
+            onReverseGeocode = { lat, lon ->
+                viewModel.reverseGeocodeLocation(lat, lon, mapPickerStops)
+            },
+            onPickStop = { group ->
+                mapPickerQuickSlot = null
+                viewModel.assignQuickDestination(quickSlotOnMap, group)
+            },
+            onPickLocation = { addr ->
+                mapPickerQuickSlot = null
+                viewModel.assignQuickDestinationAddress(quickSlotOnMap, addr)
+            },
+            onDismiss = { mapPickerQuickSlot = null }
+        )
+    }
+
+    // Диалог выбора адреса (FTS5), остановки или точки на карте для быстрой карточки
     val editingSlot = state.editingSlot
-    if (editingSlot != null) {
+    if (editingSlot != null && mapPickerQuickSlot == null) {
         val slotTitle = when (editingSlot) {
             QuickDestinationSlot.HOME -> s.quickHome
             QuickDestinationSlot.CENTER -> s.quickCenter
@@ -1190,7 +1228,7 @@ fun HomeScreen(
         }
         AlertDialog(
             onDismissRequest = viewModel::closeQuickDestinationEditor,
-            title = { Text(s.stopForSlotTitle(slotTitle)) },
+            title = { Text(s.stopForSlotTitle(slotTitle), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
@@ -1204,19 +1242,95 @@ fun HomeScreen(
                             )
                         },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
                     )
-                    LazyColumn(modifier = Modifier.heightIn(max = 260.dp)) {
-                        items(state.slotSearchResults, key = { it.primaryStopId }) { group ->
+                    OutlinedButton(
+                        onClick = { mapPickerQuickSlot = editingSlot },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(s.pickOnMapLabel)
+                    }
+                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                        if (state.slotAddressResults.isNotEmpty() || state.isSearchingSlotAddresses) {
+                            item(key = "slot_addr_header") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = s.addressesSectionTitle,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.tertiary
+                                    )
+                                    if (state.isSearchingSlotAddresses) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    }
+                                }
+                            }
+                            items(state.slotAddressResults, key = { "addr_${it.id}" }) { addr ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { viewModel.assignQuickDestinationAddress(editingSlot, addr) }
+                                        .padding(vertical = 9.dp, horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (addr.isPoi) Icons.Default.Place else Icons.Default.Home,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = addr.displayName,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = addr.subtitle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                HorizontalDivider()
+                            }
+                        }
+                        items(state.slotSearchResults, key = { "stop_${it.primaryStopId}" }) { group ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { viewModel.assignQuickDestination(editingSlot, group) }
-                                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .padding(vertical = 9.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(group.displayName, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        text = group.displayName,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                     val zonesText = "${s.zonePrefix} ${group.zones.joinToString("/").ifEmpty { "A" }}"
                                     val platformsText = if (group.platformCount > 1) " • ${group.platformCount} ${s.platformsShort}" else ""
                                     Text(
@@ -1630,7 +1744,7 @@ private fun QuickDestinationCard(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = destination.stopName ?: s.setStopPlaceholder,
+                text = destination.displaySubtitle ?: s.setStopPlaceholder,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

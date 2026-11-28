@@ -61,7 +61,10 @@ data class AppExtendedStrings(
     val waitForTransferLabel: String,
     val allowRiskyTransfersTitle: String,
     val allowRiskyTransfersDesc: String,
-    val resolvingAddressLabel: String
+    val resolvingAddressLabel: String,
+    val mapUpdatedDateLabel: (String) -> String,
+    val wifiOnlyAutoSyncNote: String,
+    val updateMapNowAction: String
 )
 
 data class AppStrings(
@@ -378,6 +381,9 @@ data class AppStrings(
     val allowRiskyTransfersTitle: String get() = ext.allowRiskyTransfersTitle
     val allowRiskyTransfersDesc: String get() = ext.allowRiskyTransfersDesc
     val resolvingAddressLabel: String get() = ext.resolvingAddressLabel
+    val mapUpdatedDateLabel: (String) -> String get() = ext.mapUpdatedDateLabel
+    val wifiOnlyAutoSyncNote: String get() = ext.wifiOnlyAutoSyncNote
+    val updateMapNowAction: String get() = ext.updateMapNowAction
     fun ticketDurationLabel(ticketId: String, maxMinutes: Int): String = when (ticketId) {
         "t24h" -> ticket24hLabel
         else -> "$maxMinutes $minShort"
@@ -464,8 +470,8 @@ private val RussianStrings = AppStrings(
     openSync = "Открыть синхронизацию",
     searchingNearby = "Ищем ближайшие остановки и отправления…",
     noUpcomingDepartures = "Нет отправлений в ближайшие 90 мин",
-    stopForSlotTitle = { "Остановка для «$it»" },
-    searchStopPlaceholder = "Поиск остановки…",
+    stopForSlotTitle = { "Адрес или остановка для «$it»" },
+    searchStopPlaceholder = "Улица, дом или остановка…",
     mergedPlatformsSuffix = { " • объединено $it платф." },
     favoriteTooltip = "Избранное",
     walkApprox = { d, m -> "$d м • пешком ~$m мин" },
@@ -644,7 +650,7 @@ private val RussianStrings = AppStrings(
     walkAndWait = { w, wt -> "Пройти $w мин и ждать $wt мин" },
     walkMinutesOnly = { "Пройти $it мин" },
     transferSameStop = "Пересадка на той же остановке",
-    changePlatformLabel = "Переход на другую платформу",
+    changePlatformLabel = "Смена платформы",
     changePlatformAndWait = { w -> "Другая платформа • ждать $w мин" },
     updatedMinSecAgo = { m, sec -> "Обновлено: $m мин $sec сек назад" },
     updatedSecAgo = { sec -> "Обновлено: $sec сек назад" },
@@ -728,7 +734,10 @@ private val RussianStrings = AppStrings(
         waitForTransferLabel = "Ждать пересадку",
         allowRiskyTransfersTitle = "Рискованные пересадки",
         allowRiskyTransfersDesc = "Разрешить короткие пересадки (1–2 мин) между разными линиями",
-        resolvingAddressLabel = "Определение адреса..."
+        resolvingAddressLabel = "Определение адреса...",
+        mapUpdatedDateLabel = { d -> "Офлайн-карта обновлена: $d" },
+        wifiOnlyAutoSyncNote = "Фоновые обновления расписания и карты выполняются строго по Wi-Fi.",
+        updateMapNowAction = "Обновить карту и данные"
     )
 )
 
@@ -775,8 +784,8 @@ private val UkrainianStrings = AppStrings(
     openSync = "Відкрити синхронізацію",
     searchingNearby = "Шукаємо найближчі зупинки та відправлення…",
     noUpcomingDepartures = "Немає відправлень у найближчі 90 хв",
-    stopForSlotTitle = { "Зупинка для «$it»" },
-    searchStopPlaceholder = "Пошук зупинки…",
+    stopForSlotTitle = { "Адреса або зупинка для «$it»" },
+    searchStopPlaceholder = "Вулиця, будинок або зупинка…",
     mergedPlatformsSuffix = { " • об'єднано $it платф." },
     favoriteTooltip = "Обране",
     walkApprox = { d, m -> "$d м • пішки ~$m хв" },
@@ -955,7 +964,7 @@ private val UkrainianStrings = AppStrings(
     walkAndWait = { w, wt -> "Пройти $w хв і чекати $wt хв" },
     walkMinutesOnly = { "Пройти $it хв" },
     transferSameStop = "Пересадка на тій самій зупинці",
-    changePlatformLabel = "Перехід на іншу платформу",
+    changePlatformLabel = "Зміна платформи",
     changePlatformAndWait = { w -> "Інша платформа • чекати $w хв" },
     updatedMinSecAgo = { m, sec -> "Оновлено: $m хв $sec сек тому" },
     updatedSecAgo = { sec -> "Оновлено: $sec сек тому" },
@@ -1039,7 +1048,10 @@ private val UkrainianStrings = AppStrings(
         waitForTransferLabel = "Чекати на пересадку",
         allowRiskyTransfersTitle = "Ризиковані пересадки",
         allowRiskyTransfersDesc = "Дозволити короткі пересадки (1–2 хв) між різними лініями",
-        resolvingAddressLabel = "Визначення адреси..."
+        resolvingAddressLabel = "Визначення адреси...",
+        mapUpdatedDateLabel = { d -> "Офлайн-карту оновлено: $d" },
+        wifiOnlyAutoSyncNote = "Фонові оновлення розкладу й карти виконуються лише через Wi-Fi.",
+        updateMapNowAction = "Оновити карту і дані"
     )
 )
 
@@ -1086,8 +1098,8 @@ private val PolishStrings = AppStrings(
     openSync = "Otwórz synchronizację",
     searchingNearby = "Szukamy najbliższych przystanków i odjazdów…",
     noUpcomingDepartures = "Brak odjazdów w ciągu najbliższych 90 min",
-    stopForSlotTitle = { "Przystanek dla «$it»" },
-    searchStopPlaceholder = "Szukaj przystanku…",
+    stopForSlotTitle = { "Adres lub przystanek dla «$it»" },
+    searchStopPlaceholder = "Ulica, numer lub przystanek…",
     mergedPlatformsSuffix = { " • połączono $it per." },
     favoriteTooltip = "Ulubione",
     walkApprox = { d, m -> "$d m • pieszo ~$m min" },
@@ -1266,7 +1278,7 @@ private val PolishStrings = AppStrings(
     walkAndWait = { w, wt -> "Idź $w min i czekaj $wt min" },
     walkMinutesOnly = { "Idź $it min" },
     transferSameStop = "Przesiadka na tym samym przystanku",
-    changePlatformLabel = "Przejście na inny peron",
+    changePlatformLabel = "Zmiana peronu",
     changePlatformAndWait = { w -> "Inny peron • czekać $w min" },
     updatedMinSecAgo = { m, sec -> "Zaktualizowano: $m min $sec s temu" },
     updatedSecAgo = { sec -> "Zaktualizowano: $sec s temu" },
@@ -1350,7 +1362,10 @@ private val PolishStrings = AppStrings(
         waitForTransferLabel = "Czekaj na przesiadkę",
         allowRiskyTransfersTitle = "Ryzykowne przesiadki",
         allowRiskyTransfersDesc = "Zezwalaj na krótkie przesiadki (1–2 min) między różnymi liniami",
-        resolvingAddressLabel = "Ustalanie adresu..."
+        resolvingAddressLabel = "Ustalanie adresu...",
+        mapUpdatedDateLabel = { d -> "Mapa offline zaktualizowana: $d" },
+        wifiOnlyAutoSyncNote = "Automatyczne aktualizacje rozkładu i mapy w tle działają wyłącznie przez Wi-Fi.",
+        updateMapNowAction = "Zaktualizuj mapę i dane"
     )
 )
 
@@ -1397,8 +1412,8 @@ private val EnglishStrings = AppStrings(
     openSync = "Open sync",
     searchingNearby = "Searching nearby stops and departures…",
     noUpcomingDepartures = "No departures in the next 90 min",
-    stopForSlotTitle = { "Stop for \"$it\"" },
-    searchStopPlaceholder = "Search stop…",
+    stopForSlotTitle = { "Address or stop for \"$it\"" },
+    searchStopPlaceholder = "Street, house or stop…",
     mergedPlatformsSuffix = { " • $it platforms merged" },
     favoriteTooltip = "Favorite",
     walkApprox = { d, m -> "$d m • walk ~$m min" },
@@ -1570,7 +1585,7 @@ private val EnglishStrings = AppStrings(
     walkAndWait = { w, wt -> "Walk $w min & wait $wt min" },
     walkMinutesOnly = { "Walk $it min" },
     transferSameStop = "Transfer at the same stop",
-    changePlatformLabel = "Change platform",
+    changePlatformLabel = "Platform change",
     changePlatformAndWait = { w -> "Other platform • wait $w min" },
     updatedMinSecAgo = { m, sec -> "Updated: $m min $sec s ago" },
     updatedSecAgo = { sec -> "Updated: $sec s ago" },
@@ -1654,7 +1669,10 @@ private val EnglishStrings = AppStrings(
         waitForTransferLabel = "Wait for transfer",
         allowRiskyTransfersTitle = "Risky short transfers",
         allowRiskyTransfersDesc = "Allow tight 1–2 min transfers between different lines",
-        resolvingAddressLabel = "Resolving address..."
+        resolvingAddressLabel = "Resolving address...",
+        mapUpdatedDateLabel = { d -> "Offline map updated: $d" },
+        wifiOnlyAutoSyncNote = "Background schedule and map auto-updates run over Wi-Fi only.",
+        updateMapNowAction = "Update map & data"
     )
 )
 
@@ -1701,8 +1719,8 @@ private val GermanStrings = AppStrings(
     openSync = "Synchronisierung öffnen",
     searchingNearby = "Suche Haltestellen und Abfahrten…",
     noUpcomingDepartures = "Keine Abfahrten in den nächsten 90 Min.",
-    stopForSlotTitle = { "Haltestelle für „$it“" },
-    searchStopPlaceholder = "Haltestelle suchen…",
+    stopForSlotTitle = { "Adresse oder Halt für „$it“" },
+    searchStopPlaceholder = "Straße, Hausnr. oder Halt…",
     mergedPlatformsSuffix = { " • $it Steige vereint" },
     favoriteTooltip = "Favorit",
     walkApprox = { d, m -> "$d m • zu Fuß ~$m Min." },
@@ -1874,7 +1892,7 @@ private val GermanStrings = AppStrings(
     walkAndWait = { w, wt -> "$w Min. gehen & $wt Min. warten" },
     walkMinutesOnly = { "$it Min. gehen" },
     transferSameStop = "Umstieg an derselben Haltestelle",
-    changePlatformLabel = "Bahnsteig wechseln",
+    changePlatformLabel = "Bahnsteigwechsel",
     changePlatformAndWait = { w -> "Anderer Bahnsteig • $w Min. warten" },
     updatedMinSecAgo = { m, sec -> "Aktualisiert: vor $m Min. $sec Sek." },
     updatedSecAgo = { sec -> "Aktualisiert: vor $sec Sek." },
@@ -1958,6 +1976,9 @@ private val GermanStrings = AppStrings(
         waitForTransferLabel = "Auf Umstieg warten",
         allowRiskyTransfersTitle = "Riskante kurze Umstiege",
         allowRiskyTransfersDesc = "Kurze Umstiege (1–2 Min.) zwischen verschiedenen Linien erlauben",
-        resolvingAddressLabel = "Adresse wird ermittelt..."
+        resolvingAddressLabel = "Adresse wird ermittelt...",
+        mapUpdatedDateLabel = { d -> "Offline-Karte aktualisiert: $d" },
+        wifiOnlyAutoSyncNote = "Automatische Hintergrund-Updates für Fahrplan und Karte laufen nur über WLAN.",
+        updateMapNowAction = "Karte & Daten aktualisieren"
     )
 )

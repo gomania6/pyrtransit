@@ -26,6 +26,7 @@ data class StorageStatusInfo(
     val buildDate: String = "",
     val feedVersion: String = "",
     val mapSizeMb: String? = null,
+    val mapUpdatedDate: String = "",
     val isRebuildingCache: Boolean = false,
     val cacheRebuiltNotice: Boolean = false
 )
@@ -61,13 +62,23 @@ class SettingsViewModel(
             } else {
                 null
             }
+            val mapDate = meta?.mapUpdatedDate?.take(10)?.ifBlank { null }
+                ?: if (mapFile.exists() && mapFile.length() > 0L) {
+                    java.time.Instant.ofEpochMilli(mapFile.lastModified())
+                        .atZone(java.time.ZoneId.of("Europe/Warsaw"))
+                        .toLocalDate()
+                        .toString()
+                } else {
+                    "—"
+                }
             _storageStatus.update {
                 it.copy(
                     stopsCount = stops,
                     tripsCount = trips,
                     buildDate = buildDate,
                     feedVersion = feedVersion,
-                    mapSizeMb = mapMb
+                    mapSizeMb = mapMb,
+                    mapUpdatedDate = mapDate
                 )
             }
         }

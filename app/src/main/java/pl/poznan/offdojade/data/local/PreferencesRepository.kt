@@ -33,12 +33,28 @@ enum class QuickDestinationSlot {
     WORK
 }
 
+@Serializable
+data class SavedPlace(
+    val title: String,
+    val subtitle: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val stopId: String? = null
+) {
+    val isAddress: Boolean
+        get() = stopId.isNullOrBlank() && (latitude != 0.0 || longitude != 0.0)
+}
+
 data class QuickDestination(
     val slot: QuickDestinationSlot,
     val title: String,
     val stopId: String?,
-    val stopName: String?
-)
+    val stopName: String?,
+    val savedPlace: SavedPlace? = null
+) {
+    val displaySubtitle: String?
+        get() = savedPlace?.title?.takeIf { it.isNotBlank() } ?: stopName
+}
 
 data class SyncMetadata(
     val etag: String?,
@@ -47,7 +63,12 @@ data class SyncMetadata(
     val lastSyncEpochMs: Long,
     val prebuiltDbSha256: String? = null,
     val prebuiltBuildDate: String? = null,
-    val feedVersion: String? = null
+    val feedVersion: String? = null,
+    val mapVersion: String? = null,
+    val mapSha256: String? = null,
+    val mapUpdatedDate: String? = null,
+    val pedestrianGraphSha256: String? = null,
+    val addressesDbSha256: String? = null
 )
 
 @Serializable
@@ -88,13 +109,21 @@ class PreferencesRepository(private val context: Context) {
         val LAST_PREBUILT_SHA256 = stringPreferencesKey("last_prebuilt_sha256")
         val LAST_PREBUILT_BUILD_DATE = stringPreferencesKey("last_prebuilt_build_date")
         val LAST_FEED_VERSION = stringPreferencesKey("last_feed_version")
+        val LAST_MAP_VERSION = stringPreferencesKey("last_map_version")
+        val LAST_MAP_SHA256 = stringPreferencesKey("last_map_sha256")
+        val LAST_MAP_UPDATED_DATE = stringPreferencesKey("last_map_updated_date")
+        val LAST_PEDESTRIAN_SHA256 = stringPreferencesKey("last_pedestrian_sha256")
+        val LAST_ADDRESSES_SHA256 = stringPreferencesKey("last_addresses_sha256")
 
         val HOME_STOP_ID = stringPreferencesKey("home_stop_id")
         val HOME_STOP_NAME = stringPreferencesKey("home_stop_name")
+        val HOME_PLACE_JSON = stringPreferencesKey("home_place_json")
         val CENTER_STOP_ID = stringPreferencesKey("center_stop_id")
         val CENTER_STOP_NAME = stringPreferencesKey("center_stop_name")
+        val CENTER_PLACE_JSON = stringPreferencesKey("center_place_json")
         val WORK_STOP_ID = stringPreferencesKey("work_stop_id")
         val WORK_STOP_NAME = stringPreferencesKey("work_stop_name")
+        val WORK_PLACE_JSON = stringPreferencesKey("work_place_json")
 
         val FAVORITE_STOP_IDS = stringSetPreferencesKey("favorite_stop_ids")
 
@@ -143,29 +172,58 @@ class PreferencesRepository(private val context: Context) {
             lastSyncEpochMs = prefs[Keys.LAST_GTFS_SYNC_MS] ?: 0L,
             prebuiltDbSha256 = prefs[Keys.LAST_PREBUILT_SHA256],
             prebuiltBuildDate = prefs[Keys.LAST_PREBUILT_BUILD_DATE],
-            feedVersion = prefs[Keys.LAST_FEED_VERSION]
+            feedVersion = prefs[Keys.LAST_FEED_VERSION],
+            mapVersion = prefs[Keys.LAST_MAP_VERSION],
+            mapSha256 = prefs[Keys.LAST_MAP_SHA256],
+            mapUpdatedDate = prefs[Keys.LAST_MAP_UPDATED_DATE],
+            pedestrianGraphSha256 = prefs[Keys.LAST_PEDESTRIAN_SHA256],
+            addressesDbSha256 = prefs[Keys.LAST_ADDRESSES_SHA256]
         )
     }
 
     val quickDestinations: Flow<List<QuickDestination>> = context.dataStore.data.map { prefs ->
+        fun decodePlace(raw: String?, legacyStopId: String?, legacyStopName: String?): SavedPlace? {
+            if (!raw.isNullOrBlank()) {
+                runCatching { json.decodeFromString<SavedPlace>(raw) }.getOrNull()?.let { return it }
+            }
+            if (!legacyStopName.isNullOrBlank() || !legacyStopId.isNullOrBlank()) {
+                return SavedPlace(
+                    title = legacyStopName ?: legacyStopId.orEmpty(),
+                    stopId = legacyStopId
+                )
+            }
+            return null
+        }
+
+        val homePlace = decodePlace(prefs[Keys.HOME_PLACE_JSON], prefs[Keys.HOME_STOP_ID], prefs[Keys.HOME_STOP_NAME])
+        val centerPlace = decodePlace(
+            prefs[Keys.CENTER_PLACE_JSON],
+            prefs[Keys.CENTER_STOP_ID],
+            prefs[Keys.CENTER_STOP_NAME] ?: "Rondo Kaponiera"
+        )
+        val workPlace = decodePlace(prefs[Keys.WORK_PLACE_JSON], prefs[Keys.WORK_STOP_ID], prefs[Keys.WORK_STOP_NAME])
+
         listOf(
             QuickDestination(
                 slot = QuickDestinationSlot.HOME,
                 title = "Домой",
-                stopId = prefs[Keys.HOME_STOP_ID],
-                stopName = prefs[Keys.HOME_STOP_NAME]
+                stopId = homePlace?.stopId,
+                stopName = homePlace?.title,
+                savedPlace = homePlace
             ),
             QuickDestination(
                 slot = QuickDestinationSlot.CENTER,
                 title = "В центр",
-                stopId = prefs[Keys.CENTER_STOP_ID],
-                stopName = prefs[Keys.CENTER_STOP_NAME] ?: "Rondo Kaponiera"
+                stopId = centerPlace?.stopId,
+                stopName = centerPlace?.title ?: "Rondo Kaponiera",
+                savedPlace = centerPlace
             ),
             QuickDestination(
                 slot = QuickDestinationSlot.WORK,
                 title = "На работу",
-                stopId = prefs[Keys.WORK_STOP_ID],
-                stopName = prefs[Keys.WORK_STOP_NAME]
+                stopId = workPlace?.stopId,
+                stopName = workPlace?.title,
+                savedPlace = workPlace
             )
         )
     }
@@ -486,20 +544,57 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateMapMetadata(
+        mapVersion: String,
+        mapSha256: String,
+        mapUpdatedDate: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_MAP_VERSION] = mapVersion
+            prefs[Keys.LAST_MAP_SHA256] = mapSha256
+            prefs[Keys.LAST_MAP_UPDATED_DATE] = mapUpdatedDate
+        }
+    }
+
+    suspend fun updateOsmPacksMetadata(
+        pedestrianGraphSha256: String? = null,
+        addressesDbSha256: String? = null
+    ) {
+        context.dataStore.edit { prefs ->
+            if (!pedestrianGraphSha256.isNullOrBlank()) {
+                prefs[Keys.LAST_PEDESTRIAN_SHA256] = pedestrianGraphSha256
+            }
+            if (!addressesDbSha256.isNullOrBlank()) {
+                prefs[Keys.LAST_ADDRESSES_SHA256] = addressesDbSha256
+            }
+        }
+    }
+
     suspend fun setQuickDestination(slot: QuickDestinationSlot, stopId: String, stopName: String) {
+        setQuickDestinationPlace(
+            slot = slot,
+            place = SavedPlace(title = stopName, stopId = stopId)
+        )
+    }
+
+    suspend fun setQuickDestinationPlace(slot: QuickDestinationSlot, place: SavedPlace) {
+        val encoded = json.encodeToString(place)
         context.dataStore.edit { prefs ->
             when (slot) {
                 QuickDestinationSlot.HOME -> {
-                    prefs[Keys.HOME_STOP_ID] = stopId
-                    prefs[Keys.HOME_STOP_NAME] = stopName
+                    prefs[Keys.HOME_PLACE_JSON] = encoded
+                    if (place.stopId != null) prefs[Keys.HOME_STOP_ID] = place.stopId else prefs.remove(Keys.HOME_STOP_ID)
+                    prefs[Keys.HOME_STOP_NAME] = place.title
                 }
                 QuickDestinationSlot.CENTER -> {
-                    prefs[Keys.CENTER_STOP_ID] = stopId
-                    prefs[Keys.CENTER_STOP_NAME] = stopName
+                    prefs[Keys.CENTER_PLACE_JSON] = encoded
+                    if (place.stopId != null) prefs[Keys.CENTER_STOP_ID] = place.stopId else prefs.remove(Keys.CENTER_STOP_ID)
+                    prefs[Keys.CENTER_STOP_NAME] = place.title
                 }
                 QuickDestinationSlot.WORK -> {
-                    prefs[Keys.WORK_STOP_ID] = stopId
-                    prefs[Keys.WORK_STOP_NAME] = stopName
+                    prefs[Keys.WORK_PLACE_JSON] = encoded
+                    if (place.stopId != null) prefs[Keys.WORK_STOP_ID] = place.stopId else prefs.remove(Keys.WORK_STOP_ID)
+                    prefs[Keys.WORK_STOP_NAME] = place.title
                 }
             }
         }

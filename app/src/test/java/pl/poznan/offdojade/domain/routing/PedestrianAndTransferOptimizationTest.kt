@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import pl.poznan.offdojade.data.local.SavedPlace
 import pl.poznan.offdojade.data.local.entity.RouteEntity
 import pl.poznan.offdojade.data.local.entity.StopEntity
 import pl.poznan.offdojade.data.local.entity.StopTimeEntity
@@ -187,5 +188,25 @@ class PedestrianAndTransferOptimizationTest {
             "ul. Poznańska 50, Komorniki",
             OfflineAddressDatabase.formatHouseLabel("ul. Poznańska", "50", "", "Komorniki")
         )
+    }
+
+    @Test
+    fun savedPlace_distinguishesExactAddressFromStop() {
+        val homeAddr = SavedPlace(
+            title = "ul. Fabianowska 144, Komorniki",
+            subtitle = "Komorniki",
+            latitude = 52.3370,
+            longitude = 16.8120,
+            stopId = null
+        )
+        val centerStop = SavedPlace(
+            title = "Rondo Kaponiera",
+            subtitle = "A",
+            latitude = 52.4082,
+            longitude = 16.9125,
+            stopId = "RKAP01"
+        )
+        assertTrue(homeAddr.isAddress)
+        assertFalse(centerStop.isAddress)
     }
 }

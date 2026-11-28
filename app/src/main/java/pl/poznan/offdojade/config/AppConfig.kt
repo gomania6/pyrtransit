@@ -41,6 +41,10 @@ object AppConfig {
     const val MAP_DOWNLOAD_URL =
         "https://github.com/gomania6/pyrtransit/releases/download/map-v1/poznan.pmtiles"
 
+    /** Метаданные версии и контрольная сумма SHA-256 офлайн-карты и OSM-паков */
+    const val MAP_VERSION_URL =
+        "https://github.com/gomania6/pyrtransit/releases/download/map-v1/map_version.json"
+
     /** Локальное имя файла карты в `context.filesDir` */
     const val LOCAL_MAP_FILENAME = "poznan.pmtiles"
 

@@ -175,14 +175,16 @@ class RaptorEngine(
             tripDelays = tripDelays,
             tripSettings = tripSettings
         )
-        for (probeSec in rangeProbeTimes) {
+        for (probeIdx in rangeProbeTimes.indices) {
+            val probeSec = rangeProbeTimes[probeIdx]
             val batch = searchDiverseAtTime(
                 data = data,
                 query = resolved,
                 departureTimeSec = probeSec,
                 tripDelays = tripDelays,
                 maxTransfers = effectiveMaxTransfers,
-                tripSettings = tripSettings
+                tripSettings = tripSettings,
+                runModalAlternatives = probeIdx < 3
             )
             for (journey in batch) {
                 val tripSig = journey.tripSignature()
@@ -426,7 +428,8 @@ class RaptorEngine(
         departureTimeSec: Int,
         tripDelays: Map<String, Int>,
         maxTransfers: Int,
-        tripSettings: TripSettings
+        tripSettings: TripSettings,
+        runModalAlternatives: Boolean = true
     ): List<TransitJourney> {
         val candidates = ArrayList<TransitJourney>(8)
         val isEvening = isEveningOrNight(departureTimeSec)
@@ -474,7 +477,7 @@ class RaptorEngine(
         val tramsEnabled = TransportMode.TRAM in tripSettings.enabledTransportModes
         val busesEnabled = TransportMode.BUS in tripSettings.enabledTransportModes && !tripSettings.excludeBuses
 
-        if (tramsEnabled && busesEnabled) {
+        if (runModalAlternatives && tramsEnabled && busesEnabled) {
             val hasTramOnly = candidates.any { j -> j.transitLegs.all { it.isTram } }
             val hasBusOnly = candidates.any { j -> j.transitLegs.all { !it.isTram && !it.isRail } }
 
@@ -941,65 +944,87 @@ class RaptorEngine(
         maxMeters: Double,
         tripSettings: TripSettings
     ): List<OriginAccess> {
-        val accesses = ArrayList<OriginAccess>(16)
         val walkSpeed = tripSettings.walkingPace.speedMps
         val router = pedestrianRouter
+
+        // 1. Быстрый отбор кандидатов по Хаверсину с группировкой по остановке (stopGroupId),
+        //    чтобы запускать пешеходный A* не более чем для 6 ближайших остановочных узлов!
+        val byGroup = HashMap<Int, ArrayList<Pair<Int, Double>>>(16)
         for (i in 0 until data.stopCount) {
             if (!tripSettings.isZoneAllowed(data.stopZones[i])) continue
             val straightDist = GeoUtils.haversineMeters(lat, lon, data.stopLats[i], data.stopLons[i])
             if (straightDist <= maxMeters) {
-                if (router != null) {
-                    val walked = router.routeFastSync(
-                        fromLat = lat,
-                        fromLon = lon,
-                        toLat = data.stopLats[i],
-                        toLon = data.stopLons[i],
-                        walkingSpeedMps = walkSpeed
-                    )
-                    accesses.add(
-                        OriginAccess(
-                            stopIdx = i,
-                            walkSeconds = walked.durationSeconds,
-                            distanceMeters = walked.distanceMeters,
-                            polyline = walked.points
+                byGroup.getOrPut(data.stopGroupIds[i]) { ArrayList(3) }.add(i to straightDist)
+            }
+        }
+
+        if (byGroup.isEmpty() && data.stopCount > 0) {
+            val nearest = (0 until data.stopCount)
+                .filter { tripSettings.isZoneAllowed(data.stopZones[it]) }
+                .ifEmpty { (0 until data.stopCount).toList() }
+                .map { i -> i to GeoUtils.haversineMeters(lat, lon, data.stopLats[i], data.stopLons[i]) }
+                .sortedBy { it.second }
+                .take(3)
+            for ((i, d) in nearest) {
+                byGroup.getOrPut(data.stopGroupIds[i]) { ArrayList(2) }.add(i to d)
+            }
+        }
+
+        // Оставляем не более MAX_ACCESS_STOP_GROUPS (6) ближайших остановочных групп
+        val topGroups = byGroup.values
+            .map { members ->
+                members.sortBy { it.second }
+                members
+            }
+            .sortedBy { it.first().second }
+            .take(MAX_ACCESS_STOP_GROUPS)
+
+        val accesses = ArrayList<OriginAccess>(topGroups.size * 2)
+        for (members in topGroups) {
+            val repStopIdx = members.first().first
+            val repStraight = members.first().second
+            if (router != null) {
+                val repRouted = router.routeFastSync(
+                    fromLat = lat,
+                    fromLon = lon,
+                    toLat = data.stopLats[repStopIdx],
+                    toLon = data.stopLons[repStopIdx],
+                    walkingSpeedMps = walkSpeed
+                )
+                for ((idx, straightDist) in members) {
+                    if (idx == repStopIdx) {
+                        accesses.add(
+                            OriginAccess(
+                                stopIdx = idx,
+                                walkSeconds = repRouted.durationSeconds,
+                                distanceMeters = repRouted.distanceMeters,
+                                polyline = repRouted.points
+                            )
                         )
-                    )
-                } else {
+                    } else {
+                        val deltaMeters = (straightDist - repStraight).coerceAtLeast(0.0).roundToInt()
+                        val estDist = (repRouted.distanceMeters + deltaMeters).coerceAtLeast(1)
+                        accesses.add(
+                            OriginAccess(
+                                stopIdx = idx,
+                                walkSeconds = PedestrianRouter.walkingTimeSeconds(estDist, walkSpeed),
+                                distanceMeters = estDist,
+                                polyline = repRouted.points
+                            )
+                        )
+                    }
+                }
+            } else {
+                for ((idx, straightDist) in members) {
                     accesses.add(
                         OriginAccess(
-                            stopIdx = i,
+                            stopIdx = idx,
                             walkSeconds = GeoUtils.walkingTimeSeconds(straightDist, walkSpeed),
                             distanceMeters = straightDist.roundToInt()
                         )
                     )
                 }
             }
-        }
-        if (accesses.isEmpty() && data.stopCount > 0) {
-            val nearest = (0 until data.stopCount)
-                .filter { tripSettings.isZoneAllowed(data.stopZones[it]) }
-                .ifEmpty { (0 until data.stopCount).toList() }
-                .map { i ->
-                    val straightDist = GeoUtils.haversineMeters(lat, lon, data.stopLats[i], data.stopLons[i])
-                    i to straightDist
-                }
-                .sortedBy { it.second }
-                .take(3)
-                .map { (i, straightDist) ->
-                    if (router != null) {
-                        val walked = router.routeFastSync(
-                            fromLat = lat,
-                            fromLon = lon,
-                            toLat = data.stopLats[i],
-                            toLon = data.stopLons[i],
-                            walkingSpeedMps = walkSpeed
-                        )
-                        OriginAccess(i, walked.durationSeconds, walked.distanceMeters, walked.points)
-                    } else {
-                        OriginAccess(i, GeoUtils.walkingTimeSeconds(straightDist, walkSpeed), straightDist.roundToInt())
-                    }
-                }
-            accesses.addAll(nearest)
         }
         return accesses
     }
@@ -1509,17 +1534,21 @@ class RaptorEngine(
         val bagCount = Array(rounds + 1) { IntArray(stopCount) }
         val bagLabelIds = Array(rounds + 1) { IntArray(stopCount * stride) { -1 } }
 
-        // Целевые границы Парето для отсечения заведомо бесперспективных ветвей
+        // Целевые границы Парето для быстрого отсечения заведомо проигрышных ветвей
         var targetBestArr = INF
+        var targetBestRound = Int.MAX_VALUE
         var targetBestZeroWalkArr = INF
         var targetBestMinWalk = INF
 
-        fun updateTargetBounds(stopIdx: Int, arrAtStop: Int, walkAtStop: Int) {
+        fun updateTargetBounds(k: Int, stopIdx: Int, arrAtStop: Int, walkAtStop: Int) {
             if (!isTargetStop[stopIdx]) return
             val egressWalk = query.targetEgressMap[stopIdx]?.walkSeconds ?: 0
             val totalArr = arrAtStop + egressWalk
             val totalWalk = walkAtStop + egressWalk
-            if (totalArr < targetBestArr) targetBestArr = totalArr
+            if (totalArr < targetBestArr || (totalArr == targetBestArr && k < targetBestRound)) {
+                targetBestArr = totalArr
+                targetBestRound = k
+            }
             if (totalWalk < targetBestMinWalk || (totalWalk == targetBestMinWalk && totalArr < targetBestZeroWalkArr)) {
                 targetBestMinWalk = totalWalk
                 targetBestZeroWalkArr = totalArr
@@ -1543,10 +1572,12 @@ class RaptorEngine(
             pAlightPos: Int,
             edgeWalkDist: Int
         ): Boolean {
-            // 1. Целевое отсечение (с запасом PARETO_TARGET_SLACK_SEC, чтобы не отбросить
-            //    более удобную пересадку с меньшей ходьбой на крупном узле из-за разницы в 1–2 мин)
+            // 1. Быстрая целевая отсечка:
+            //    - отбрасываем варианты, проигрывающие лучшему прибытию более чем на 15 мин;
+            //    - отбрасываем лишнюю пересадку (k > targetBestRound) при одинаковом или худшем времени прибытия.
             if (k > 0 && targetBestArr < INF) {
                 if (arr > targetBestArr + PARETO_TARGET_SLACK_SEC) return false
+                if (k > targetBestRound && arr >= targetBestArr && cumWalkSec >= targetBestMinWalk) return false
                 if (arr >= targetBestZeroWalkArr && cumWalkSec >= targetBestMinWalk) return false
             }
 
@@ -1614,7 +1645,7 @@ class RaptorEngine(
             }
 
             if (k > 0) {
-                updateTargetBounds(stop, arr, cumWalkSec)
+                updateTargetBounds(k, stop, arr, cumWalkSec)
             }
             return true
         }
@@ -1913,27 +1944,14 @@ class RaptorEngine(
                         val isRailTransfer = data.stopIds[s].startsWith(RAIL_STOP_PREFIX) ||
                             data.stopIds[toStop].startsWith(RAIL_STOP_PREFIX)
                         val effectiveMaxFp = if (isRailTransfer) maxOf(maxFootpathMeters, RAIL_TRANSFER_WALK_METERS) else maxFootpathMeters
-                        val rawFpDist = data.footpathDistanceMeters[f]
-                        if (!isTargetStop[toStop] && rawFpDist > effectiveMaxFp) continue
+                        val edgeDistMeters = data.footpathDistanceMeters[f]
+                        if (!isTargetStop[toStop] && edgeDistMeters > effectiveMaxFp) continue
                         val sameStopGroup = data.stopGroupIds[s] == data.stopGroupIds[toStop]
-                        val router = pedestrianRouter
-                        val (edgeDistMeters, edgeWalk) = if (router != null && router.isOfflineGraphLoaded() && !sameStopGroup && rawFpDist > 25) {
-                            val routed = router.routeFastSync(
-                                fromLat = data.stopLats[s],
-                                fromLon = data.stopLons[s],
-                                toLat = data.stopLats[toStop],
-                                toLon = data.stopLons[toStop],
-                                walkingSpeedMps = tripSettings.walkingPace.speedMps,
-                                isSameStopPlatformChange = false
-                            )
-                            routed.distanceMeters to routed.durationSeconds
-                        } else {
-                            rawFpDist to data.footpathWalkSec[f]
-                        }
+                        // Используем предрасчитанные в Python плоские массивы footpaths (без A* в горячем цикле RAPTOR!)
+                        val edgeWalk = data.footpathWalkSec[f]
                         val transferTime = if (isTargetStop[toStop]) {
                             edgeWalk
-                        } else if (!tripSettings.allowRiskyTransfers && !sameStopGroup && rawFpDist > 25) {
-                            // Между разными остановками/линиями закладываем реальную ходьбу + 2 мин безопасного буфера (и >= 3 мин)
+                        } else if (!tripSettings.allowRiskyTransfers && !sameStopGroup && edgeDistMeters > 25) {
                             maxOf(edgeWalk + TRANSFER_SAFETY_BUFFER_SEC, minTransferSec)
                         } else {
                             maxOf(edgeWalk, minTransferSec)
@@ -2484,9 +2502,10 @@ class RaptorEngine(
         private const val UPCOMING_SEARCH_HORIZON_SEC = 8 * 3600
         private const val EVENING_SEARCH_HORIZON_SEC = 10 * 3600
         private const val RANGE_RAPTOR_WINDOW_SEC = 45 * 60
-        private const val MAX_RANGE_PROBES = 24
-        private const val PARETO_BAG_CAPACITY = 3
-        private const val PARETO_TARGET_SLACK_SEC = 10 * 60
+        private const val MAX_RANGE_PROBES = 10
+        private const val MAX_ACCESS_STOP_GROUPS = 6
+        private const val PARETO_BAG_CAPACITY = 2
+        private const val PARETO_TARGET_SLACK_SEC = 15 * 60
         private const val EMPTY_STEP_SEC = 15 * 60
         private const val MAX_TIMELINE_ITERATIONS = 48
         private const val EVENING_MAX_TIMELINE_ITERATIONS = 56

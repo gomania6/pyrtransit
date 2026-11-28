@@ -199,7 +199,9 @@ fun SettingsScreen(
 
                 SettingsSubpage.MAP_AND_LOCATION -> MapAndLocationSubpage(
                     settings = settings,
-                    viewModel = viewModel
+                    storage = storage,
+                    viewModel = viewModel,
+                    onOpenSyncAndMap = onOpenSyncAndMap
                 )
 
                 SettingsSubpage.DATA_AND_SCHEDULE -> DataAndScheduleSubpage(
@@ -723,7 +725,9 @@ private fun NotificationsSubpage(
 @Composable
 private fun MapAndLocationSubpage(
     settings: AppSettings,
-    viewModel: SettingsViewModel
+    storage: StorageStatusInfo,
+    viewModel: SettingsViewModel,
+    onOpenSyncAndMap: () -> Unit
 ) {
     val s = LocalStrings.current
 
@@ -823,6 +827,36 @@ private fun MapAndLocationSubpage(
                             )
                         }
                     }
+
+                    HorizontalDivider()
+
+                    // Актуальность офлайн-карты и ручное обновление
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = s.mapUpdatedDateLabel(storage.mapUpdatedDate.ifBlank { "—" }),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = storage.mapSizeMb?.let { s.mapInfoLoaded(it) } ?: s.mapInfoNotDownloaded,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = s.wifiOnlyAutoSyncNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onOpenSyncAndMap,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(s.updateMapNowAction)
+                    }
                 }
             }
         }
@@ -870,7 +904,17 @@ private fun DataAndScheduleSubpage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
+                                text = s.mapUpdatedDateLabel(storage.mapUpdatedDate.ifBlank { "—" }),
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
                                 text = storage.mapSizeMb?.let { s.mapInfoLoaded(it) } ?: s.mapInfoNotDownloaded,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = s.wifiOnlyAutoSyncNote,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

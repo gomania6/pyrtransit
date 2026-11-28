@@ -15,6 +15,7 @@ import pl.poznan.offdojade.data.local.PreferencesRepository
 import pl.poznan.offdojade.data.local.QuickDestination
 import pl.poznan.offdojade.data.local.QuickDestinationSlot
 import pl.poznan.offdojade.data.local.RecentStopEntry
+import pl.poznan.offdojade.data.local.SavedPlace
 import pl.poznan.offdojade.data.local.TripHistoryEntry
 import pl.poznan.offdojade.data.location.AddressSearchProvider
 import pl.poznan.offdojade.data.location.GpsReadiness
@@ -65,7 +66,9 @@ data class HomeUiState(
 
     val editingSlot: QuickDestinationSlot? = null,
     val slotSearchQuery: String = "",
-    val slotSearchResults: List<StopGroup> = emptyList()
+    val slotSearchResults: List<StopGroup> = emptyList(),
+    val slotAddressResults: List<AddressResult> = emptyList(),
+    val isSearchingSlotAddresses: Boolean = false
 )
 
 class HomeViewModel(
@@ -520,31 +523,21 @@ class HomeViewModel(
     suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
 
     /**
-     * Быстрый маршрут: строит маршрут от текущего GPS-местоположения пользователя
-     * только после строгой проверки доступности геолокации (без тихого fallback на Rondo Kaponiera).
+     * Быстрый маршрут: строит маршрут от текущего GPS-местоположения до сохранённой точки
+     * (остановки или точного адреса/дома) только после строгой проверки доступности GPS.
      */
-    suspend fun prepareQuickRouteFromGps(stopId: String, stopName: String): Boolean {
+    suspend fun prepareQuickRouteToEndpointFromGps(target: RouteEndpoint): Boolean {
         val strictLoc = locationProvider.getStrictCurrentLocation()
         if (strictLoc !is StrictLocationResult.Success) {
             return false
         }
-        val group = StopGroup(
-            displayName = stopName,
-            primaryStopId = stopId,
-            stopIds = listOf(stopId),
-            zones = listOf("A"),
-            platformCount = 1,
-            latitude = 0.0,
-            longitude = 0.0
-        )
-        val target = RouteEndpoint.Stop(group)
         _uiState.update {
             it.copy(
                 userLocation = strictLoc.location,
                 fromEndpoint = null,
                 fromQuery = "",
                 toEndpoint = target,
-                toQuery = stopName,
+                toQuery = target.displayName,
                 activeField = null
             )
         }
@@ -557,6 +550,19 @@ class HomeViewModel(
         )
         recordTripHistory(null, target)
         return true
+    }
+
+    suspend fun prepareQuickRouteFromGps(stopId: String, stopName: String): Boolean {
+        val group = StopGroup(
+            displayName = stopName,
+            primaryStopId = stopId,
+            stopIds = listOf(stopId),
+            zones = listOf("A"),
+            platformCount = 1,
+            latitude = 0.0,
+            longitude = 0.0
+        )
+        return prepareQuickRouteToEndpointFromGps(RouteEndpoint.Stop(group))
     }
 
     fun prepareRouteSearchToStopId(stopId: String, stopName: String) {
@@ -587,32 +593,117 @@ class HomeViewModel(
     }
 
     fun openQuickDestinationEditor(slot: QuickDestinationSlot) {
-        _uiState.update { it.copy(editingSlot = slot, slotSearchQuery = "", slotSearchResults = emptyList()) }
+        _uiState.update {
+            it.copy(
+                editingSlot = slot,
+                slotSearchQuery = "",
+                slotSearchResults = emptyList(),
+                slotAddressResults = emptyList(),
+                isSearchingSlotAddresses = false
+            )
+        }
         viewModelScope.launch {
-            val initial = transitGraphRepository.searchStopGroups("", limit = 20)
+            val initial = transitGraphRepository.searchStopGroups("", limit = 16)
             _uiState.update { it.copy(slotSearchResults = initial) }
         }
     }
 
     fun closeQuickDestinationEditor() {
-        _uiState.update { it.copy(editingSlot = null, slotSearchQuery = "", slotSearchResults = emptyList()) }
+        slotSearchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                editingSlot = null,
+                slotSearchQuery = "",
+                slotSearchResults = emptyList(),
+                slotAddressResults = emptyList(),
+                isSearchingSlotAddresses = false
+            )
+        }
     }
 
     fun onSlotSearchQueryChange(query: String) {
-        _uiState.update { it.copy(slotSearchQuery = query) }
+        val trimmed = query.trim()
+        _uiState.update {
+            it.copy(
+                slotSearchQuery = query,
+                isSearchingSlotAddresses = trimmed.length >= 2
+            )
+        }
         slotSearchJob?.cancel()
         slotSearchJob = viewModelScope.launch {
             delay(80L)
-            val results = transitGraphRepository.searchStopGroups(query, limit = 20)
-            _uiState.update { it.copy(slotSearchResults = results) }
+            val stops = transitGraphRepository.searchStopGroups(trimmed, limit = 12)
+            _uiState.update { it.copy(slotSearchResults = stops) }
+            val addresses = if (trimmed.length >= 2) {
+                addressSearchProvider.searchAddresses(trimmed, limit = 8)
+            } else {
+                emptyList()
+            }
+            _uiState.update {
+                it.copy(
+                    slotAddressResults = addresses,
+                    isSearchingSlotAddresses = false
+                )
+            }
         }
     }
 
     fun assignQuickDestination(slot: QuickDestinationSlot, group: StopGroup) {
         viewModelScope.launch {
-            preferencesRepository.setQuickDestination(slot, group.primaryStopId, group.displayName)
+            preferencesRepository.setQuickDestinationPlace(
+                slot = slot,
+                place = SavedPlace(
+                    title = group.displayName,
+                    subtitle = group.zones.joinToString("/").ifEmpty { "A" },
+                    latitude = group.latitude,
+                    longitude = group.longitude,
+                    stopId = group.primaryStopId
+                )
+            )
             closeQuickDestinationEditor()
         }
+    }
+
+    fun assignQuickDestinationAddress(slot: QuickDestinationSlot, address: AddressResult) {
+        viewModelScope.launch {
+            preferencesRepository.setQuickDestinationPlace(
+                slot = slot,
+                place = SavedPlace(
+                    title = address.displayName,
+                    subtitle = address.subtitle,
+                    latitude = address.latitude,
+                    longitude = address.longitude,
+                    stopId = null
+                )
+            )
+            closeQuickDestinationEditor()
+        }
+    }
+
+    suspend fun resolveQuickDestinationEndpoint(dest: QuickDestination): RouteEndpoint? {
+        val saved = dest.savedPlace
+        if (saved != null && saved.isAddress) {
+            return RouteEndpoint.Address(
+                AddressResult(
+                    id = "saved_${dest.slot.name.lowercase()}",
+                    displayName = saved.title,
+                    subtitle = saved.subtitle.ifBlank { "Poznań" },
+                    latitude = saved.latitude,
+                    longitude = saved.longitude
+                )
+            )
+        }
+        val stopPair = resolveQuickDestinationStop(dest) ?: return null
+        val group = StopGroup(
+            displayName = stopPair.second,
+            primaryStopId = stopPair.first,
+            stopIds = listOf(stopPair.first),
+            zones = listOf("A"),
+            platformCount = 1,
+            latitude = saved?.latitude ?: 0.0,
+            longitude = saved?.longitude ?: 0.0
+        )
+        return RouteEndpoint.Stop(group)
     }
 
     suspend fun resolveQuickDestinationStop(dest: QuickDestination): Pair<String, String>? {

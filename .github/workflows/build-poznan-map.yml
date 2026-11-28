@@ -44,6 +44,37 @@ jobs:
           python3 scripts/build_osm_offline_data.py --out-dir dist_osm
           ls -lh dist_osm/pedestrian_graph.bin.gz dist_osm/poznan_addresses.db.gz
 
+      - name: Generate map_version.json with SHA-256 checksums
+        run: |
+          python3 - <<'PY'
+          import hashlib, json
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          def sha256_file(path: Path) -> str:
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(256 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          now = datetime.now(timezone.utc)
+          pmtiles = Path("poznan.pmtiles")
+          ped_gz = Path("dist_osm/pedestrian_graph.bin.gz")
+          addr_gz = Path("dist_osm/poznan_addresses.db.gz")
+          meta = {
+              "map_version": now.strftime("%Y%m%d.%H%M"),
+              "build_date": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "filename": pmtiles.name,
+              "sha256": sha256_file(pmtiles),
+              "size_bytes": pmtiles.stat().st_size,
+              "pedestrian_graph_sha256": sha256_file(ped_gz) if ped_gz.exists() else "",
+              "addresses_db_sha256": sha256_file(addr_gz) if addr_gz.exists() else "",
+          }
+          Path("map_version.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+          print(json.dumps(meta, indent=2))
+          PY
+
       - name: Publish offline map, pedestrian graph & FTS5 addresses to GitHub Releases (map-v1)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -52,12 +83,14 @@ jobs:
           REPO="${{ github.repository }}"
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" \
+              map_version.json \
               poznan.pmtiles \
               dist_osm/pedestrian_graph.bin.gz \
               dist_osm/poznan_addresses.db.gz \
               --clobber -R "$REPO"
           else
             gh release create "$TAG" \
+              map_version.json \
               poznan.pmtiles \
               dist_osm/pedestrian_graph.bin.gz \
               dist_osm/poznan_addresses.db.gz \

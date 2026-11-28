@@ -37,12 +37,17 @@ jobs:
         id: build_schedule
         run: |
           FORCE_FLAG=""
+          PED_FLAG=""
+          if curl -fsSL "https://github.com/${{ github.repository }}/releases/download/map-v1/pedestrian_graph.bin.gz" -o pedestrian_graph.bin.gz; then
+            PED_FLAG="--pedestrian-graph pedestrian_graph.bin.gz"
+          fi
           if [ "${{ inputs.force_rebuild }}" = "true" ]; then
             FORCE_FLAG="--force-rebuild"
           fi
           python scripts/build_gtfs_db.py \
             --output-dir dist \
             --existing-version-json version.json \
+            $PED_FLAG \
             $FORCE_FLAG
 
       - name: Publish poznan_schedule.db.gz, raptor_graphs.bundle.gz and version.json to GitHub Releases
