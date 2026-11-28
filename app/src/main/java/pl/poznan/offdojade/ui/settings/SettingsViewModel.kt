@@ -152,6 +152,10 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesRepository.setMaxOriginWalkMeters(meters) }
     }
 
+    fun setConsiderRushHourTraffic(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setConsiderRushHourTraffic(enabled) }
+    }
+
     fun setRealtimePollIntervalSec(seconds: Int) {
         viewModelScope.launch { preferencesRepository.setRealtimePollIntervalSec(seconds) }
     }

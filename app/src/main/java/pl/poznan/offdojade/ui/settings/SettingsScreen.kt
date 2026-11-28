@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Watch
 import androidx.compose.material3.Button
@@ -343,6 +344,16 @@ private fun SettingsRootContent(
                         subtitle = s.allowRiskyTransfersDesc,
                         checked = trip.allowRiskyTransfers,
                         onCheckedChange = viewModel::setAllowRiskyTransfers
+                    )
+
+                    SettingsSwitchRow(
+                        title = s.considerRushHourTrafficTitle,
+                        subtitle = s.considerRushHourTrafficDesc,
+                        checked = trip.considerRushHourTraffic,
+                        onCheckedChange = viewModel::setConsiderRushHourTraffic,
+                        leadingIcon = {
+                            Icon(Icons.Default.Traffic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
                     )
 
                     HorizontalDivider()

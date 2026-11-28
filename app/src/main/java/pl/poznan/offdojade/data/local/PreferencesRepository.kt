@@ -169,6 +169,7 @@ class PreferencesRepository(private val context: Context) {
         val IS_ULGOWY_TICKET = booleanPreferencesKey("is_ulgowy_ticket")
         val WALKING_PACE = stringPreferencesKey("walking_pace")
         val MAX_ORIGIN_WALK_METERS = intPreferencesKey("max_origin_walk_meters")
+        val CONSIDER_RUSH_HOUR_TRAFFIC = booleanPreferencesKey("consider_rush_hour_traffic")
         val REALTIME_POLL_INTERVAL_SEC = intPreferencesKey("realtime_poll_interval_sec")
         val AUTO_UPDATE_SCHEDULE = booleanPreferencesKey("auto_update_schedule")
         val SHOW_MAP_LANDMARKS = booleanPreferencesKey("show_map_landmarks")
@@ -455,7 +456,8 @@ class PreferencesRepository(private val context: Context) {
                 allowRiskyTransfers = prefs[Keys.ALLOW_RISKY_TRANSFERS] ?: false,
                 isUlgowyTicket = prefs[Keys.IS_ULGOWY_TICKET] ?: false,
                 walkingPace = WalkingPace.fromKey(prefs[Keys.WALKING_PACE]),
-                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 600).coerceIn(300, 1000)
+                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 600).coerceIn(300, 1000),
+                considerRushHourTraffic = prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] ?: true
             ),
             tripNotifications = TripNotificationSettings(
                 exitAlertsEnabled = prefs[Keys.TRIP_EXIT_ALERTS_ENABLED] ?: true,
@@ -605,6 +607,10 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.MAX_ORIGIN_WALK_METERS] = meters.coerceIn(300, 1000) }
     }
 
+    suspend fun setConsiderRushHourTraffic(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] = enabled }
+    }
+
     suspend fun setRealtimePollIntervalSec(seconds: Int) {
         context.dataStore.edit { it[Keys.REALTIME_POLL_INTERVAL_SEC] = seconds.coerceIn(0, 120) }
     }
@@ -655,6 +661,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.ALLOW_RISKY_TRANSFERS] = false
             prefs[Keys.WALKING_PACE] = WalkingPace.NORMAL.key
             prefs[Keys.MAX_ORIGIN_WALK_METERS] = 600
+            prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] = true
         }
     }
 

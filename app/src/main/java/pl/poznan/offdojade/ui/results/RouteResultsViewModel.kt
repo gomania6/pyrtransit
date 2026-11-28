@@ -39,6 +39,7 @@ import pl.poznan.offdojade.domain.routing.CachedRouteResults
 import pl.poznan.offdojade.domain.routing.RaptorData
 import pl.poznan.offdojade.domain.routing.RaptorEngine
 import pl.poznan.offdojade.domain.routing.TransitGraphRepository
+import pl.poznan.offdojade.domain.traffic.CorridorTrafficSnapshot
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -91,6 +92,14 @@ class RouteResultsViewModel(
 
     val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
+    val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> =
+        realtimeRepository.corridorTrafficSnapshot
+
+    val considerRushHourTraffic: StateFlow<Boolean> = preferencesRepository.appSettings
+        .map { it.tripSettings.considerRushHourTraffic }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     fun getDelayForStop(tripId: String?, stopId: String?): Int? =
         realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId)

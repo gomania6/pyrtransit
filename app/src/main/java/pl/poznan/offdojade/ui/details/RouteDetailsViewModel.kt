@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -27,6 +29,7 @@ import pl.poznan.offdojade.domain.routing.ShapeSlicer
 import pl.poznan.offdojade.domain.routing.TransitGraphRepository
 import pl.poznan.offdojade.domain.routing.TransitLegInsight
 import pl.poznan.offdojade.domain.tariff.ZtmTicketCalculator
+import pl.poznan.offdojade.domain.traffic.CorridorTrafficSnapshot
 import java.io.File
 
 /**
@@ -110,6 +113,14 @@ class RouteDetailsViewModel(
 
     val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
+    val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> =
+        realtimeRepository.corridorTrafficSnapshot
+
+    val considerRushHourTraffic: StateFlow<Boolean> = preferencesRepository.appSettings
+        .map { it.tripSettings.considerRushHourTraffic }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
 
     fun getTripDelaySeconds(tripId: String?, stopId: String? = null): Int? =
         realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId)

@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Tram
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -104,6 +105,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -126,6 +128,8 @@ import pl.poznan.offdojade.domain.model.JourneyLeg
 import pl.poznan.offdojade.domain.model.TransitJourney
 import pl.poznan.offdojade.domain.model.TransportMode
 import pl.poznan.offdojade.domain.tariff.ZtmTicketCalculator
+import pl.poznan.offdojade.domain.traffic.JourneyTrafficEvaluator
+import pl.poznan.offdojade.domain.traffic.TrafficDelayWarning
 import pl.poznan.offdojade.ui.components.AnimatedLiveSignal
 import pl.poznan.offdojade.ui.components.TimeFormatUtils
 import pl.poznan.offdojade.ui.localization.LocalStrings
@@ -148,6 +152,8 @@ fun RouteResultsScreen(
     val liveTripDelays by viewModel.liveTripDelays.collectAsStateWithLifecycle()
     val liveVehicles by viewModel.liveVehicles.collectAsStateWithLifecycle()
     val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
+    val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
+    val considerRushHourTraffic by viewModel.considerRushHourTraffic.collectAsStateWithLifecycle()
     var offlineBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val s = LocalStrings.current
     val context = LocalContext.current
@@ -661,11 +667,26 @@ fun RouteResultsScreen(
                                         }
                                     }
 
+                                    val trafficWarning = remember(
+                                        journey.id,
+                                        todayDate,
+                                        corridorTrafficSnapshot,
+                                        considerRushHourTraffic
+                                    ) {
+                                        JourneyTrafficEvaluator.evaluateJourney(
+                                            journey = journey,
+                                            todayDate = todayDate,
+                                            corridorSnapshot = corridorTrafficSnapshot,
+                                            rushHourEnabled = considerRushHourTraffic
+                                        )
+                                    }
+
                                     MinimalJourneyCard(
                                         journey = journey,
                                         referenceNowSec = liveNowSec,
                                         liveTripDelays = liveTripDelays,
                                         liveVehicles = liveVehicles,
+                                        trafficWarning = trafficWarning,
                                         getStopDelaySec = { tripId, stopId ->
                                             // Зависимость от lastUpdatedTimestamp гарантирует перерасчёт при каждом пакете GTFS-RT
                                             @Suppress("UNUSED_EXPRESSION")
@@ -725,6 +746,7 @@ private fun MinimalJourneyCard(
     referenceNowSec: Int,
     liveTripDelays: Map<String, Int> = emptyMap(),
     liveVehicles: List<LiveVehicle> = emptyList(),
+    trafficWarning: TrafficDelayWarning? = null,
     getStopDelaySec: (String, String?) -> Int? = { _, _ -> null },
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -1013,7 +1035,7 @@ private fun MinimalJourneyCard(
             // Правая колонка (измеряется до weight(1f), поэтому время и цена никогда не обрезаются)
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
                     text = TimeFormatUtils.formatDuration(journey.totalDurationMinutes, s),
@@ -1024,6 +1046,37 @@ private fun MinimalJourneyCard(
                     maxLines = 1,
                     softWrap = false
                 )
+                if (trafficWarning != null) {
+                    val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    val warnFg = if (isDarkCard) DelayAmber else Color(0xFF9A5B00)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = DelayAmber.copy(alpha = if (isDarkCard) 0.18f else 0.14f),
+                        border = BorderStroke(0.7.dp, DelayAmber.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = warnFg,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = "${trafficWarning.compactRangeText} ${s.minShort}",
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = warnFg,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
                 if (!ticket.hasNonZtmPksLeg && !ticket.hasRailLeg) {
                     Text(
                         text = ZtmTicketCalculator.formatPln(bestPricePln),

@@ -150,6 +150,10 @@ import pl.poznan.offdojade.domain.model.TransportMode
 import pl.poznan.offdojade.data.gtfs.GeoUtils
 import pl.poznan.offdojade.domain.routing.RaptorData
 import pl.poznan.offdojade.domain.routing.TransitLegInsight
+import pl.poznan.offdojade.domain.traffic.CorridorTrafficSnapshot
+import pl.poznan.offdojade.domain.traffic.JourneyTrafficEvaluator
+import pl.poznan.offdojade.domain.traffic.TrafficDelayWarning
+import pl.poznan.offdojade.domain.traffic.TrafficWarningSource
 import pl.poznan.offdojade.ui.components.AnimatedLiveSignal
 import pl.poznan.offdojade.ui.components.LocalMapMaxFps
 import pl.poznan.offdojade.ui.components.LocalShowMapLandmarks
@@ -166,6 +170,7 @@ import pl.poznan.offdojade.ui.theme.NightBusOnWhite
 import pl.poznan.offdojade.ui.theme.NightBusWhite
 import pl.poznan.offdojade.ui.theme.OfflineGray
 import java.io.File
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 
@@ -213,13 +218,15 @@ private sealed interface TimelineDisplayItem {
         val isPlatformChange: Boolean = false,
         val nextPlatformCode: String = "",
         val focusLat: Double? = null,
-        val focusLon: Double? = null
+        val focusLon: Double? = null,
+        val isHighTrafficTransferRisk: Boolean = false
     ) : TimelineDisplayItem
 
     data class Transit(
         val leg: JourneyLeg.TransitLeg,
         val legIndex: Int,
-        val accentColor: Color
+        val accentColor: Color,
+        val trafficWarning: TrafficDelayWarning? = null
     ) : TimelineDisplayItem
 }
 
@@ -228,9 +235,29 @@ private fun parseHexColor(hex: String): Color =
 
 private fun buildTimelineItems(
     journey: TransitJourney,
-    isDarkTheme: Boolean
+    isDarkTheme: Boolean,
+    todayDate: LocalDate,
+    corridorSnapshot: CorridorTrafficSnapshot,
+    considerRushHourTraffic: Boolean
 ): List<TimelineDisplayItem> {
     val result = ArrayList<TimelineDisplayItem>(journey.legs.size + 2)
+    val dayOffset = (journey.transitDepartureTimeSec / 86_400).coerceAtLeast(0)
+    val travelDate = todayDate.plusDays(dayOffset.toLong())
+    val isFutureDay = journey.isFutureDay || dayOffset > 0
+
+    // Предварительно оцениваем предупреждения о пробках по всем транзитным сегментам
+    val warningByLegIndex = HashMap<Int, TrafficDelayWarning?>()
+    for (i in journey.legs.indices) {
+        val leg = journey.legs[i] as? JourneyLeg.TransitLeg ?: continue
+        warningByLegIndex[i] = JourneyTrafficEvaluator.evaluateLeg(
+            leg = leg,
+            travelDate = travelDate,
+            isFutureDay = isFutureDay,
+            corridorSnapshot = corridorSnapshot,
+            rushHourEnabled = considerRushHourTraffic
+        )
+    }
+
     var transitIdx = 0
     for (i in journey.legs.indices) {
         when (val leg = journey.legs[i]) {
@@ -262,6 +289,8 @@ private fun buildTimelineItems(
                 val midPoint = leg.polyline.takeIf { it.size >= 3 }?.let { it[it.size / 2] }
                 val focusLat = midPoint?.first ?: ((leg.fromLat + leg.toLat) / 2.0)
                 val focusLon = midPoint?.second ?: ((leg.fromLon + leg.toLon) / 2.0)
+                val prevWarning = if (prevTransit != null && nextTransit != null) warningByLegIndex[i - 1] else null
+                val waitMins = (waitSec + 30) / 60
                 result.add(
                     TimelineDisplayItem.WalkOrWait(
                         walkLeg = leg,
@@ -270,7 +299,11 @@ private fun buildTimelineItems(
                         isPlatformChange = isPlatformChange,
                         nextPlatformCode = nextTransit?.boardingStop?.platformCode.orEmpty(),
                         focusLat = focusLat,
-                        focusLon = focusLon
+                        focusLon = focusLon,
+                        isHighTrafficTransferRisk = JourneyTrafficEvaluator.isHighRiskTrafficTransfer(
+                            prevLegWarning = prevWarning,
+                            transferWaitMinutes = waitMins
+                        )
                     )
                 )
             }
@@ -281,13 +314,18 @@ private fun buildTimelineItems(
                     // Пересадка на той же остановке — точная разница отображаемых минут
                     val totalDisplayedMins =
                         ((leg.startTimeSec / 60) - (prevTransit.endTimeSec / 60)).coerceAtLeast(0)
+                    val prevWarning = warningByLegIndex[i - 1]
                     result.add(
                         TimelineDisplayItem.WalkOrWait(
                             walkLeg = null,
                             walkSeconds = 0,
                             waitSeconds = totalDisplayedMins * 60,
                             focusLat = (prevTransit.alightingStop.latitude + leg.boardingStop.latitude) / 2.0,
-                            focusLon = (prevTransit.alightingStop.longitude + leg.boardingStop.longitude) / 2.0
+                            focusLon = (prevTransit.alightingStop.longitude + leg.boardingStop.longitude) / 2.0,
+                            isHighTrafficTransferRisk = JourneyTrafficEvaluator.isHighRiskTrafficTransfer(
+                                prevLegWarning = prevWarning,
+                                transferWaitMinutes = totalDisplayedMins
+                            )
                         )
                     )
                 }
@@ -300,7 +338,14 @@ private fun buildTimelineItems(
                         isDarkTheme = isDarkTheme
                     )
                 )
-                result.add(TimelineDisplayItem.Transit(leg = leg, legIndex = transitIdx, accentColor = color))
+                result.add(
+                    TimelineDisplayItem.Transit(
+                        leg = leg,
+                        legIndex = transitIdx,
+                        accentColor = color,
+                        trafficWarning = warningByLegIndex[i]
+                    )
+                )
                 transitIdx++
             }
         }
@@ -318,6 +363,8 @@ fun RouteDetailsScreen(
     val liveVehicles by viewModel.liveVehicles.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
     val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
+    val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
+    val considerRushHourTraffic by viewModel.considerRushHourTraffic.collectAsStateWithLifecycle()
     val trackedJourneyId by TripTrackingService.trackedJourneyId.collectAsStateWithLifecycle()
     val journey = state.journey
     val context = LocalContext.current
@@ -444,7 +491,16 @@ fun RouteDetailsScreen(
         }
 
         val isDarkMap = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        val timelineItems = remember(journey, isDarkMap) { buildTimelineItems(journey, isDarkMap) }
+        val todayDate = remember { LocalDate.now(ZoneId.of("Europe/Warsaw")) }
+        val timelineItems = remember(journey, isDarkMap, todayDate, corridorTrafficSnapshot, considerRushHourTraffic) {
+            buildTimelineItems(
+                journey = journey,
+                isDarkTheme = isDarkMap,
+                todayDate = todayDate,
+                corridorSnapshot = corridorTrafficSnapshot,
+                considerRushHourTraffic = considerRushHourTraffic
+            )
+        }
 
         BoxWithConstraints(
             modifier = Modifier
@@ -1140,6 +1196,7 @@ private fun ExpandedTimelinePanel(
                     leg = item.leg,
                     accent = item.accentColor,
                     insight = legInsights[item.leg.tripId],
+                    trafficWarning = item.trafficWarning,
                     expanded = expandedLegs[index] == true,
                     onToggleExpand = { expandedLegs[index] = !(expandedLegs[index] == true) },
                     onFocusLeg = { onFocusTransitLeg(item.legIndex) },
@@ -1522,8 +1579,34 @@ private fun JakdojadeWalkOrWaitRow(
                         )
                     }
 
-                    // Компактная плашка предупреждения при короткой пересадке (waitMinutes <= 2)
-                    if (isTightTransfer) {
+                    // Плашка предупреждения при высоком риске срыва пересадки из-за пробок (< 6 мин) или короткой пересадке (<= 2 мин)
+                    if (item.isHighTrafficTransferRisk) {
+                        val riskColor = if (isDark) Color(0xFFF87171) else DelayRed
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = riskColor.copy(alpha = 0.14f),
+                            border = BorderStroke(0.8.dp, riskColor.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = riskColor,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = s.trafficTightTransferRiskWarning,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = riskColor
+                                )
+                            }
+                        }
+                    } else if (isTightTransfer) {
                         val warnColor = if (isDark) DelayAmber else Color(0xFF9A5B00)
                         Surface(
                             shape = RoundedCornerShape(8.dp),
@@ -1673,6 +1756,7 @@ private fun JakdojadeTransitLegBlock(
     leg: JourneyLeg.TransitLeg,
     accent: Color,
     insight: TransitLegInsight?,
+    trafficWarning: TrafficDelayWarning? = null,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onFocusLeg: () -> Unit = {},
@@ -1870,6 +1954,45 @@ private fun JakdojadeTransitLegBlock(
                         maxLines = 1,
                         softWrap = false
                     )
+                }
+
+                // Предупреждение о возможных задержках автобуса из-за пробок (живых или часа пик)
+                if (trafficWarning != null) {
+                    val warnColor = if (isDark) DelayAmber else Color(0xFF9A5B00)
+                    val warningText = when (trafficWarning.source) {
+                        TrafficWarningSource.LIVE_CORRIDOR ->
+                            s.trafficLiveDelayWarning(trafficWarning.minDelayMinutes, trafficWarning.maxDelayMinutes)
+                        TrafficWarningSource.RUSH_HOUR_PROFILE ->
+                            s.trafficRushHourWarning(trafficWarning.minDelayMinutes, trafficWarning.maxDelayMinutes)
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        color = DelayAmber.copy(alpha = if (isDark) 0.16f else 0.13f),
+                        border = BorderStroke(0.75.dp, DelayAmber.copy(alpha = 0.50f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = warnColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = warningText,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = warnColor,
+                                softWrap = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
 
                 // Примерная частота отправлений и альтернативные линии

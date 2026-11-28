@@ -67,7 +67,12 @@ data class AppExtendedStrings(
     val updateMapNowAction: String,
     val frequentPlacesTitle: String,
     val recentPlacesTitle: String,
-    val fitEntireRouteTooltip: String
+    val fitEntireRouteTooltip: String,
+    val considerRushHourTrafficTitle: String,
+    val considerRushHourTrafficDesc: String,
+    val trafficLiveDelayWarning: (Int, Int) -> String,
+    val trafficRushHourWarning: (Int, Int) -> String,
+    val trafficTightTransferRiskWarning: String
 )
 
 data class AppStrings(
@@ -390,6 +395,11 @@ data class AppStrings(
     val frequentPlacesTitle: String get() = ext.frequentPlacesTitle
     val recentPlacesTitle: String get() = ext.recentPlacesTitle
     val fitEntireRouteTooltip: String get() = ext.fitEntireRouteTooltip
+    val considerRushHourTrafficTitle: String get() = ext.considerRushHourTrafficTitle
+    val considerRushHourTrafficDesc: String get() = ext.considerRushHourTrafficDesc
+    fun trafficLiveDelayWarning(minMin: Int, maxMin: Int): String = ext.trafficLiveDelayWarning(minMin, maxMin)
+    fun trafficRushHourWarning(minMin: Int, maxMin: Int): String = ext.trafficRushHourWarning(minMin, maxMin)
+    val trafficTightTransferRiskWarning: String get() = ext.trafficTightTransferRiskWarning
     fun ticketDurationLabel(ticketId: String, maxMinutes: Int): String = when (ticketId) {
         "t24h" -> ticket24hLabel
         else -> "$maxMinutes $minShort"
@@ -746,7 +756,12 @@ private val RussianStrings = AppStrings(
         updateMapNowAction = "Обновить карту и данные",
         frequentPlacesTitle = "Частые места",
         recentPlacesTitle = "Недавние места",
-        fitEntireRouteTooltip = "Весь маршрут"
+        fitEntireRouteTooltip = "Весь маршрут",
+        considerRushHourTrafficTitle = "Учитывать утренние/вечерние пробки",
+        considerRushHourTrafficDesc = "Предупреждать о задержках автобусов в часы пик (Пн–Пт) и риске срыва коротких пересадок",
+        trafficLiveDelayWarning = { minM, maxM -> "Живая пробка на участке: задержка $minM–$maxM мин по соседним рейсам" },
+        trafficRushHourWarning = { minM, maxM -> "Возможна задержка $minM–$maxM мин из-за пробок на участке" },
+        trafficTightTransferRiskWarning = "Высокий риск опоздать на стыковочный рейс из-за пробок (запас < 6 мин)"
     )
 )
 
@@ -1063,7 +1078,12 @@ private val UkrainianStrings = AppStrings(
         updateMapNowAction = "Оновити карту і дані",
         frequentPlacesTitle = "Часті місця",
         recentPlacesTitle = "Недавні місця",
-        fitEntireRouteTooltip = "Весь маршрут"
+        fitEntireRouteTooltip = "Весь маршрут",
+        considerRushHourTrafficTitle = "Враховувати ранкові/вечірні затори",
+        considerRushHourTrafficDesc = "Попереджати про затримки автобусів у години пік (Пн–Пт) і ризик зриву коротких пересадок",
+        trafficLiveDelayWarning = { minM, maxM -> "Живий затор на ділянці: затримка $minM–$maxM хв за сусідніми рейсами" },
+        trafficRushHourWarning = { minM, maxM -> "Можлива затримка $minM–$maxM хв через затори на ділянці" },
+        trafficTightTransferRiskWarning = "Високий ризик запізнитися на пересадку через затори (запас < 6 хв)"
     )
 )
 
@@ -1380,7 +1400,12 @@ private val PolishStrings = AppStrings(
         updateMapNowAction = "Zaktualizuj mapę i dane",
         frequentPlacesTitle = "Częste miejsca",
         recentPlacesTitle = "Ostatnie miejsca",
-        fitEntireRouteTooltip = "Cała trasa"
+        fitEntireRouteTooltip = "Cała trasa",
+        considerRushHourTrafficTitle = "Uwzględniaj korki w godzinach szczytu",
+        considerRushHourTrafficDesc = "Ostrzegaj przed opóźnieniami autobusów (Pn–Pt) i ryzykiem utraty krótkiej przesiadki",
+        trafficLiveDelayWarning = { minM, maxM -> "Korek na żywo: opóźnienie $minM–$maxM min na tym odcinku" },
+        trafficRushHourWarning = { minM, maxM -> "Możliwe opóźnienie $minM–$maxM min z powodu korków na odcinku" },
+        trafficTightTransferRiskWarning = "Wysokie ryzyko spóźnienia na przesiadkę przez korki (zapas < 6 min)"
     )
 )
 
@@ -1690,7 +1715,12 @@ private val EnglishStrings = AppStrings(
         updateMapNowAction = "Update map & data",
         frequentPlacesTitle = "Frequent places",
         recentPlacesTitle = "Recent places",
-        fitEntireRouteTooltip = "Show entire route"
+        fitEntireRouteTooltip = "Show entire route",
+        considerRushHourTrafficTitle = "Account for rush-hour traffic",
+        considerRushHourTrafficDesc = "Warn about weekday bus delays in peak hours and tight transfer risks",
+        trafficLiveDelayWarning = { minM, maxM -> "Live congestion ahead: $minM–$maxM min delay reported on corridor" },
+        trafficRushHourWarning = { minM, maxM -> "Possible $minM–$maxM min delay due to peak-hour traffic" },
+        trafficTightTransferRiskWarning = "High risk of missing connecting transit due to traffic (< 6 min buffer)"
     )
 )
 
@@ -2000,6 +2030,11 @@ private val GermanStrings = AppStrings(
         updateMapNowAction = "Karte & Daten aktualisieren",
         frequentPlacesTitle = "Häufige Orte",
         recentPlacesTitle = "Letzte Orte",
-        fitEntireRouteTooltip = "Gesamte Route"
+        fitEntireRouteTooltip = "Gesamte Route",
+        considerRushHourTrafficTitle = "Berufsverkehr berücksichtigen",
+        considerRushHourTrafficDesc = "Vor Busverspätungen zur Stoßzeit (Mo–Fr) und knappen Umstiegen warnen",
+        trafficLiveDelayWarning = { minM, maxM -> "Live-Stau auf der Strecke: $minM–$maxM Min. Verspätung" },
+        trafficRushHourWarning = { minM, maxM -> "Mögliche Verspätung von $minM–$maxM Min. durch Stau" },
+        trafficTightTransferRiskWarning = "Hohes Risiko, den Anschluss wegen Stau zu verpassen (< 6 Min. Puffer)"
     )
 )

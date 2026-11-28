@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import pl.poznan.offdojade.config.AppConfig
+import pl.poznan.offdojade.domain.traffic.CorridorTrafficAnalyzer
+import pl.poznan.offdojade.domain.traffic.CorridorTrafficSnapshot
 import java.util.concurrent.ConcurrentHashMap
 
 sealed interface RealtimeStatus {
@@ -44,6 +46,7 @@ data class StopTimeDelayEntry(
 
 data class TripRealtimeUpdate(
     val tripId: String,
+    val routeId: String? = null,
     val tripDelaySeconds: Int?,
     val stopUpdates: List<StopTimeDelayEntry>
 ) {
@@ -98,6 +101,9 @@ class RealtimeRepository(
      */
     private val _lastUpdatedTimestamp = MutableStateFlow(0L)
     val lastUpdatedTimestamp: StateFlow<Long> = _lastUpdatedTimestamp.asStateFlow()
+
+    private val _corridorTrafficSnapshot = MutableStateFlow(CorridorTrafficSnapshot())
+    val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> = _corridorTrafficSnapshot.asStateFlow()
 
     /**
      * Запускает бесконечный цикл опроса с настраиваемым интервалом [intervalMsProvider]
@@ -162,6 +168,7 @@ class RealtimeRepository(
 
                     val updateObj = TripRealtimeUpdate(
                         tripId = tripId,
+                        routeId = tu.trip.route_id?.takeIf { it.isNotBlank() },
                         tripDelaySeconds = tripLevelDelay,
                         stopUpdates = stopEntries
                     )
@@ -179,6 +186,7 @@ class RealtimeRepository(
                 tripUpdates.putAll(updatedDetail)
                 coreTripUpdates.clear()
                 coreTripUpdates.putAll(updatedCore)
+                _corridorTrafficSnapshot.value = CorridorTrafficAnalyzer.buildSnapshot(updatedDetail.values)
                 anySuccess = true
             } else {
                 // 304 Not Modified — данные актуальны, повторный парсинг пропущен
