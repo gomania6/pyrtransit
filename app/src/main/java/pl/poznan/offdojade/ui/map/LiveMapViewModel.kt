@@ -85,6 +85,9 @@ class LiveMapViewModel(
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeRepository.status
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RealtimeStatus.Offline())
 
+    val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
     private var selectJob: Job? = null
 
     init {
@@ -99,25 +102,24 @@ class LiveMapViewModel(
         viewModelScope.launch {
             combine(
                 realtimeRepository.vehicles,
+                realtimeRepository.lastUpdatedTimestamp,
                 transitGraphRepository.graph
-            ) { rawVehicles, _ ->
-                rawVehicles
-            }.collect { rawVehicles ->
+            ) { rawVehicles, lastSyncMs, _ ->
+                rawVehicles to lastSyncMs
+            }.collect { (rawVehicles, lastSyncMs) ->
                 val enriched = withContext(Dispatchers.Default) {
                     rawVehicles.map { v -> enrichVehicle(v) }
                 }
                 val currentSelectedId = _uiState.value.selectedVehicle?.vehicle?.vehicleId
+                val effectiveSyncMs = lastSyncMs.takeIf { it > 0L } ?: System.currentTimeMillis()
                 _uiState.update { state ->
                     val filtered = applyFilter(enriched, state.filter, state.lineQuery)
                     val refreshedSelected = if (currentSelectedId != null) {
                         val updatedVeh = enriched.firstOrNull { it.vehicleId == currentSelectedId }
                         if (updatedVeh != null && state.selectedVehicle != null) {
-                            val feedMs = (realtimeRepository.status.value as? RealtimeStatus.Live)?.lastUpdatedEpochMs
-                                ?: System.currentTimeMillis()
-                            val updatedMs = updatedVeh.timestampEpochSec?.takeIf { it > 0L }?.let { it * 1000L } ?: feedMs
                             state.selectedVehicle.copy(
                                 vehicle = updatedVeh,
-                                lastUpdatedEpochMs = updatedMs
+                                lastUpdatedEpochMs = effectiveSyncMs
                             )
                         } else {
                             state.selectedVehicle
@@ -202,9 +204,9 @@ class LiveMapViewModel(
                 snapshot?.stops?.map { it.latitude to it.longitude }.orEmpty()
             }
 
-            val feedMs = (realtimeRepository.status.value as? RealtimeStatus.Live)?.lastUpdatedEpochMs
+            val feedMs = realtimeRepository.lastUpdatedTimestamp.value.takeIf { it > 0L }
+                ?: (realtimeRepository.status.value as? RealtimeStatus.Live)?.lastUpdatedEpochMs
                 ?: System.currentTimeMillis()
-            val updatedMs = target.timestampEpochSec?.takeIf { it > 0L }?.let { it * 1000L } ?: feedMs
             val resolvedHeadsign = snapshot?.headsign?.takeIf { it.isNotBlank() } ?: target.headsign
 
             _uiState.update { state ->
@@ -219,7 +221,7 @@ class LiveMapViewModel(
                         nextStopName = snapshot?.nextStopName,
                         routeCoordinates = shapeCoords,
                         routeStops = snapshot?.stops.orEmpty(),
-                        lastUpdatedEpochMs = updatedMs
+                        lastUpdatedEpochMs = feedMs
                     )
                 )
             }
@@ -241,8 +243,8 @@ class LiveMapViewModel(
         val delaySec = resolveDelay(v.tripId)
         val colorHex = when {
             isNight -> "#EAEFF5"
-            isTram -> "#3FA372"
-            else -> "#4B83C3"
+            isTram -> "#34D399"
+            else -> "#38BDF8"
         }
         return EnrichedMapVehicle(
             vehicleId = v.vehicleId,
@@ -262,17 +264,8 @@ class LiveMapViewModel(
         )
     }
 
-    private fun resolveDelay(tripId: String?): Int {
-        if (tripId.isNullOrBlank()) return 0
-        realtimeRepository.tripDelaysSec[tripId]?.let { return it }
-        val core = tripId.substringAfter('_', "")
-        if (core.isNotEmpty()) {
-            realtimeRepository.tripDelaysSec.entries
-                .firstOrNull { it.key.substringAfter('_', "") == core }
-                ?.let { return it.value }
-        }
-        return 0
-    }
+    private fun resolveDelay(tripId: String?, stopId: String? = null): Int =
+        realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId) ?: 0
 
     private fun applyFilter(
         vehicles: List<EnrichedMapVehicle>,

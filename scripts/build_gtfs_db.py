@@ -1042,7 +1042,71 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def build_database(zip_path: Path, output_dir: Path, rail_zip_path: Path | None = None) -> dict:
+def extract_feed_version(zip_path: Path) -> str:
+    """Читает `feed_version` из `feed_info.txt` внутри GTFS ZIP (если файл присутствует)."""
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for row in read_zip_csv(zf, "feed_info.txt"):
+                fv = (row.get("feed_version") or "").strip()
+                if fv:
+                    return fv
+                start = (row.get("feed_start_date") or "").strip()
+                end = (row.get("feed_end_date") or "").strip()
+                if start or end:
+                    return f"{start}-{end}".strip("-")
+    except Exception:
+        pass
+    return "n/a"
+
+
+def write_job_summary(
+    summary_path: Path | None,
+    check_time_utc: str,
+    feed_version: str,
+    ztm_zip_sha256: str,
+    status_label: str,
+    force_rebuild: bool,
+    metadata: dict | None = None,
+) -> None:
+    if summary_path is None:
+        return
+    lines = [
+        "### PyrTransit • ZTM Poznań Schedule Check",
+        "",
+        "| Параметр | Значение |",
+        "| --- | --- |",
+        f"| Время проверки (UTC) | `{check_time_utc}` |",
+        f"| `feed_version` (`feed_info.txt`) | `{feed_version}` |",
+        f"| SHA-256 архива ZTM | `{ztm_zip_sha256}` |",
+        f"| Принудительная пересборка (`force_rebuild`) | `{str(force_rebuild).lower()}` |",
+        f"| Статус | **{status_label}** |",
+    ]
+    if metadata is not None:
+        lines.extend([
+            f"| Остановок / Рейсов | `{metadata.get('stops_count', 0)}` / `{metadata.get('trips_count', 0)}` |",
+            f"| Размер `poznan_schedule.db.gz` | `{metadata.get('compressed_size_bytes', 0) / (1024 * 1024):.2f} MB` |",
+        ])
+    lines.append("")
+    summary_path.parent.mkdir(parents=True, exist_ok=True)
+    with summary_path.open("a", encoding="utf-8") as f:
+        f.write("\n".join(lines) + "\n")
+
+
+def write_github_output(output_path: Path | None, values: dict[str, str]) -> None:
+    if output_path is None:
+        return
+    with output_path.open("a", encoding="utf-8") as f:
+        for key, val in values.items():
+            f.write(f"{key}={val}\n")
+
+
+def build_database(
+    zip_path: Path,
+    output_dir: Path,
+    rail_zip_path: Path | None = None,
+    ztm_zip_sha256: str | None = None,
+    feed_version: str | None = None,
+) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     db_path = output_dir / "poznan_schedule.db"
     gz_path = output_dir / "poznan_schedule.db.gz"
@@ -1257,9 +1321,14 @@ def build_database(zip_path: Path, output_dir: Path, rail_zip_path: Path | None 
         f"{bundle_meta['raptor_bundle_unique_graphs']} unique graphs for {len(bundle_meta['raptor_bundle_dates'])} days)"
     )
 
+    resolved_zip_sha256 = ztm_zip_sha256 or sha256_file(zip_path)
+    resolved_feed_version = feed_version or extract_feed_version(zip_path)
+
     metadata = {
         "build_date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "sha256": db_sha256,
+        "ztm_zip_sha256": resolved_zip_sha256,
+        "feed_version": resolved_feed_version,
         "db_filename": "poznan_schedule.db.gz",
         "size_bytes": db_size,
         "compressed_size_bytes": gz_size,
@@ -1294,7 +1363,30 @@ def main() -> None:
     parser.add_argument("--rail-zip", type=Path, default=None, help="Optional local Rail GTFS ZIP path")
     parser.add_argument("--no-rail", action="store_true", help="Skip Koleje Wielkopolskie / Polregio rail merge")
     parser.add_argument("--output-dir", type=Path, default=Path("dist"), help="Output directory")
+    parser.add_argument(
+        "--existing-version-json",
+        type=Path,
+        default=None,
+        help="Path to existing version.json to compare ztm_zip_sha256 and skip unchanged builds",
+    )
+    parser.add_argument(
+        "--force-rebuild",
+        action="store_true",
+        help="Ignore SHA-256 match and force full database & release rebuild",
+    )
+    parser.add_argument(
+        "--summary-file",
+        type=Path,
+        default=None,
+        help="Optional Markdown summary file path (defaults to $GITHUB_STEP_SUMMARY if set)",
+    )
     args = parser.parse_args()
+
+    check_time_utc = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    summary_env = os.environ.get("GITHUB_STEP_SUMMARY")
+    summary_path = args.summary_file or (Path(summary_env) if summary_env else None)
+    gh_output_env = os.environ.get("GITHUB_OUTPUT")
+    gh_output_path = Path(gh_output_env) if gh_output_env else None
 
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = args.zip
@@ -1303,11 +1395,70 @@ def main() -> None:
             print(f"Downloading ZTM Poznań GTFS from {ZTM_GTFS_URL}...")
             download_gtfs_zip(ZTM_GTFS_URL, zip_path)
 
+        ztm_zip_sha256 = sha256_file(zip_path)
+        feed_version = extract_feed_version(zip_path)
+
+        existing_zip_sha256 = None
+        if args.existing_version_json is not None and args.existing_version_json.exists():
+            try:
+                existing_meta = json.loads(args.existing_version_json.read_text(encoding="utf-8"))
+                existing_zip_sha256 = existing_meta.get("ztm_zip_sha256")
+            except Exception as exc:
+                print(f"WARNING: Could not parse existing version.json: {exc}")
+
+        if (
+            not args.force_rebuild
+            and existing_zip_sha256
+            and existing_zip_sha256.lower() == ztm_zip_sha256.lower()
+        ):
+            print(f"ZTM GTFS unchanged (sha256={ztm_zip_sha256}, feed_version={feed_version}). Skipping rebuild.")
+            write_job_summary(
+                summary_path=summary_path,
+                check_time_utc=check_time_utc,
+                feed_version=feed_version,
+                ztm_zip_sha256=ztm_zip_sha256,
+                status_label="Без изменений",
+                force_rebuild=False,
+            )
+            write_github_output(
+                gh_output_path,
+                {
+                    "updated": "false",
+                    "feed_version": feed_version,
+                    "ztm_zip_sha256": ztm_zip_sha256,
+                },
+            )
+            return
+
         rail_zip_path: Path | None = args.rail_zip
         if rail_zip_path is None and not args.no_rail:
             rail_zip_path = download_rail_gtfs_with_fallback(Path(tmp) / "rail_gtfs.zip")
 
-        meta = build_database(zip_path, args.output_dir, rail_zip_path=rail_zip_path)
+        meta = build_database(
+            zip_path=zip_path,
+            output_dir=args.output_dir,
+            rail_zip_path=rail_zip_path,
+            ztm_zip_sha256=ztm_zip_sha256,
+            feed_version=feed_version,
+        )
+        status_label = "Обновлено (принудительно)" if args.force_rebuild else "Обновлено"
+        write_job_summary(
+            summary_path=summary_path,
+            check_time_utc=check_time_utc,
+            feed_version=feed_version,
+            ztm_zip_sha256=ztm_zip_sha256,
+            status_label=status_label,
+            force_rebuild=args.force_rebuild,
+            metadata=meta,
+        )
+        write_github_output(
+            gh_output_path,
+            {
+                "updated": "true",
+                "feed_version": feed_version,
+                "ztm_zip_sha256": ztm_zip_sha256,
+            },
+        )
         print("Build complete:", json.dumps(meta, indent=2))
 
 

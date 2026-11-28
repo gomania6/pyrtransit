@@ -55,8 +55,27 @@ class TransitGraphRepository(
     @Volatile
     private var cachedAlternateDayGraph: Pair<Int, RaptorData>? = null
 
+    /** Кэш активных `trip_id` на текущие календарные сутки (пересчитывается один раз при старте и смене суток) */
+    @Volatile
+    private var cachedActiveTripIdsForDate: Pair<Int, Set<String>>? = null
+
     @Volatile
     var cachedRouteResults: CachedRouteResults? = null
+
+    /**
+     * Возвращает кэшированный набор активных `trip_id` на текущие календарные сутки.
+     */
+    suspend fun getActiveTripIdsForToday(): Set<String> {
+        val today = LocalDate.now(WARSAW_ZONE)
+        val todayInt = ServiceCalendarResolver.toYyyymmdd(today)
+        cachedActiveTripIdsForDate?.let { (cachedDate, trips) ->
+            if (cachedDate == todayInt && trips.isNotEmpty()) return trips
+        }
+        val graph = ensureLoadedForToday() ?: return emptySet()
+        val tripSet = graph.tripIdToIndex.keys
+        cachedActiveTripIdsForDate = todayInt to tripSet
+        return tripSet
+    }
 
     fun selectJourney(journey: TransitJourney) {
         _selectedJourney.value = journey
@@ -179,6 +198,7 @@ class TransitGraphRepository(
                     )
                     if (cached != null && cached.stopCount > 0) {
                         cachedStopGroups = groupStopsFromRaptorData(cached)
+                        cachedActiveTripIdsForDate = dateInt to cached.tripIdToIndex.keys
                         _graph.value = cached
                         databaseHolder.pruneOldGraphCaches(dateInt)
                         return@withContext cached
@@ -212,6 +232,7 @@ class TransitGraphRepository(
                 )
                 cachedStopGroups = groupStopsByName(stops)
                 cachedAlternateDayGraph = null
+                cachedActiveTripIdsForDate = dateInt to built.tripIdToIndex.keys
                 _graph.value = built
 
                 // Сохраняем бинарный кэш на диск асинхронно в фоне, не задерживая пользователя!

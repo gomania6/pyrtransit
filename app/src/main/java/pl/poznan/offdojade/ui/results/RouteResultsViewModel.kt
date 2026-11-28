@@ -3,6 +3,9 @@ package pl.poznan.offdojade.ui.results
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,9 +19,15 @@ import kotlinx.coroutines.withContext
 import pl.poznan.offdojade.config.AppConfig
 import pl.poznan.offdojade.data.gtfs.GeoUtils
 import pl.poznan.offdojade.data.local.PreferencesRepository
+import pl.poznan.offdojade.data.location.GpsReadiness
 import pl.poznan.offdojade.data.location.LocationProvider
+import pl.poznan.offdojade.data.location.PedestrianRouter
+import pl.poznan.offdojade.data.location.StrictLocationResult
+import pl.poznan.offdojade.data.realtime.LiveVehicle
 import pl.poznan.offdojade.data.realtime.RealtimeRepository
 import pl.poznan.offdojade.data.realtime.RealtimeStatus
+import pl.poznan.offdojade.domain.model.CatchabilityInfo
+import pl.poznan.offdojade.domain.model.CatchabilityStatus
 import pl.poznan.offdojade.domain.model.JourneyLeg
 import pl.poznan.offdojade.domain.model.RouteEndpoint
 import pl.poznan.offdojade.domain.model.RouteSearchRequest
@@ -37,7 +46,10 @@ import java.time.temporal.ChronoUnit
 enum class RouteSearchError {
     SCHEDULE_NOT_LOADED,
     NO_ROUTES_FOUND,
-    TOO_CLOSE_WALK
+    TOO_CLOSE_WALK,
+    GPS_PERMISSION_REQUIRED,
+    GPS_DISABLED,
+    GPS_UNAVAILABLE
 }
 
 data class RouteResultsUiState(
@@ -62,7 +74,8 @@ class RouteResultsViewModel(
     private val raptorEngine: RaptorEngine,
     private val realtimeRepository: RealtimeRepository,
     private val locationProvider: LocationProvider,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val pedestrianRouter: PedestrianRouter
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RouteResultsUiState())
@@ -70,6 +83,15 @@ class RouteResultsViewModel(
 
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeRepository.status
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RealtimeStatus.Offline())
+
+    val liveVehicles: StateFlow<List<LiveVehicle>> = realtimeRepository.vehicles
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
+    fun getDelayForStop(tripId: String?, stopId: String?): Int? =
+        realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId)
 
     /** Карта всех отслеживаемых рейсов (`tripId` и его суффикс без префикса сервиса -> `liveDelaySec`) */
     val liveTripDelays: StateFlow<Map<String, Int>> = realtimeRepository.status
@@ -117,6 +139,8 @@ class RouteResultsViewModel(
                 }
         }
     }
+
+    suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
 
     fun searchActiveRequest(forceRefresh: Boolean = false) {
         val request = transitGraphRepository.activeSearchRequest.value ?: activeRequest ?: return
@@ -201,9 +225,42 @@ class RouteResultsViewModel(
 
             when (val from = request.from) {
                 null -> {
-                    val userLocation = locationProvider.getCurrentOrFallbackLocation()
-                    cachedOriginLat = userLocation.latitude
-                    cachedOriginLon = userLocation.longitude
+                    when (val locRes = locationProvider.getStrictCurrentLocation()) {
+                        is StrictLocationResult.Success -> {
+                            cachedOriginLat = locRes.location.latitude
+                            cachedOriginLon = locRes.location.longitude
+                        }
+                        StrictLocationResult.PermissionMissing -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    journeys = emptyList(),
+                                    error = RouteSearchError.GPS_PERMISSION_REQUIRED
+                                )
+                            }
+                            return@launch
+                        }
+                        StrictLocationResult.LocationDisabled -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    journeys = emptyList(),
+                                    error = RouteSearchError.GPS_DISABLED
+                                )
+                            }
+                            return@launch
+                        }
+                        StrictLocationResult.Unavailable -> {
+                            _uiState.update {
+                                it.copy(
+                                    isLoading = false,
+                                    journeys = emptyList(),
+                                    error = RouteSearchError.GPS_UNAVAILABLE
+                                )
+                            }
+                            return@launch
+                        }
+                    }
                 }
                 is RouteEndpoint.Address -> {
                     cachedOriginLat = from.latitude
@@ -297,10 +354,22 @@ class RouteResultsViewModel(
                 }
             }
 
+            results = reconcileJourneysWithPedestrianRouter(results, settings, queryTimeSec)
+
             val durationMs = results.firstOrNull()?.searchDurationMs ?: 0L
             val isTooClose = results.isEmpty() && directDistMeters <= WALK_ONLY_THRESHOLD_METERS
-            val walkMetersEst = if (isTooClose) (directDistMeters * 1.2).toInt().coerceAtLeast(10) else 0
-            val walkMinsEst = if (isTooClose) ((GeoUtils.walkingTimeSeconds(walkMetersEst.toDouble()) + 30) / 60).coerceAtLeast(1) else 0
+            val (walkMetersEst, walkMinsEst) = if (isTooClose) {
+                val directRoute = pedestrianRouter.route(
+                    fromLat = effOriginLat,
+                    fromLon = effOriginLon,
+                    toLat = effTargetLat,
+                    toLon = effTargetLon,
+                    walkingSpeedMps = settings.walkingPace.speedMps
+                )
+                directRoute.distanceMeters to ((directRoute.durationSeconds + 30) / 60).coerceAtLeast(1)
+            } else {
+                0 to 0
+            }
             _uiState.update {
                 it.copy(
                     isLoading = false,
@@ -405,6 +474,8 @@ class RouteResultsViewModel(
                 }
             }
 
+            earlier = reconcileJourneysWithPedestrianRouter(earlier, currentTripSettings, current.referenceNowSec)
+
             _uiState.update { state ->
                 val merged = (earlier + state.journeys).distinctBy { it.id }
                 val noMore = earlier.isEmpty()
@@ -499,6 +570,8 @@ class RouteResultsViewModel(
                 }
             }
 
+            later = reconcileJourneysWithPedestrianRouter(later, currentTripSettings, current.referenceNowSec)
+
             _uiState.update { state ->
                 val merged = (state.journeys + later).distinctBy { it.id }
                 val noMore = later.isEmpty() && loadedDayOffset >= maxDayOffset
@@ -519,6 +592,115 @@ class RouteResultsViewModel(
             }
         }
     }
+
+    /**
+     * Единый источник истины для всех пеших участков: прогоняет каждый `WalkLeg` через
+     * [PedestrianRouter] (офлайн OSM A* / общий кэш), обновляет точную дистанцию в метрах,
+     * время ходьбы, полилинию и сдвигает время выхода из дома, чтобы список маршрутов
+     * и экран деталей всегда показывали идентичные минуты.
+     */
+    private suspend fun reconcileJourneysWithPedestrianRouter(
+        journeys: List<TransitJourney>,
+        settings: TripSettings,
+        referenceTimeSec: Int
+    ): List<TransitJourney> {
+        if (journeys.isEmpty()) return journeys
+        val walkSpeed = settings.walkingPace.speedMps
+
+        // Собираем уникальные пары координат пеших участков по всему списку, чтобы не дублировать запросы
+        val uniqueWalks = LinkedHashMap<String, JourneyLeg.WalkLeg>()
+        for (j in journeys) {
+            for (leg in j.legs) {
+                if (leg is JourneyLeg.WalkLeg && leg.distanceMeters > 0) {
+                    val key = walkPairKey(leg)
+                    if (key !in uniqueWalks) uniqueWalks[key] = leg
+                }
+            }
+        }
+        if (uniqueWalks.isEmpty()) return journeys
+
+        val resolvedByKey = coroutineScope {
+            uniqueWalks.entries.map { (key, leg) ->
+                async {
+                    val sameStopPlatform =
+                        RaptorData.normalizeStopName(leg.fromName) == RaptorData.normalizeStopName(leg.toName)
+                    val routed = pedestrianRouter.route(
+                        fromLat = leg.fromLat,
+                        fromLon = leg.fromLon,
+                        toLat = leg.toLat,
+                        toLon = leg.toLon,
+                        walkingSpeedMps = walkSpeed,
+                        allowOnlineFallback = true,
+                        isSameStopPlatformChange = sameStopPlatform
+                    )
+                    key to routed
+                }
+            }.awaitAll().toMap()
+        }
+
+        return journeys.map { journey ->
+            val updatedLegs = journey.legs.mapIndexed { idx, leg ->
+                if (leg is JourneyLeg.WalkLeg && leg.distanceMeters > 0) {
+                    val routed = resolvedByKey[walkPairKey(leg)] ?: return@mapIndexed leg
+                    val nextTransit = journey.legs.getOrNull(idx + 1) as? JourneyLeg.TransitLeg
+                    val prevTransit = journey.legs.getOrNull(idx - 1) as? JourneyLeg.TransitLeg
+                    val dur = routed.durationSeconds
+                    when {
+                        idx == 0 && nextTransit != null -> leg.copy(
+                            distanceMeters = routed.distanceMeters,
+                            startTimeSec = nextTransit.startTimeSec - dur,
+                            endTimeSec = nextTransit.startTimeSec,
+                            polyline = routed.points
+                        )
+                        prevTransit != null -> leg.copy(
+                            distanceMeters = routed.distanceMeters,
+                            startTimeSec = prevTransit.endTimeSec,
+                            endTimeSec = prevTransit.endTimeSec + dur,
+                            polyline = routed.points
+                        )
+                        else -> leg.copy(
+                            distanceMeters = routed.distanceMeters,
+                            endTimeSec = leg.startTimeSec + dur,
+                            polyline = routed.points
+                        )
+                    }
+                } else {
+                    leg
+                }
+            }
+
+            val firstWalk = updatedLegs.firstOrNull() as? JourneyLeg.WalkLeg
+            val firstTransit = updatedLegs.filterIsInstance<JourneyLeg.TransitLeg>().firstOrNull()
+            val updatedCatchability = if (firstWalk != null && firstTransit != null) {
+                val secondsUntilDep = (firstTransit.startTimeSec - referenceTimeSec).coerceAtLeast(0)
+                val margin = secondsUntilDep - firstWalk.durationSec
+                val status = when {
+                    margin >= 120 -> CatchabilityStatus.COMFORTABLE
+                    margin >= 0 -> CatchabilityStatus.HURRY
+                    else -> CatchabilityStatus.TOO_TIGHT
+                }
+                CatchabilityInfo(
+                    walkDistanceMeters = firstWalk.distanceMeters,
+                    walkTimeSeconds = firstWalk.durationSec,
+                    secondsUntilDeparture = secondsUntilDep,
+                    marginSeconds = margin,
+                    status = status
+                )
+            } else {
+                journey.catchability
+            }
+
+            journey.copy(
+                legs = updatedLegs,
+                departureTimeSec = updatedLegs.firstOrNull()?.startTimeSec ?: journey.departureTimeSec,
+                arrivalTimeSec = updatedLegs.lastOrNull()?.endTimeSec ?: journey.arrivalTimeSec,
+                catchability = updatedCatchability
+            )
+        }
+    }
+
+    private fun walkPairKey(leg: JourneyLeg.WalkLeg): String =
+        "${leg.fromLat},${leg.fromLon}->${leg.toLat},${leg.toLon}|${leg.fromName == leg.toName}"
 
     private fun shiftJourneyByDays(journey: TransitJourney, dayOffset: Int): TransitJourney {
         if (dayOffset <= 0) return journey

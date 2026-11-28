@@ -6,6 +6,64 @@ import pl.poznan.offdojade.domain.model.RoutePreference
 import pl.poznan.offdojade.domain.model.ThemeMode
 import pl.poznan.offdojade.domain.model.TransportMode
 
+data class AppExtendedStrings(
+    // Strict GPS check
+    val gpsRequiredTitle: String,
+    val gpsPermissionRequiredBody: String,
+    val gpsDisabledBody: String,
+    val gpsUnavailableBody: String,
+    val enableGpsAction: String,
+    val enterStartStopManually: String,
+    val openAppSettingsAction: String,
+
+    // Live approaching lock
+    val approachingLabel: String,
+
+    // Trip notification settings
+    val tripNotificationsSection: String,
+    val tripExitAlertsTitle: String,
+    val tripExitAlertsDesc: String,
+    val tripExitVibrationTitle: String,
+    val tripExitVibrationDesc: String,
+    val tripSmartwatchMirrorTitle: String,
+    val tripSmartwatchMirrorDesc: String,
+    val tripAlertTimingLabel: String,
+    val tripAlertOneStop: String,
+    val tripAlertTwoStops: String,
+    val finishTripAction: String,
+
+    // About section & licenses
+    val aboutSectionTitle: String,
+    val aboutVersionLabel: (String) -> String,
+    val aboutScheduleUpdatedLabel: (String, String) -> String,
+    val aboutDataAttribution: String,
+    val aboutDisclaimer: String,
+
+    // Settings submenus & Map/GPS options
+    val settingsMoreCategoriesHeader: String,
+    val settingsNotificationsCategoryTitle: String,
+    val settingsNotificationsCategoryDesc: String,
+    val settingsMapLocationCategoryTitle: String,
+    val settingsMapLocationCategoryDesc: String,
+    val settingsDataScheduleCategoryTitle: String,
+    val settingsDataScheduleCategoryDesc: String,
+    val settingsAppearanceCategoryDesc: String,
+    val settingsAboutCategoryDesc: String,
+    val mapFpsLimitLabel: String,
+    val mapFpsOption30: String,
+    val mapFpsOption60: String,
+    val gpsHighAccuracyTitle: String,
+    val gpsHighAccuracyDesc: String,
+    val forceCheckUpdatesAction: String,
+
+    // Transfer block & offline geocoding
+    val walkMetersLabel: (Int) -> String,
+    val waitForTransferLabel: String,
+    val allowRiskyTransfersTitle: String,
+    val allowRiskyTransfersDesc: String,
+    val resolvingAddressLabel: String
+)
+
 data class AppStrings(
     // Common
     val appName: String,
@@ -273,8 +331,53 @@ data class AppStrings(
     val mapInfoLoaded: (String) -> String,
     val mapInfoNotDownloaded: String,
     val rebuildGraphCacheAction: String,
-    val graphCacheRebuilt: String
+    val graphCacheRebuilt: String,
+    val ext: AppExtendedStrings
 ) {
+    val gpsRequiredTitle: String get() = ext.gpsRequiredTitle
+    val gpsPermissionRequiredBody: String get() = ext.gpsPermissionRequiredBody
+    val gpsDisabledBody: String get() = ext.gpsDisabledBody
+    val gpsUnavailableBody: String get() = ext.gpsUnavailableBody
+    val enableGpsAction: String get() = ext.enableGpsAction
+    val enterStartStopManually: String get() = ext.enterStartStopManually
+    val openAppSettingsAction: String get() = ext.openAppSettingsAction
+    val approachingLabel: String get() = ext.approachingLabel
+    val tripNotificationsSection: String get() = ext.tripNotificationsSection
+    val tripExitAlertsTitle: String get() = ext.tripExitAlertsTitle
+    val tripExitAlertsDesc: String get() = ext.tripExitAlertsDesc
+    val tripExitVibrationTitle: String get() = ext.tripExitVibrationTitle
+    val tripExitVibrationDesc: String get() = ext.tripExitVibrationDesc
+    val tripSmartwatchMirrorTitle: String get() = ext.tripSmartwatchMirrorTitle
+    val tripSmartwatchMirrorDesc: String get() = ext.tripSmartwatchMirrorDesc
+    val tripAlertTimingLabel: String get() = ext.tripAlertTimingLabel
+    val tripAlertOneStop: String get() = ext.tripAlertOneStop
+    val tripAlertTwoStops: String get() = ext.tripAlertTwoStops
+    val finishTripAction: String get() = ext.finishTripAction
+    val aboutSectionTitle: String get() = ext.aboutSectionTitle
+    val aboutVersionLabel: (String) -> String get() = ext.aboutVersionLabel
+    val aboutScheduleUpdatedLabel: (String, String) -> String get() = ext.aboutScheduleUpdatedLabel
+    val aboutDataAttribution: String get() = ext.aboutDataAttribution
+    val aboutDisclaimer: String get() = ext.aboutDisclaimer
+    val settingsMoreCategoriesHeader: String get() = ext.settingsMoreCategoriesHeader
+    val settingsNotificationsCategoryTitle: String get() = ext.settingsNotificationsCategoryTitle
+    val settingsNotificationsCategoryDesc: String get() = ext.settingsNotificationsCategoryDesc
+    val settingsMapLocationCategoryTitle: String get() = ext.settingsMapLocationCategoryTitle
+    val settingsMapLocationCategoryDesc: String get() = ext.settingsMapLocationCategoryDesc
+    val settingsDataScheduleCategoryTitle: String get() = ext.settingsDataScheduleCategoryTitle
+    val settingsDataScheduleCategoryDesc: String get() = ext.settingsDataScheduleCategoryDesc
+    val settingsAppearanceCategoryDesc: String get() = ext.settingsAppearanceCategoryDesc
+    val settingsAboutCategoryDesc: String get() = ext.settingsAboutCategoryDesc
+    val mapFpsLimitLabel: String get() = ext.mapFpsLimitLabel
+    val mapFpsOption30: String get() = ext.mapFpsOption30
+    val mapFpsOption60: String get() = ext.mapFpsOption60
+    val gpsHighAccuracyTitle: String get() = ext.gpsHighAccuracyTitle
+    val gpsHighAccuracyDesc: String get() = ext.gpsHighAccuracyDesc
+    val forceCheckUpdatesAction: String get() = ext.forceCheckUpdatesAction
+    val walkMetersLabel: (Int) -> String get() = ext.walkMetersLabel
+    val waitForTransferLabel: String get() = ext.waitForTransferLabel
+    val allowRiskyTransfersTitle: String get() = ext.allowRiskyTransfersTitle
+    val allowRiskyTransfersDesc: String get() = ext.allowRiskyTransfersDesc
+    val resolvingAddressLabel: String get() = ext.resolvingAddressLabel
     fun ticketDurationLabel(ticketId: String, maxMinutes: Int): String = when (ticketId) {
         "t24h" -> ticket24hLabel
         else -> "$maxMinutes $minShort"
@@ -578,7 +681,55 @@ private val RussianStrings = AppStrings(
     mapInfoLoaded = { mb -> "Оффлайн-карта Познани: $mb МБ" },
     mapInfoNotDownloaded = "Оффлайн-карта не скачана",
     rebuildGraphCacheAction = "Пересобрать кэш расписания",
-    graphCacheRebuilt = "Кэш расписания обновлён"
+    graphCacheRebuilt = "Кэш расписания обновлён",
+    ext = AppExtendedStrings(
+        gpsRequiredTitle = "Требуется геолокация (GPS)",
+        gpsPermissionRequiredBody = "Чтобы построить маршрут от «Моё местоположение», предоставьте доступ к геолокации или введите начальную остановку вручную.",
+        gpsDisabledBody = "Геолокация отключена на устройстве. Включите GPS для определения ближайшей остановки или введите начальную остановку вручную.",
+        gpsUnavailableBody = "Не удалось получить текущие GPS-координаты. Проверьте сигнал GPS или введите начальную остановку вручную.",
+        enableGpsAction = "Включить GPS",
+        enterStartStopManually = "Ввести остановку вручную",
+        openAppSettingsAction = "Настройки разрешений",
+        approachingLabel = "Отъезжает",
+        tripNotificationsSection = "Уведомления в поездке",
+        tripExitAlertsTitle = "Уведомления о выходе",
+        tripExitAlertsDesc = "Всплывающее предупреждение перед пересадкой или конечной остановкой",
+        tripExitVibrationTitle = "Вибрация при приближении к остановке",
+        tripExitVibrationDesc = "Двойной вибросигнал перед выходом из транспорта",
+        tripSmartwatchMirrorTitle = "Дублировать на смарт-часы",
+        tripSmartwatchMirrorDesc = "Передавать уведомления на Wear OS, Mi Band, Zepp и Garmin",
+        tripAlertTimingLabel = "Момент срабатывания",
+        tripAlertOneStop = "За 1 остановку",
+        tripAlertTwoStops = "За 2 остановки",
+        finishTripAction = "Завершить",
+        aboutSectionTitle = "О приложении",
+        aboutVersionLabel = { v -> "Версия приложения: $v" },
+        aboutScheduleUpdatedLabel = { date, feedVer ->
+            if (feedVer.isNotBlank()) "База расписаний: $date • версия $feedVer" else "База расписаний: $date"
+        },
+        aboutDataAttribution = "Офлайн-расписания и данные реального времени основаны на открытых данных ZTM Poznań (Otwarte Dane). Картографическая подложка: © OpenStreetMap contributors.",
+        aboutDisclaimer = "PyrTransit — независимый некоммерческий проект с открытым исходным кодом, не связанный с ZTM Poznań или какой-либо другой компанией.",
+        settingsMoreCategoriesHeader = "Дополнительно",
+        settingsNotificationsCategoryTitle = "Уведомления и смарт-часы",
+        settingsNotificationsCategoryDesc = "Оповещения о выходе, вибрация, дублирование на часы",
+        settingsMapLocationCategoryTitle = "Карта и геолокация",
+        settingsMapLocationCategoryDesc = "Ограничение FPS карты, поведение GPS и живые данные",
+        settingsDataScheduleCategoryTitle = "База расписаний и данные",
+        settingsDataScheduleCategoryDesc = "Обновление GTFS, оффлайн-карта, очистка кэша",
+        settingsAppearanceCategoryDesc = "Язык интерфейса и тема оформления",
+        settingsAboutCategoryDesc = "Версия, лицензии ZTM Poznań и OpenStreetMap",
+        mapFpsLimitLabel = "Ограничение FPS карты",
+        mapFpsOption30 = "30 FPS (Экономия батареи)",
+        mapFpsOption60 = "60 FPS (Плавно)",
+        gpsHighAccuracyTitle = "Точный GPS при поиске",
+        gpsHighAccuracyDesc = "Максимальная точность геолокации. Если выключено — сбалансированный режим экономии заряда.",
+        forceCheckUpdatesAction = "Проверить обновления",
+        walkMetersLabel = { m -> "Идти $m м" },
+        waitForTransferLabel = "Ждать пересадку",
+        allowRiskyTransfersTitle = "Рискованные пересадки",
+        allowRiskyTransfersDesc = "Разрешить короткие пересадки (1–2 мин) между разными линиями",
+        resolvingAddressLabel = "Определение адреса..."
+    )
 )
 
 private val UkrainianStrings = AppStrings(
@@ -841,7 +992,55 @@ private val UkrainianStrings = AppStrings(
     mapInfoLoaded = { mb -> "Офлайн-карта Познані: $mb МБ" },
     mapInfoNotDownloaded = "Офлайн-карта не завантажена",
     rebuildGraphCacheAction = "Перезібрати кеш розкладу",
-    graphCacheRebuilt = "Кеш розкладу оновлено"
+    graphCacheRebuilt = "Кеш розкладу оновлено",
+    ext = AppExtendedStrings(
+        gpsRequiredTitle = "Потрібна геолокація (GPS)",
+        gpsPermissionRequiredBody = "Щоб побудувати маршрут від «Моє місцезнаходження», надайте доступ до геолокації або введіть початкову зупинку вручну.",
+        gpsDisabledBody = "Геолокацію вимкнено на пристрої. Увімкніть GPS або введіть початкову зупинку вручну.",
+        gpsUnavailableBody = "Не вдалося отримати GPS-координати. Перевірте сигнал GPS або введіть початкову зупинку вручну.",
+        enableGpsAction = "Увімкнути GPS",
+        enterStartStopManually = "Ввести зупинку вручну",
+        openAppSettingsAction = "Налаштування дозволів",
+        approachingLabel = "Від'їжджає",
+        tripNotificationsSection = "Сповіщення в поїздці",
+        tripExitAlertsTitle = "Сповіщення про вихід",
+        tripExitAlertsDesc = "Спливаюче попередження перед пересадкою або кінцевою зупинкою",
+        tripExitVibrationTitle = "Вібрація при наближенні до зупинки",
+        tripExitVibrationDesc = "Подвійний вібросигнал перед виходом із транспорту",
+        tripSmartwatchMirrorTitle = "Дублювати на смарт-годинник",
+        tripSmartwatchMirrorDesc = "Передавати сповіщення на Wear OS, Mi Band, Zepp і Garmin",
+        tripAlertTimingLabel = "Момент спрацьовування",
+        tripAlertOneStop = "За 1 зупинку",
+        tripAlertTwoStops = "За 2 зупинки",
+        finishTripAction = "Завершити",
+        aboutSectionTitle = "Про додаток",
+        aboutVersionLabel = { v -> "Версія додатка: $v" },
+        aboutScheduleUpdatedLabel = { date, feedVer ->
+            if (feedVer.isNotBlank()) "База розкладів: $date • версія $feedVer" else "База розкладів: $date"
+        },
+        aboutDataAttribution = "Офлайн-розклади та дані реального часу формуються на основі відкритих даних ZTM Poznań (Otwarte Dane). Картографічна підкладка: © OpenStreetMap contributors.",
+        aboutDisclaimer = "PyrTransit — незалежний некомерційний проєкт із відкритим кодом, не пов'язаний із ZTM Poznań чи будь-якою іншою компанією.",
+        settingsMoreCategoriesHeader = "Додатково",
+        settingsNotificationsCategoryTitle = "Сповіщення та смарт-годинник",
+        settingsNotificationsCategoryDesc = "Попередження про вихід, вібрація, годинник",
+        settingsMapLocationCategoryTitle = "Карта і геолокація",
+        settingsMapLocationCategoryDesc = "Обмеження FPS карти, GPS та живі дані",
+        settingsDataScheduleCategoryTitle = "База розкладів і дані",
+        settingsDataScheduleCategoryDesc = "Оновлення GTFS, оффлайн-карта, очищення кешу",
+        settingsAppearanceCategoryDesc = "Мова інтерфейсу та тема оформлення",
+        settingsAboutCategoryDesc = "Версія, ліцензії ZTM Poznań та OpenStreetMap",
+        mapFpsLimitLabel = "Обмеження FPS карти",
+        mapFpsOption30 = "30 FPS (Економія батареї)",
+        mapFpsOption60 = "60 FPS (Плавно)",
+        gpsHighAccuracyTitle = "Точний GPS під час пошуку",
+        gpsHighAccuracyDesc = "Максимальна точність геолокації. Якщо вимкнено — збалансований режим економії заряду.",
+        forceCheckUpdatesAction = "Перевірити оновлення",
+        walkMetersLabel = { m -> "Йти $m м" },
+        waitForTransferLabel = "Чекати на пересадку",
+        allowRiskyTransfersTitle = "Ризиковані пересадки",
+        allowRiskyTransfersDesc = "Дозволити короткі пересадки (1–2 хв) між різними лініями",
+        resolvingAddressLabel = "Визначення адреси..."
+    )
 )
 
 private val PolishStrings = AppStrings(
@@ -1104,7 +1303,55 @@ private val PolishStrings = AppStrings(
     mapInfoLoaded = { mb -> "Mapa offline Poznania: $mb MB" },
     mapInfoNotDownloaded = "Mapa offline niepobrana",
     rebuildGraphCacheAction = "Przebuduj pamięć podręczną rozkładu",
-    graphCacheRebuilt = "Pamięć podręczna odświeżona"
+    graphCacheRebuilt = "Pamięć podręczna odświeżona",
+    ext = AppExtendedStrings(
+        gpsRequiredTitle = "Wymagana lokalizacja (GPS)",
+        gpsPermissionRequiredBody = "Aby wyznaczyć trasę z „Moja lokalizacja”, przyznaj dostęp do GPS lub wpisz przystanek początkowy ręcznie.",
+        gpsDisabledBody = "Lokalizacja w telefonie jest wyłączona. Włącz GPS lub wpisz przystanek początkowy ręcznie.",
+        gpsUnavailableBody = "Nie udało się ustalić pozycji GPS. Sprawdź sygnał lub wpisz przystanek początkowy ręcznie.",
+        enableGpsAction = "Włącz GPS",
+        enterStartStopManually = "Wpisz przystanek ręcznie",
+        openAppSettingsAction = "Ustawienia uprawnień",
+        approachingLabel = "Odjeżdża",
+        tripNotificationsSection = "Powiadomienia w podróży",
+        tripExitAlertsTitle = "Powiadomienia o wysiadaniu",
+        tripExitAlertsDesc = "Alert przed przesiadką lub przystankiem docelowym",
+        tripExitVibrationTitle = "Wibracja przed przystankiem",
+        tripExitVibrationDesc = "Podwójna wibracja przed wyjściem z pojazdu",
+        tripSmartwatchMirrorTitle = "Dubluj na smartwatch",
+        tripSmartwatchMirrorDesc = "Przesyłaj powiadomienia na Wear OS, Mi Band, Zepp i Garmin",
+        tripAlertTimingLabel = "Moment powiadomienia",
+        tripAlertOneStop = "1 przystanek przed",
+        tripAlertTwoStops = "2 przystanki przed",
+        finishTripAction = "Zakończ",
+        aboutSectionTitle = "O aplikacji",
+        aboutVersionLabel = { v -> "Wersja aplikacji: $v" },
+        aboutScheduleUpdatedLabel = { date, feedVer ->
+            if (feedVer.isNotBlank()) "Baza rozkładów: $date • wersja $feedVer" else "Baza rozkładów: $date"
+        },
+        aboutDataAttribution = "Rozkłady offline i dane czasu rzeczywistego pochodzą z otwartych danych ZTM Poznań (Otwarte Dane). Podkład mapowy: © OpenStreetMap contributors.",
+        aboutDisclaimer = "PyrTransit to niezależny, niekomercyjny projekt open-source, niezwiązany z ZTM Poznań ani żadną inną firmą.",
+        settingsMoreCategoriesHeader = "Więcej",
+        settingsNotificationsCategoryTitle = "Powiadomienia i smartwatch",
+        settingsNotificationsCategoryDesc = "Alerty wysiadania, wibracje, dublowanie na zegarek",
+        settingsMapLocationCategoryTitle = "Mapa i lokalizacja",
+        settingsMapLocationCategoryDesc = "Limit FPS mapy, zachowanie GPS i dane na żywo",
+        settingsDataScheduleCategoryTitle = "Baza rozkładów i dane",
+        settingsDataScheduleCategoryDesc = "Aktualizacja GTFS, mapa offline, pamięć podręczna",
+        settingsAppearanceCategoryDesc = "Język interfejsu i motyw kolorów",
+        settingsAboutCategoryDesc = "Wersja, licencje ZTM Poznań i OpenStreetMap",
+        mapFpsLimitLabel = "Limit FPS mapy",
+        mapFpsOption30 = "30 FPS (Oszczędzanie baterii)",
+        mapFpsOption60 = "60 FPS (Płynnie)",
+        gpsHighAccuracyTitle = "Dokładny GPS przy wyszukiwaniu",
+        gpsHighAccuracyDesc = "Maksymalna dokładność lokalizacji. Gdy wyłączone — tryb zrównoważony oszczędzania baterii.",
+        forceCheckUpdatesAction = "Sprawdź aktualizacje",
+        walkMetersLabel = { m -> "Idź $m m" },
+        waitForTransferLabel = "Czekaj na przesiadkę",
+        allowRiskyTransfersTitle = "Ryzykowne przesiadki",
+        allowRiskyTransfersDesc = "Zezwalaj na krótkie przesiadki (1–2 min) między różnymi liniami",
+        resolvingAddressLabel = "Ustalanie adresu..."
+    )
 )
 
 private val EnglishStrings = AppStrings(
@@ -1360,7 +1607,55 @@ private val EnglishStrings = AppStrings(
     mapInfoLoaded = { mb -> "Poznań offline map: $mb MB" },
     mapInfoNotDownloaded = "Offline map not downloaded",
     rebuildGraphCacheAction = "Rebuild schedule cache",
-    graphCacheRebuilt = "Schedule cache rebuilt"
+    graphCacheRebuilt = "Schedule cache rebuilt",
+    ext = AppExtendedStrings(
+        gpsRequiredTitle = "Location (GPS) required",
+        gpsPermissionRequiredBody = "To plan a route from My location, grant location permission or enter your starting stop manually.",
+        gpsDisabledBody = "Device location is turned off. Enable GPS to find nearby stops, or enter your starting stop manually.",
+        gpsUnavailableBody = "Unable to obtain current GPS fix. Check your GPS signal or enter your starting stop manually.",
+        enableGpsAction = "Enable GPS",
+        enterStartStopManually = "Enter stop manually",
+        openAppSettingsAction = "Permission settings",
+        approachingLabel = "Departing",
+        tripNotificationsSection = "Trip notifications",
+        tripExitAlertsTitle = "Exit alerts",
+        tripExitAlertsDesc = "Heads-up alert before a transfer or destination stop",
+        tripExitVibrationTitle = "Vibrate when approaching stop",
+        tripExitVibrationDesc = "Double vibration before getting off",
+        tripSmartwatchMirrorTitle = "Mirror to smartwatch",
+        tripSmartwatchMirrorDesc = "Forward notifications to Wear OS, Mi Band, Zepp, and Garmin",
+        tripAlertTimingLabel = "Alert timing",
+        tripAlertOneStop = "1 stop before",
+        tripAlertTwoStops = "2 stops before",
+        finishTripAction = "Finish",
+        aboutSectionTitle = "About",
+        aboutVersionLabel = { v -> "App version: $v" },
+        aboutScheduleUpdatedLabel = { date, feedVer ->
+            if (feedVer.isNotBlank()) "Schedule database: $date • version $feedVer" else "Schedule database: $date"
+        },
+        aboutDataAttribution = "Offline schedules and real-time feeds are powered by ZTM Poznań Open Data (Otwarte Dane). Map tiles: © OpenStreetMap contributors.",
+        aboutDisclaimer = "PyrTransit is an independent, non-commercial open-source project not affiliated with ZTM Poznań or any other company.",
+        settingsMoreCategoriesHeader = "More",
+        settingsNotificationsCategoryTitle = "Notifications & Smartwatch",
+        settingsNotificationsCategoryDesc = "Exit alerts, vibration, smartwatch mirroring",
+        settingsMapLocationCategoryTitle = "Map & Location",
+        settingsMapLocationCategoryDesc = "Map FPS cap, GPS behavior & live data",
+        settingsDataScheduleCategoryTitle = "Schedules & Data",
+        settingsDataScheduleCategoryDesc = "GTFS updates, offline map, cache management",
+        settingsAppearanceCategoryDesc = "App language and color theme",
+        settingsAboutCategoryDesc = "Version, ZTM Poznań & OpenStreetMap licenses",
+        mapFpsLimitLabel = "Map FPS limit",
+        mapFpsOption30 = "30 FPS (Battery saver)",
+        mapFpsOption60 = "60 FPS (Smooth)",
+        gpsHighAccuracyTitle = "High-accuracy GPS",
+        gpsHighAccuracyDesc = "Maximum location precision. When off, uses balanced power-saving mode.",
+        forceCheckUpdatesAction = "Check for updates",
+        walkMetersLabel = { m -> "Walk $m m" },
+        waitForTransferLabel = "Wait for transfer",
+        allowRiskyTransfersTitle = "Risky short transfers",
+        allowRiskyTransfersDesc = "Allow tight 1–2 min transfers between different lines",
+        resolvingAddressLabel = "Resolving address..."
+    )
 )
 
 private val GermanStrings = AppStrings(
@@ -1616,5 +1911,53 @@ private val GermanStrings = AppStrings(
     mapInfoLoaded = { mb -> "Offline-Karte Posen: $mb MB" },
     mapInfoNotDownloaded = "Offline-Karte nicht geladen",
     rebuildGraphCacheAction = "Fahrplan-Cache neu aufbauen",
-    graphCacheRebuilt = "Fahrplan-Cache aktualisiert"
+    graphCacheRebuilt = "Fahrplan-Cache aktualisiert",
+    ext = AppExtendedStrings(
+        gpsRequiredTitle = "Standort (GPS) erforderlich",
+        gpsPermissionRequiredBody = "Für eine Route ab „Mein Standort“ bitte Standortzugriff erlauben oder eine Starthaltestelle manuell eingeben.",
+        gpsDisabledBody = "Standortdienste sind deaktiviert. Aktivieren Sie GPS oder geben Sie eine Starthaltestelle manuell ein.",
+        gpsUnavailableBody = "Aktuelle GPS-Position konnte nicht ermittelt werden. Prüfen Sie das Signal oder geben Sie die Haltestelle manuell ein.",
+        enableGpsAction = "GPS aktivieren",
+        enterStartStopManually = "Haltestelle manuell eingeben",
+        openAppSettingsAction = "Berechtigungen öffnen",
+        approachingLabel = "Fährt ab",
+        tripNotificationsSection = "Fahrtbenachrichtigungen",
+        tripExitAlertsTitle = "Ausstiegsbenachrichtigungen",
+        tripExitAlertsDesc = "Heads-up-Hinweis vor Umstieg oder Zielhaltestelle",
+        tripExitVibrationTitle = "Vibration vor der Haltestelle",
+        tripExitVibrationDesc = "Doppelte Vibration kurz vor dem Ausstieg",
+        tripSmartwatchMirrorTitle = "Auf Smartwatch spiegeln",
+        tripSmartwatchMirrorDesc = "Benachrichtigungen an Wear OS, Mi Band, Zepp und Garmin senden",
+        tripAlertTimingLabel = "Auslösezeitpunkt",
+        tripAlertOneStop = "1 Halt vorher",
+        tripAlertTwoStops = "2 Halte vorher",
+        finishTripAction = "Beenden",
+        aboutSectionTitle = "Über die App",
+        aboutVersionLabel = { v -> "App-Version: $v" },
+        aboutScheduleUpdatedLabel = { date, feedVer ->
+            if (feedVer.isNotBlank()) "Fahrplandatenbank: $date • Version $feedVer" else "Fahrplandatenbank: $date"
+        },
+        aboutDataAttribution = "Offline-Fahrpläne und Echtzeitdaten basieren auf offenen Daten von ZTM Poznań (Otwarte Dane). Kartengrundlage: © OpenStreetMap contributors.",
+        aboutDisclaimer = "PyrTransit ist ein unabhängiges, nicht-kommerzielles Open-Source-Projekt ohne Verbindung zu ZTM Poznań oder einem anderen Unternehmen.",
+        settingsMoreCategoriesHeader = "Mehr",
+        settingsNotificationsCategoryTitle = "Benachrichtigungen & Smartwatch",
+        settingsNotificationsCategoryDesc = "Ausstiegsalarme, Vibration, Uhr-Spiegelung",
+        settingsMapLocationCategoryTitle = "Karte & Standort",
+        settingsMapLocationCategoryDesc = "Karten-FPS-Limit, GPS-Verhalten & Live-Daten",
+        settingsDataScheduleCategoryTitle = "Fahrpläne & Daten",
+        settingsDataScheduleCategoryDesc = "GTFS-Updates, Offline-Karte, Cache leeren",
+        settingsAppearanceCategoryDesc = "App-Sprache und Farbdesign",
+        settingsAboutCategoryDesc = "Version, ZTM Poznań & OpenStreetMap-Lizenzen",
+        mapFpsLimitLabel = "Karten-FPS-Limit",
+        mapFpsOption30 = "30 FPS (Energiesparen)",
+        mapFpsOption60 = "60 FPS (Flüssig)",
+        gpsHighAccuracyTitle = "Hohe GPS-Genauigkeit",
+        gpsHighAccuracyDesc = "Maximale Standortgenauigkeit. Aus = ausgewogener Energiesparmodus.",
+        forceCheckUpdatesAction = "Nach Updates suchen",
+        walkMetersLabel = { m -> "$m m gehen" },
+        waitForTransferLabel = "Auf Umstieg warten",
+        allowRiskyTransfersTitle = "Riskante kurze Umstiege",
+        allowRiskyTransfersDesc = "Kurze Umstiege (1–2 Min.) zwischen verschiedenen Linien erlauben",
+        resolvingAddressLabel = "Adresse wird ermittelt..."
+    )
 )

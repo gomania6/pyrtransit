@@ -28,7 +28,8 @@ import kotlin.coroutines.resume
  */
 class AddressSearchProvider(
     private val context: Context,
-    baseHttpClient: OkHttpClient
+    baseHttpClient: OkHttpClient,
+    private val offlineAddressDatabase: OfflineAddressDatabase
 ) {
     private val httpClient: OkHttpClient = baseHttpClient.newBuilder()
         .connectTimeout(3, TimeUnit.SECONDS)
@@ -38,31 +39,42 @@ class AddressSearchProvider(
 
     private val cache = ConcurrentHashMap<String, List<AddressResult>>()
 
+    fun clearCache() {
+        cache.clear()
+    }
+
     suspend fun searchAddresses(query: String, limit: Int = 6): List<AddressResult> =
         withContext(Dispatchers.IO) {
             val trimmed = query.trim()
-            if (trimmed.length < 3) return@withContext emptyList()
+            if (trimmed.length < 2) return@withContext emptyList()
 
             val cacheKey = "${trimmed.lowercase()}|$limit"
             cache[cacheKey]?.let { return@withContext it }
 
-            val fromPhoton = queryPhoton(trimmed, limit)
-            if (fromPhoton.isNotEmpty()) {
-                cacheResult(cacheKey, fromPhoton)
-                return@withContext fromPhoton
+            // 1. Офлайн полнотекстовый поиск по SQLite FTS5 (мгновенно, без сети, с нормализацией диакритиков)
+            val fromOffline = offlineAddressDatabase.search(trimmed, limit)
+            if (fromOffline.size >= limit || (fromOffline.isNotEmpty() && trimmed.length < 3)) {
+                cacheResult(cacheKey, fromOffline)
+                return@withContext fromOffline
             }
 
-            val fromNominatim = queryNominatim(trimmed, limit)
-            if (fromNominatim.isNotEmpty()) {
-                cacheResult(cacheKey, fromNominatim)
-                return@withContext fromNominatim
+            if (trimmed.length < 3) {
+                return@withContext fromOffline
             }
 
-            val fromGeocoder = queryAndroidGeocoder(trimmed, limit)
-            if (fromGeocoder.isNotEmpty()) {
-                cacheResult(cacheKey, fromGeocoder)
+            // 2. Если офлайн-база ещё не скачана или дала мало совпадений — дополняем онлайн-поиском
+            val onlineResults = queryPhoton(trimmed, limit)
+                .ifEmpty { queryNominatim(trimmed, limit) }
+                .ifEmpty { queryAndroidGeocoder(trimmed, limit) }
+
+            val merged = (fromOffline + onlineResults)
+                .distinctBy { "${it.displayName.lowercase()}|${it.subtitle.lowercase()}" }
+                .take(limit)
+
+            if (merged.isNotEmpty()) {
+                cacheResult(cacheKey, merged)
             }
-            fromGeocoder
+            merged
         }
 
     private fun cacheResult(key: String, results: List<AddressResult>) {

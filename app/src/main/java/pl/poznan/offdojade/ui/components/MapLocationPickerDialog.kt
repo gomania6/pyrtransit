@@ -24,8 +24,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +96,7 @@ fun MapLocationPickerDialog(
     initialLat: Double,
     initialLon: Double,
     stopGroups: List<StopGroup>,
+    onReverseGeocode: (suspend (Double, Double) -> AddressResult)? = null,
     onPickStop: (StopGroup) -> Unit,
     onPickLocation: (AddressResult) -> Unit,
     onDismiss: () -> Unit
@@ -104,16 +108,34 @@ fun MapLocationPickerDialog(
 
     var centerLatLng by remember { mutableStateOf(LatLng(initialLat, initialLon)) }
     var tappedStop by remember { mutableStateOf<StopGroup?>(null) }
+    var resolvedAddress by remember { mutableStateOf<AddressResult?>(null) }
+    var isResolvingAddress by remember { mutableStateOf(false) }
+
+    LaunchedEffect(centerLatLng, tappedStop, onReverseGeocode) {
+        if (tappedStop != null || onReverseGeocode == null) return@LaunchedEffect
+        isResolvingAddress = true
+        val res = runCatching {
+            onReverseGeocode(centerLatLng.latitude, centerLatLng.longitude)
+        }.getOrNull()
+        resolvedAddress = res
+        isResolvingAddress = false
+    }
 
     val stopsById = remember(stopGroups) { stopGroups.associateBy { it.primaryStopId } }
     val latestStopsById by rememberUpdatedState(stopsById)
 
-    val mapView = remember { MapView(context).apply { onCreate(null) } }
+    val mapView = remember {
+        MapView(context).apply {
+            onCreate(null)
+            setMaximumFps(30)
+        }
+    }
     DisposableEffect(lifecycleOwner, mapView) {
         var destroyed = false
         fun destroyOnce() {
             if (!destroyed) {
                 destroyed = true
+                mapView.onPause()
                 mapView.onStop()
                 mapView.onDestroy()
             }
@@ -137,6 +159,8 @@ fun MapLocationPickerDialog(
     }
 
     val showLandmarks = LocalShowMapLandmarks.current
+    val maxMapFps = LocalMapMaxFps.current
+    val latestMaxFps by rememberUpdatedState(maxMapFps)
     val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
@@ -181,10 +205,10 @@ fun MapLocationPickerDialog(
                                 style.addLayer(
                                     CircleLayer(LAYER_PICKER_STOPS, SOURCE_PICKER_STOPS)
                                         .withProperties(
-                                            PropertyFactory.circleColor("#3FA372"),
+                                            PropertyFactory.circleColor(if (isDarkTheme) "#34D399" else "#15803D"),
                                             PropertyFactory.circleRadius(6.0f),
                                             PropertyFactory.circleStrokeWidth(2.0f),
-                                            PropertyFactory.circleStrokeColor(if (isDarkTheme) "#FFFFFF" else "#0F172A")
+                                            PropertyFactory.circleStrokeColor(if (isDarkTheme) "#0B1215" else "#FFFFFF")
                                         ).apply { minZoom = 13.0f }
                                 )
                             }
@@ -197,7 +221,11 @@ fun MapLocationPickerDialog(
                                 .zoom(14.0)
                                 .build()
 
+                            map.addOnCameraMoveStartedListener {
+                                mv.setMaximumFps(latestMaxFps)
+                            }
                             map.addOnCameraIdleListener {
+                                mv.setMaximumFps(30)
                                 map.cameraPosition.target?.let { target ->
                                     centerLatLng = target
                                 }
@@ -347,40 +375,71 @@ fun MapLocationPickerDialog(
                             centerLatLng.latitude,
                             centerLatLng.longitude
                         )
+                        val effectiveAddress = resolvedAddress ?: AddressResult(
+                            id = "map_${centerLatLng.latitude}_${centerLatLng.longitude}",
+                            displayName = coordsText,
+                            subtitle = "Poznań",
+                            latitude = centerLatLng.latitude,
+                            longitude = centerLatLng.longitude
+                        )
+                        val hasNamedAddress = effectiveAddress.displayName != coordsText
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.LocationOn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (isResolvingAddress && !hasNamedAddress) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (hasNamedAddress && !effectiveAddress.isPoi) {
+                                                Icons.Default.Home
+                                            } else {
+                                                Icons.Default.LocationOn
+                                            },
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = s.pickThisLocation,
+                                    text = when {
+                                        hasNamedAddress -> effectiveAddress.displayName
+                                        isResolvingAddress -> s.resolvingAddressLabel
+                                        else -> s.pickThisLocation
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = coordsText,
+                                    text = if (hasNamedAddress) {
+                                        "${effectiveAddress.subtitle} • $coordsText"
+                                    } else {
+                                        coordsText
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
                         Button(
-                            onClick = {
-                                onPickLocation(
-                                    AddressResult(
-                                        id = "map_${centerLatLng.latitude}_${centerLatLng.longitude}",
-                                        displayName = coordsText,
-                                        subtitle = "Poznań",
-                                        latitude = centerLatLng.latitude,
-                                        longitude = centerLatLng.longitude
-                                    )
-                                )
-                            },
+                            onClick = { onPickLocation(effectiveAddress) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(46.dp),
@@ -388,7 +447,11 @@ fun MapLocationPickerDialog(
                         ) {
                             Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
-                            Text(s.pickThisLocation)
+                            Text(
+                                text = if (hasNamedAddress) effectiveAddress.displayName else s.pickThisLocation,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -417,12 +480,18 @@ fun TimetableStopsMapView(
     val stopsById = remember(stops) { stops.associateBy { it.stopId } }
     val latestStopsById by rememberUpdatedState(stopsById)
 
-    val mapView = remember { MapView(context).apply { onCreate(null) } }
+    val mapView = remember {
+        MapView(context).apply {
+            onCreate(null)
+            setMaximumFps(30)
+        }
+    }
     DisposableEffect(lifecycleOwner, mapView) {
         var destroyed = false
         fun destroyOnce() {
             if (!destroyed) {
                 destroyed = true
+                mapView.onPause()
                 mapView.onStop()
                 mapView.onDestroy()
             }
@@ -446,6 +515,8 @@ fun TimetableStopsMapView(
     }
 
     val showLandmarks = LocalShowMapLandmarks.current
+    val maxMapFps = LocalMapMaxFps.current
+    val latestMaxFps by rememberUpdatedState(maxMapFps)
     val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
@@ -467,6 +538,12 @@ fun TimetableStopsMapView(
                 mv.getMapAsync { map ->
                     if (!clickListenerAttached) {
                         clickListenerAttached = true
+                        map.addOnCameraMoveStartedListener {
+                            mv.setMaximumFps(latestMaxFps)
+                        }
+                        map.addOnCameraIdleListener {
+                            mv.setMaximumFps(30)
+                        }
                         map.addOnMapClickListener { latLng ->
                             val screenPt = map.projection.toScreenLocation(latLng)
                             val hitBox = RectF(

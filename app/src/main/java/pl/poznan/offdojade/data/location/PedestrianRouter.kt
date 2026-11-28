@@ -1,0 +1,257 @@
+package pl.poznan.offdojade.data.location
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import pl.poznan.offdojade.config.AppConfig
+import pl.poznan.offdojade.data.gtfs.GeoUtils
+import java.io.File
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+data class PedestrianRoute(
+    val points: List<Pair<Double, Double>>,
+    val distanceMeters: Int,
+    val durationSeconds: Int,
+    val isFromRoadGraph: Boolean
+)
+
+/**
+ * Единый источник истины для всех расчётов пеших участков в PyrTransit:
+ * - используется одновременно в RAPTOR / `RouteResultsViewModel` и в `RouteDetailsViewModel`,
+ *   полностью устраняя расхождение между списком маршрутов и экраном деталей;
+ * - приоритет 1: офлайн-граф пешеходных дорожек OSM (`pedestrian_graph.bin`, A* < 5 мс);
+ * - приоритет 2 (если офлайн-граф ещё не скачан и есть сеть): OSRM Foot API с защитой от крюков;
+ * - приоритет 3 (полный офлайн без графа): детерминированная оценка с дорожным коэффициентом 1.25×.
+ *
+ * Скорость пешехода по умолчанию: ~4.5 км/ч = 75 м/мин = 1.25 м/с (масштабируется `WalkingPace`).
+ */
+class PedestrianRouter {
+
+    private val graphFileProvider: () -> File?
+    private val walkingRouteProvider: WalkingRouteProvider?
+
+    @Volatile
+    private var loadedGraph: PedestrianGraph? = null
+
+    @Volatile
+    private var loadedGraphLastModified: Long = -1L
+
+    private val routeCache = ConcurrentHashMap<String, CachedRawWalk>()
+
+    private data class CachedRawWalk(
+        val points: List<Pair<Double, Double>>,
+        val distanceMeters: Int,
+        val isFromRoadGraph: Boolean
+    )
+
+    constructor(
+        context: Context,
+        walkingRouteProvider: WalkingRouteProvider
+    ) {
+        this.graphFileProvider = { File(context.filesDir, AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME) }
+        this.walkingRouteProvider = walkingRouteProvider
+    }
+
+    /** Конструктор для юнит-тестов без Android Context. */
+    constructor(
+        inMemoryGraph: PedestrianGraph? = null,
+        walkingRouteProvider: WalkingRouteProvider? = null
+    ) {
+        this.graphFileProvider = { null }
+        this.walkingRouteProvider = walkingRouteProvider
+        this.loadedGraph = inMemoryGraph
+        this.loadedGraphLastModified = if (inMemoryGraph != null) Long.MAX_VALUE else -1L
+    }
+
+    fun isOfflineGraphLoaded(): Boolean = getOrLoadGraph() != null
+
+    fun reloadGraphIfPresent() {
+        loadedGraphLastModified = -1L
+        routeCache.clear()
+        getOrLoadGraph()
+    }
+
+    private fun getOrLoadGraph(): PedestrianGraph? {
+        val file = graphFileProvider() ?: return loadedGraph
+        if (!file.exists() || file.length() < 40L) return loadedGraph
+        val mod = file.lastModified()
+        if (loadedGraph != null && loadedGraphLastModified == mod) {
+            return loadedGraph
+        }
+        synchronized(this) {
+            if (loadedGraph != null && loadedGraphLastModified == mod) {
+                return loadedGraph
+            }
+            val parsed = PedestrianGraph.loadFromFile(file)
+            if (parsed != null) {
+                loadedGraph = parsed
+                loadedGraphLastModified = mod
+                routeCache.clear()
+            }
+            return loadedGraph
+        }
+    }
+
+    /**
+     * Быстрый синхронный расчёт пешего участка (кэш -> офлайн OSM A* -> детерминированная оценка).
+     * Подходит для прямого вызова внутри RAPTOR (< 3 мс).
+     */
+    fun routeFastSync(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
+        walkingSpeedMps: Double = DEFAULT_WALKING_SPEED_MPS,
+        isSameStopPlatformChange: Boolean = false
+    ): PedestrianRoute {
+        val straight = GeoUtils.haversineMeters(fromLat, fromLon, toLat, toLon)
+        if (isSameStopPlatformChange || straight < SHORT_DIRECT_THRESHOLD_METERS) {
+            val meters = straight.roundToInt().coerceAtLeast(1)
+            return PedestrianRoute(
+                points = listOf(fromLat to fromLon, toLat to toLon),
+                distanceMeters = meters,
+                durationSeconds = walkingTimeSeconds(meters, walkingSpeedMps),
+                isFromRoadGraph = true
+            )
+        }
+
+        val key = cacheKey(fromLat, fromLon, toLat, toLon)
+        routeCache[key]?.let { cached ->
+            return PedestrianRoute(
+                points = cached.points,
+                distanceMeters = cached.distanceMeters,
+                durationSeconds = walkingTimeSeconds(cached.distanceMeters, walkingSpeedMps),
+                isFromRoadGraph = cached.isFromRoadGraph
+            )
+        }
+
+        val graph = getOrLoadGraph()
+        if (graph != null) {
+            val graphRoute = graph.routeAStar(fromLat, fromLon, toLat, toLon)
+            if (graphRoute != null && graphRoute.distanceMeters <= (straight * 3.0 + 350.0)) {
+                val entry = CachedRawWalk(
+                    points = graphRoute.points,
+                    distanceMeters = graphRoute.distanceMeters,
+                    isFromRoadGraph = true
+                )
+                putCache(key, entry)
+                return PedestrianRoute(
+                    points = entry.points,
+                    distanceMeters = entry.distanceMeters,
+                    durationSeconds = walkingTimeSeconds(entry.distanceMeters, walkingSpeedMps),
+                    isFromRoadGraph = true
+                )
+            }
+        }
+
+        val estMeters = (straight * FALLBACK_STREET_DETOUR_FACTOR).roundToInt().coerceAtLeast(1)
+        return PedestrianRoute(
+            points = listOf(fromLat to fromLon, toLat to toLon),
+            distanceMeters = estMeters,
+            durationSeconds = walkingTimeSeconds(estMeters, walkingSpeedMps),
+            isFromRoadGraph = false
+        )
+    }
+
+    /**
+     * Полный асинхронный расчёт пешего маршрута с единым кэшированием между списком и деталями.
+     * Если офлайн-граф `pedestrian_graph.bin` загружен — работает 100% офлайн за 1–5 мс.
+     * Если граф ещё не скачан — аккуратно использует OSRM (с защитой от крюков) и сохраняет
+     * результат в общий кэш, чтобы список маршрутов и детали всегда показывали одинаковые минуты.
+     */
+    suspend fun route(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
+        walkingSpeedMps: Double = DEFAULT_WALKING_SPEED_MPS,
+        allowOnlineFallback: Boolean = true,
+        isSameStopPlatformChange: Boolean = false
+    ): PedestrianRoute {
+        val fast = routeFastSync(
+            fromLat = fromLat,
+            fromLon = fromLon,
+            toLat = toLat,
+            toLon = toLon,
+            walkingSpeedMps = walkingSpeedMps,
+            isSameStopPlatformChange = isSameStopPlatformChange
+        )
+        if (fast.isFromRoadGraph || !allowOnlineFallback || walkingRouteProvider == null) {
+            return fast
+        }
+
+        val straight = GeoUtils.haversineMeters(fromLat, fromLon, toLat, toLon)
+        if (straight <= OSRM_SKIP_SHORT_METERS) {
+            val key = cacheKey(fromLat, fromLon, toLat, toLon)
+            putCache(key, CachedRawWalk(fast.points, fast.distanceMeters, isFromRoadGraph = false))
+            return fast
+        }
+
+        return withContext(Dispatchers.IO) {
+            val key = cacheKey(fromLat, fromLon, toLat, toLon)
+            routeCache[key]?.let { cached ->
+                return@withContext PedestrianRoute(
+                    points = cached.points,
+                    distanceMeters = cached.distanceMeters,
+                    durationSeconds = walkingTimeSeconds(cached.distanceMeters, walkingSpeedMps),
+                    isFromRoadGraph = cached.isFromRoadGraph
+                )
+            }
+
+            val osrm = walkingRouteProvider.getWalkingRoute(fromLat, fromLon, toLat, toLon)
+            val osrmDist = osrm.distanceMeters
+            val validOsrm = osrmDist != null &&
+                osrm.points.size >= 2 &&
+                osrmDist <= (straight * 2.5 + 180.0)
+
+            val entry = if (validOsrm) {
+                CachedRawWalk(
+                    points = osrm.points,
+                    distanceMeters = osrmDist!!.coerceAtLeast(1),
+                    isFromRoadGraph = true
+                )
+            } else {
+                CachedRawWalk(
+                    points = fast.points,
+                    distanceMeters = fast.distanceMeters,
+                    isFromRoadGraph = false
+                )
+            }
+            putCache(key, entry)
+            PedestrianRoute(
+                points = entry.points,
+                distanceMeters = entry.distanceMeters,
+                durationSeconds = walkingTimeSeconds(entry.distanceMeters, walkingSpeedMps),
+                isFromRoadGraph = entry.isFromRoadGraph
+            )
+        }
+    }
+
+    private fun putCache(key: String, entry: CachedRawWalk) {
+        if (routeCache.size > 1_000) routeCache.clear()
+        routeCache[key] = entry
+    }
+
+    private fun cacheKey(lat1: Double, lon1: Double, lat2: Double, lon2: Double): String =
+        String.format(Locale.US, "%.5f,%.5f->%.5f,%.5f", lat1, lon1, lat2, lon2)
+
+    companion object {
+        /** ~4.5 км/ч = 75 м/мин = 1.25 м/с */
+        const val DEFAULT_WALKING_SPEED_MPS = 1.25
+        private const val SHORT_DIRECT_THRESHOLD_METERS = 25.0
+        private const val OSRM_SKIP_SHORT_METERS = 80.0
+        private const val FALLBACK_STREET_DETOUR_FACTOR = 1.25
+
+        fun walkingTimeSeconds(
+            distanceMeters: Int,
+            walkingSpeedMps: Double = DEFAULT_WALKING_SPEED_MPS
+        ): Int {
+            if (distanceMeters <= 0) return 0
+            val speed = walkingSpeedMps.coerceAtLeast(0.5)
+            return ceil(distanceMeters / speed).toInt().coerceAtLeast(15)
+        }
+    }
+}

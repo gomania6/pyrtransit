@@ -36,22 +36,68 @@ data class LiveVehicle(
     val currentStopSequence: Int? = null
 )
 
+data class StopTimeDelayEntry(
+    val stopId: String?,
+    val stopSequence: Int?,
+    val delaySeconds: Int
+)
+
+data class TripRealtimeUpdate(
+    val tripId: String,
+    val tripDelaySeconds: Int?,
+    val stopUpdates: List<StopTimeDelayEntry>
+) {
+    /**
+     * Точечный поиск задержки для конкретной остановки ([stopId] или [stopSequence]).
+     * Если точного `StopTimeUpdate` нет — использует последнее предшествующее обновление по последовательности
+     * или общую задержку рейса [tripDelaySeconds].
+     */
+    fun resolveDelayForStop(stopId: String? = null, stopSequence: Int? = null): Int? {
+        if (!stopId.isNullOrBlank()) {
+            stopUpdates.firstOrNull { it.stopId == stopId }?.let { return it.delaySeconds }
+        }
+        if (stopSequence != null) {
+            stopUpdates.firstOrNull { it.stopSequence == stopSequence }?.let { return it.delaySeconds }
+            // В GTFS-RT задержка распространяется вперёд от последнего известного StopTimeUpdate с меньшим stop_sequence
+            stopUpdates
+                .filter { it.stopSequence != null && it.stopSequence <= stopSequence }
+                .maxByOrNull { it.stopSequence!! }
+                ?.let { return it.delaySeconds }
+        }
+        return tripDelaySeconds ?: stopUpdates.lastOrNull()?.delaySeconds
+    }
+}
+
 /**
  * Репозиторий живых данных ZTM Poznań (GTFS-RT).
- * Хранит задержки в `ConcurrentHashMap<String, Int>` (`trip_id -> delay_seconds`)
+ * Хранит задержки по рейсам и точечно по остановкам (`stop_id` / `stop_sequence`),
+ * сбрасывает [lastUpdatedTimestamp] при каждом успешном получении пакета
  * и обеспечивает Graceful Fallback в офлайн-режим без ошибок и крашей.
  */
 class RealtimeRepository(
     private val client: GtfsRtClient
 ) {
-    /** Карта задержек `trip_id -> delay_seconds` для быстрого lock-free доступа из RAPTOR и табло */
+    /** Карта общих задержек `trip_id -> delay_seconds` для быстрого lock-free доступа из RAPTOR и табло */
     val tripDelaysSec: ConcurrentHashMap<String, Int> = ConcurrentHashMap()
+
+    /** Детализированные обновления `trip_id -> TripRealtimeUpdate` с `StopTimeUpdate` по каждой остановке */
+    val tripUpdates: ConcurrentHashMap<String, TripRealtimeUpdate> = ConcurrentHashMap()
+
+    /** Индекс по суффиксу `trip_id` после `_` (для сопоставления при смене префикса service_id) */
+    private val coreTripUpdates: ConcurrentHashMap<String, TripRealtimeUpdate> = ConcurrentHashMap()
 
     private val _status = MutableStateFlow<RealtimeStatus>(RealtimeStatus.Offline("Ожидание синхронизации"))
     val status: StateFlow<RealtimeStatus> = _status.asStateFlow()
 
     private val _vehicles = MutableStateFlow<List<LiveVehicle>>(emptyList())
     val vehicles: StateFlow<List<LiveVehicle>> = _vehicles.asStateFlow()
+
+    /**
+     * Метка времени (epoch ms) последнего успешного получения пакета `VehiclePosition` / `TripUpdate`.
+     * Гарантированно сбрасывает счётчик «Обновлено: X сек назад» в 0 сек при каждом новом пакете.
+     */
+    private val _lastUpdatedTimestamp = MutableStateFlow(0L)
+    val lastUpdatedTimestamp: StateFlow<Long> = _lastUpdatedTimestamp.asStateFlow()
 
     /**
      * Запускает бесконечный цикл опроса с настраиваемым интервалом [intervalMsProvider]
@@ -77,50 +123,93 @@ class RealtimeRepository(
     }
 
     /**
-     * Однократное обновление `trip_updates.pb` и `vehicle_positions.pb` с безопасным fallback.
+     * Однократное обновление `trip_updates.pb` и `vehicle_positions.pb` с поддержкой `304 Not Modified`
+     * и безопасным fallback.
      */
     suspend fun refreshOnce(): Boolean = withContext(Dispatchers.IO) {
         try {
-            val tripFeed = client.fetchTripUpdates()
-            val updatedDelays = HashMap<String, Int>(tripFeed.entity.size)
+            var anySuccess = false
+            val tripRes = client.fetchTripUpdatesConditional()
+            if (tripRes is GtfsRtFetchResult.Updated) {
+                val tripFeed = tripRes.feed
+                val updatedDelays = HashMap<String, Int>(tripFeed.entity.size)
+                val updatedDetail = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size)
+                val updatedCore = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size)
 
-            for (entity in tripFeed.entity) {
-                val tu = entity.trip_update ?: continue
-                val tripId = tu.trip.trip_id ?: continue
+                for (entity in tripFeed.entity) {
+                    val tu = entity.trip_update ?: continue
+                    val tripId = tu.trip.trip_id ?: continue
 
-                // Приоритет: ненулевая общая задержка -> последняя актуальная задержка в stop_time_update -> 0
-                // Отрицательные значения (автобус ждёт на конечной до старта рейса) обнуляем, чтобы не показывать ложное «опережение»
-                val stuDelay = tu.stop_time_update
-                    .lastOrNull { (it.departure?.delay ?: it.arrival?.delay) != null }
-                    ?.let { it.departure?.delay ?: it.arrival?.delay }
-                val rawDelay = when {
-                    tu.delay != null && tu.delay != 0 -> tu.delay
-                    stuDelay != null -> stuDelay
-                    else -> tu.delay ?: 0
+                    val stopEntries = ArrayList<StopTimeDelayEntry>(tu.stop_time_update.size)
+                    for (stu in tu.stop_time_update) {
+                        val rawStuDelay = stu.departure?.delay ?: stu.arrival?.delay ?: continue
+                        val normalizedDelay = rawStuDelay.coerceAtLeast(0)
+                        stopEntries.add(
+                            StopTimeDelayEntry(
+                                stopId = stu.stop_id?.takeIf { it.isNotBlank() },
+                                stopSequence = stu.stop_sequence,
+                                delaySeconds = normalizedDelay
+                            )
+                        )
+                    }
+
+                    val tripLevelDelay = tu.delay?.coerceAtLeast(0)
+                    val fallbackDelay = when {
+                        tripLevelDelay != null && tripLevelDelay > 0 -> tripLevelDelay
+                        stopEntries.isNotEmpty() -> stopEntries.last().delaySeconds
+                        else -> tripLevelDelay ?: 0
+                    }
+
+                    val updateObj = TripRealtimeUpdate(
+                        tripId = tripId,
+                        tripDelaySeconds = tripLevelDelay,
+                        stopUpdates = stopEntries
+                    )
+                    updatedDelays[tripId] = fallbackDelay
+                    updatedDetail[tripId] = updateObj
+                    val core = tripId.substringAfter('_', "")
+                    if (core.isNotEmpty()) {
+                        updatedCore[core] = updateObj
+                    }
                 }
-                updatedDelays[tripId] = rawDelay.coerceAtLeast(0)
+
+                tripDelaysSec.clear()
+                tripDelaysSec.putAll(updatedDelays)
+                tripUpdates.clear()
+                tripUpdates.putAll(updatedDetail)
+                coreTripUpdates.clear()
+                coreTripUpdates.putAll(updatedCore)
+                anySuccess = true
+            } else {
+                // 304 Not Modified — данные актуальны, повторный парсинг пропущен
+                anySuccess = true
             }
 
-            tripDelaysSec.clear()
-            tripDelaysSec.putAll(updatedDelays)
-
             val vehicleList = try {
-                val vehicleFeed = client.fetchVehiclePositions()
-                vehicleFeed.entity.mapNotNull { entity ->
-                    val vp = entity.vehicle ?: return@mapNotNull null
-                    val pos = vp.position ?: return@mapNotNull null
-                    LiveVehicle(
-                        vehicleId = vp.vehicle?.id ?: entity.id,
-                        label = vp.vehicle?.label ?: vp.trip?.route_id.orEmpty(),
-                        tripId = vp.trip?.trip_id,
-                        routeId = vp.trip?.route_id,
-                        latitude = pos.latitude.toDouble(),
-                        longitude = pos.longitude.toDouble(),
-                        bearing = pos.bearing,
-                        timestampEpochSec = vp.timestamp,
-                        currentStopId = vp.stop_id,
-                        currentStopSequence = vp.current_stop_sequence
-                    )
+                when (val vehicleRes = client.fetchVehiclePositionsConditional()) {
+                    is GtfsRtFetchResult.Updated -> {
+                        anySuccess = true
+                        vehicleRes.feed.entity.mapNotNull { entity ->
+                            val vp = entity.vehicle ?: return@mapNotNull null
+                            val pos = vp.position ?: return@mapNotNull null
+                            LiveVehicle(
+                                vehicleId = vp.vehicle?.id ?: entity.id,
+                                label = vp.vehicle?.label ?: vp.trip?.route_id.orEmpty(),
+                                tripId = vp.trip?.trip_id,
+                                routeId = vp.trip?.route_id,
+                                latitude = pos.latitude.toDouble(),
+                                longitude = pos.longitude.toDouble(),
+                                bearing = pos.bearing,
+                                timestampEpochSec = vp.timestamp,
+                                currentStopId = vp.stop_id,
+                                currentStopSequence = vp.current_stop_sequence
+                            )
+                        }
+                    }
+                    GtfsRtFetchResult.NotModified -> {
+                        anySuccess = true
+                        _vehicles.value
+                    }
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -128,12 +217,16 @@ class RealtimeRepository(
                 _vehicles.value
             }
 
-            _vehicles.value = vehicleList
-            _status.value = RealtimeStatus.Live(
-                lastUpdatedEpochMs = System.currentTimeMillis(),
-                trackedTrips = tripDelaysSec.size,
-                activeVehicles = vehicleList.size
-            )
+            if (anySuccess) {
+                val nowMs = System.currentTimeMillis()
+                _vehicles.value = vehicleList
+                _lastUpdatedTimestamp.value = nowMs
+                _status.value = RealtimeStatus.Live(
+                    lastUpdatedEpochMs = nowMs,
+                    trackedTrips = tripDelaysSec.size,
+                    activeVehicles = vehicleList.size
+                )
+            }
             true
         } catch (ce: CancellationException) {
             throw ce
@@ -146,7 +239,36 @@ class RealtimeRepository(
         }
     }
 
-    fun getDelaySeconds(tripId: String): Int = tripDelaysSec[tripId] ?: 0
+    /**
+     * Точечный поиск задержки для конкретного рейса и остановки посадки ([stopId] / [stopSequence]).
+     * Возвращает `null`, если рейс отсутствует в живом потоке GTFS-RT.
+     */
+    fun getDelayForStop(
+        tripId: String?,
+        stopId: String? = null,
+        stopSequence: Int? = null
+    ): Int? {
+        if (tripId.isNullOrBlank()) return null
+        val update = tripUpdates[tripId] ?: run {
+            val core = tripId.substringAfter('_', "")
+            if (core.isNotEmpty()) coreTripUpdates[core] else null
+        }
+        if (update != null) {
+            update.resolveDelayForStop(stopId = stopId, stopSequence = stopSequence)?.let { return it }
+        }
+        tripDelaysSec[tripId]?.let { return it }
+        val core = tripId.substringAfter('_', "")
+        if (core.isNotEmpty()) {
+            tripDelaysSec.entries.firstOrNull { it.key.substringAfter('_', "") == core }?.let { return it.value }
+        }
+        return null
+    }
 
-    fun isTripTracked(tripId: String): Boolean = tripDelaysSec.containsKey(tripId)
+    fun getDelaySeconds(tripId: String): Int = getDelayForStop(tripId) ?: 0
+
+    fun isTripTracked(tripId: String): Boolean {
+        if (tripUpdates.containsKey(tripId) || tripDelaysSec.containsKey(tripId)) return true
+        val core = tripId.substringAfter('_', "")
+        return core.isNotEmpty() && coreTripUpdates.containsKey(core)
+    }
 }

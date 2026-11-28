@@ -8,7 +8,8 @@ data class AddressResult(
     val displayName: String,
     val subtitle: String,
     val latitude: Double,
-    val longitude: Double
+    val longitude: Double,
+    val isPoi: Boolean = false
 )
 
 /**

@@ -7,7 +7,10 @@ import android.content.pm.PackageManager
 import android.location.LocationManager
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
+import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.tasks.await
@@ -20,10 +23,38 @@ data class UserLocation(
     val isFallbackCenter: Boolean = false
 )
 
+sealed interface GpsReadiness {
+    data object Ready : GpsReadiness
+    data object PermissionMissing : GpsReadiness
+    data class SettingsResolvable(val exception: ResolvableApiException) : GpsReadiness
+    data object Disabled : GpsReadiness
+}
+
+sealed interface StrictLocationResult {
+    data class Success(val location: UserLocation) : StrictLocationResult
+    data object PermissionMissing : StrictLocationResult
+    data object LocationDisabled : StrictLocationResult
+    data object Unavailable : StrictLocationResult
+}
+
 class LocationProvider(private val context: Context) {
+
+    @Volatile
+    var preferHighAccuracy: Boolean = true
+
+    private val preferredPriority: Int
+        get() = if (preferHighAccuracy) {
+            Priority.PRIORITY_HIGH_ACCURACY
+        } else {
+            Priority.PRIORITY_BALANCED_POWER_ACCURACY
+        }
 
     private val fusedClient by lazy {
         LocationServices.getFusedLocationProviderClient(context)
+    }
+
+    private val settingsClient by lazy {
+        LocationServices.getSettingsClient(context)
     }
 
     fun hasLocationPermission(): Boolean {
@@ -44,6 +75,71 @@ class LocationProvider(private val context: Context) {
     }
 
     /**
+     * Проверяет наличие разрешений и активность системного модуля геолокации
+     * через Google Play Services [SettingsClient] (`LocationSettingsRequest`).
+     */
+    suspend fun checkGpsReadiness(): GpsReadiness {
+        if (!hasLocationPermission()) {
+            return GpsReadiness.PermissionMissing
+        }
+        val req = LocationRequest.Builder(preferredPriority, 5_000L)
+            .setMinUpdateIntervalMillis(2_000L)
+            .build()
+        val settingsRequest = LocationSettingsRequest.Builder()
+            .addLocationRequest(req)
+            .setAlwaysShow(true)
+            .build()
+        return try {
+            settingsClient.checkLocationSettings(settingsRequest).await()
+            if (isLocationEnabled()) GpsReadiness.Ready else GpsReadiness.Disabled
+        } catch (resolvable: ResolvableApiException) {
+            GpsReadiness.SettingsResolvable(resolvable)
+        } catch (_: Exception) {
+            if (isLocationEnabled()) GpsReadiness.Ready else GpsReadiness.Disabled
+        }
+    }
+
+    /**
+     * Жёсткий запрос актуальных GPS-координат БЕЗ тихого отката на Rondo Kaponiera.
+     * Если нет разрешений или GPS отключён — возвращает соответствующий статус ошибки.
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun getStrictCurrentLocation(): StrictLocationResult {
+        if (!hasLocationPermission()) {
+            return StrictLocationResult.PermissionMissing
+        }
+        if (!isLocationEnabled()) {
+            return StrictLocationResult.LocationDisabled
+        }
+        return try {
+            val last = runCatching { fusedClient.lastLocation.await() }.getOrNull()
+            if (last != null && (System.currentTimeMillis() - last.time) < 120_000L) {
+                return StrictLocationResult.Success(
+                    UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
+                )
+            }
+            val fresh = withTimeoutOrNull(4_500L) {
+                val cts = CancellationTokenSource()
+                fusedClient.getCurrentLocation(
+                    preferredPriority,
+                    cts.token
+                ).await()
+            }
+            when {
+                fresh != null -> StrictLocationResult.Success(
+                    UserLocation(fresh.latitude, fresh.longitude, isFallbackCenter = false)
+                )
+                last != null -> StrictLocationResult.Success(
+                    UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
+                )
+                else -> StrictLocationResult.Unavailable
+            }
+        } catch (_: Exception) {
+            StrictLocationResult.Unavailable
+        }
+    }
+
+    /**
      * Активно запрашивает свежую высокоточную GPS-позицию (до 3.5 сек),
      * при таймауте использует lastLocation или центр Познани.
      */
@@ -56,7 +152,7 @@ class LocationProvider(private val context: Context) {
             val fresh = withTimeoutOrNull(3_500L) {
                 val cts = CancellationTokenSource()
                 fusedClient.getCurrentLocation(
-                    Priority.PRIORITY_HIGH_ACCURACY,
+                    preferredPriority,
                     cts.token
                 ).await()
             }

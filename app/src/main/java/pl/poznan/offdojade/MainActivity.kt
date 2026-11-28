@@ -72,10 +72,16 @@ import pl.poznan.offdojade.config.AppConfig
 import pl.poznan.offdojade.data.gtfs.GtfsImporter
 import pl.poznan.offdojade.data.gtfs.PrebuiltDbDownloader
 import pl.poznan.offdojade.data.local.PreferencesRepository
+import pl.poznan.offdojade.data.location.AddressSearchProvider
+import pl.poznan.offdojade.data.location.LocationProvider
+import pl.poznan.offdojade.data.location.OfflineAddressDatabase
+import pl.poznan.offdojade.data.location.PedestrianRouter
+import pl.poznan.offdojade.data.map.MapDownloader
 import pl.poznan.offdojade.data.realtime.RealtimeRepository
 import pl.poznan.offdojade.domain.model.AppSettings
 import pl.poznan.offdojade.domain.model.ThemeMode
 import pl.poznan.offdojade.domain.routing.TransitGraphRepository
+import pl.poznan.offdojade.ui.components.LocalMapMaxFps
 import pl.poznan.offdojade.ui.components.LocalShowMapLandmarks
 import pl.poznan.offdojade.ui.details.RouteDetailsScreen
 import pl.poznan.offdojade.ui.home.HomeScreen
@@ -93,6 +99,11 @@ class MainActivity : ComponentActivity() {
     private val realtimeRepository: RealtimeRepository by inject()
     private val transitGraphRepository: TransitGraphRepository by inject()
     private val preferencesRepository: PreferencesRepository by inject()
+    private val locationProvider: LocationProvider by inject()
+    private val mapDownloader: MapDownloader by inject()
+    private val pedestrianRouter: PedestrianRouter by inject()
+    private val offlineAddressDatabase: OfflineAddressDatabase by inject()
+    private val addressSearchProvider: AddressSearchProvider by inject()
     private val prebuiltDbDownloader: PrebuiltDbDownloader by inject()
     private val gtfsImporter: GtfsImporter by inject()
 
@@ -106,6 +117,7 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             preferencesRepository.appSettings.collect { settings ->
                 realtimeIntervalMs = settings.realtimePollIntervalSec * 1_000L
+                locationProvider.preferHighAccuracy = settings.highAccuracyGps
             }
         }
 
@@ -116,6 +128,17 @@ class MainActivity : ComponentActivity() {
             if (settings.autoUpdateSchedule) {
                 checkAndAutoUpdateScheduleInBackground()
             }
+        }
+
+        // Фоново догружаем офлайн-граф пешеходных дорожек и адресную базу FTS5 (если их ещё нет)
+        lifecycleScope.launch(Dispatchers.IO) {
+            mapDownloader.syncOfflineOsmPacksIfMissing(
+                onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
+                onAddressesUpdated = {
+                    offlineAddressDatabase.reloadIfPresent()
+                    addressSearchProvider.clearCache()
+                }
+            )
         }
 
         lifecycleScope.launch {
@@ -151,7 +174,8 @@ class MainActivity : ComponentActivity() {
 
             CompositionLocalProvider(
                 LocalStrings provides stringsFor(appSettings.language),
-                LocalShowMapLandmarks provides appSettings.showMapLandmarks
+                LocalShowMapLandmarks provides appSettings.showMapLandmarks,
+                LocalMapMaxFps provides appSettings.mapMaxFps
             ) {
                 OffDojadeTheme(darkTheme = darkTheme) {
                     val onboardingDone by preferencesRepository.onboardingCompleted

@@ -10,74 +10,82 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
 
-// ZTM Poznań Brand & Transit Palette (softened, eye-friendly AMOLED colors)
-val ZtmGreen = Color(0xFF1F7A63)
-val ZtmGreenLight = Color(0xFF52C48A)
-val ZtmTramColor = Color(0xFF2B8A72)
-val ZtmBusColor = Color(0xFF3B74B8)
+// PyrTransit Adaptive Brand Palette
+// Тёмная тема: сочный изумрудно-мятный (#34D399 / #4ADE80), тёплый янтарный (#FBBF24), небесно-голубой (#38BDF8)
+// Светлая тема: насыщенный хвойно-зелёный (#15803D), тёмно-янтарный (#D97706), глубокий синий (#0284C7)
+val PineGreen = Color(0xFF15803D)
+val PineGreenLight = Color(0xFF34D399)
+val EmeraldMint = Color(0xFF4ADE80)
+val AmberLight = Color(0xFFD97706)
+val AmberDark = Color(0xFFFBBF24)
+val SkyBlueLight = Color(0xFF0284C7)
+val SkyBlueDark = Color(0xFF38BDF8)
+
+val ZtmGreen = PineGreen
+val ZtmGreenLight = PineGreenLight
+val ZtmTramColor = PineGreen
+val ZtmBusColor = SkyBlueLight
 val NightBusWhite = Color(0xFFEAEFF5)
 val NightBusOnWhite = Color(0xFF141820)
-val LiveGreen = Color(0xFF44B87D)
-val DeparturePillGreen = Color(0xFF359E6B)
-val ArrivalPillBlue = Color(0xFF4898C9)
-val OfflineGray = Color(0xFF7B828E)
-val DelayAmber = Color(0xFFD4974A)
-val DelayRed = Color(0xFFD96B6B)
+val LiveGreen = Color(0xFF34D399)
+val OfflineGray = Color(0xFF8B93A1)
+val DelayAmber = AmberLight
+val DelayRed = Color(0xFFEF4444)
 
 private val LightColors = lightColorScheme(
-    primary = ZtmGreen,
+    primary = PineGreen,
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFD0EFE3),
-    onPrimaryContainer = Color(0xFF0A291F),
-    secondary = ZtmBusColor,
+    primaryContainer = Color(0xFFDCFCE7),
+    onPrimaryContainer = Color(0xFF06381A),
+    secondary = SkyBlueLight,
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFDCE6F7),
-    onSecondaryContainer = Color(0xFF0E2340),
-    tertiary = Color(0xFFB5861D),
+    secondaryContainer = Color(0xFFE0F2FE),
+    onSecondaryContainer = Color(0xFF082F49),
+    tertiary = AmberLight,
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFF6E7BD),
-    onTertiaryContainer = Color(0xFF3A2A04),
-    background = Color(0xFFF6F7F8),
-    onBackground = Color(0xFF181C20),
-    surface = Color(0xFFFCFDFD),
-    onSurface = Color(0xFF181C20),
-    surfaceVariant = Color(0xFFE9ECEF),
-    onSurfaceVariant = Color(0xFF525A62),
-    outline = Color(0xFFD2D8DD),
-    outlineVariant = Color(0xFFDFE4E8),
-    error = DelayRed,
+    tertiaryContainer = Color(0xFFFEF3C7),
+    onTertiaryContainer = Color(0xFF451A03),
+    background = Color(0xFFF6F7F6),
+    onBackground = Color(0xFF111827),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF111827),
+    surfaceVariant = Color(0xFFEAECEF),
+    onSurfaceVariant = Color(0xFF4B5563),
+    outline = Color(0xFFCBD5E1),
+    outlineVariant = Color(0xFFE2E8F0),
+    error = Color(0xFFDC2626),
     onError = Color.White
 )
 
-// True AMOLED Pitch-Black Dark Theme with soft, low-glare accents
+// True AMOLED Pitch-Black Dark Theme with vivid high-contrast emerald, amber & sky-blue accents
 private val AmoledDarkColors = darkColorScheme(
-    primary = ZtmGreenLight,
-    onPrimary = Color(0xFF072617),
-    primaryContainer = Color(0xFF132C21),
-    onPrimaryContainer = Color(0xFFB7EAD0),
-    secondary = ArrivalPillBlue,
-    onSecondary = Color(0xFF082233),
-    secondaryContainer = Color(0xFF132736),
-    onSecondaryContainer = Color(0xFFC5E1F4),
-    tertiary = Color(0xFFE5C76B),
-    onTertiary = Color(0xFF2B230A),
-    tertiaryContainer = Color(0xFF2D2714),
-    onTertiaryContainer = Color(0xFFF4E4AE),
+    primary = PineGreenLight,
+    onPrimary = Color(0xFF042619),
+    primaryContainer = Color(0xFF0F3D2A),
+    onPrimaryContainer = Color(0xFFA7F3D0),
+    secondary = SkyBlueDark,
+    onSecondary = Color(0xFF052438),
+    secondaryContainer = Color(0xFF0D3248),
+    onSecondaryContainer = Color(0xFFBAE6FD),
+    tertiary = AmberDark,
+    onTertiary = Color(0xFF2E1A00),
+    tertiaryContainer = Color(0xFF3F2B05),
+    onTertiaryContainer = Color(0xFFFEF08A),
     background = Color(0xFF000000),
-    onBackground = Color(0xFFECEEF2),
-    surface = Color(0xFF111215),
-    onSurface = Color(0xFFECEEF2),
-    surfaceVariant = Color(0xFF1B1D22),
-    onSurfaceVariant = Color(0xFF9AA0AC),
+    onBackground = Color(0xFFF1F5F9),
+    surface = Color(0xFF111418),
+    onSurface = Color(0xFFF1F5F9),
+    surfaceVariant = Color(0xFF1D2228),
+    onSurfaceVariant = Color(0xFFA3AEB9),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0A0B0D),
-    surfaceContainer = Color(0xFF111215),
-    surfaceContainerHigh = Color(0xFF191B20),
-    surfaceContainerHighest = Color(0xFF22252C),
-    outline = Color(0xFF2E313A),
-    outlineVariant = Color(0xFF21242B),
-    error = Color(0xFFE07A7A),
-    onError = Color(0xFF3E1010)
+    surfaceContainerLow = Color(0xFF0A0D10),
+    surfaceContainer = Color(0xFF111418),
+    surfaceContainerHigh = Color(0xFF1A1F25),
+    surfaceContainerHighest = Color(0xFF242A32),
+    outline = Color(0xFF334155),
+    outlineVariant = Color(0xFF232A34),
+    error = Color(0xFFF87171),
+    onError = Color(0xFF3F0D0D)
 )
 
 // Типографика увеличена для комфортной читаемости на современных AMOLED-экранах

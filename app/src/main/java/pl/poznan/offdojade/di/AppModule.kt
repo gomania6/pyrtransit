@@ -10,6 +10,9 @@ import pl.poznan.offdojade.data.local.DatabaseHolder
 import pl.poznan.offdojade.data.local.PreferencesRepository
 import pl.poznan.offdojade.data.location.AddressSearchProvider
 import pl.poznan.offdojade.data.location.LocationProvider
+import pl.poznan.offdojade.data.location.OfflineAddressDatabase
+import pl.poznan.offdojade.data.location.PedestrianRouter
+import pl.poznan.offdojade.data.location.ReverseGeocoder
 import pl.poznan.offdojade.data.location.WalkingRouteProvider
 import pl.poznan.offdojade.data.map.MapDownloader
 import pl.poznan.offdojade.data.realtime.GtfsRtClient
@@ -37,20 +40,23 @@ val appModule = module {
     single { DatabaseHolder(androidContext()) }
     single { PreferencesRepository(androidContext()) }
     single { LocationProvider(androidContext()) }
-    single { AddressSearchProvider(androidContext(), get()) }
+    single { OfflineAddressDatabase(androidContext()) }
+    single { ReverseGeocoder(androidContext(), get()) }
+    single { AddressSearchProvider(androidContext(), get(), get()) }
     single { WalkingRouteProvider(get()) }
+    single { PedestrianRouter(androidContext(), get()) }
     single { MapDownloader(androidContext(), get()) }
     single { PrebuiltDbDownloader(androidContext(), get(), get(), get()) }
     single { GtfsImporter(get(), get(), get()) }
     single { GtfsRtClient(get()) }
     single { RealtimeRepository(get()) }
-    single { RaptorEngine() }
+    single { RaptorEngine(get()) }
     single { TransitGraphRepository(get()) }
 
-    viewModel { OnboardingViewModel(get(), get(), get(), get(), get()) }
-    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { RouteResultsViewModel(get(), get(), get(), get(), get()) }
-    viewModel { RouteDetailsViewModel(get(), get(), get(), get()) }
+    viewModel { OnboardingViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { RouteResultsViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { RouteDetailsViewModel(get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get()) }
     viewModel { TimetablesViewModel(get(), get()) }
     viewModel { LiveMapViewModel(get(), get(), get(), get()) }

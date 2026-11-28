@@ -5,12 +5,16 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import pl.poznan.offdojade.config.AppConfig
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.util.zip.GZIPInputStream
 
 data class MapDownloadProgress(
     val downloadedBytes: Long,
@@ -33,9 +37,73 @@ class MapDownloader(
 ) {
     fun getLocalMapFile(): File = File(context.filesDir, AppConfig.LOCAL_MAP_FILENAME)
 
+    fun getLocalPedestrianGraphFile(): File =
+        File(context.filesDir, AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME)
+
+    fun getLocalAddressesDbFile(): File =
+        File(context.filesDir, AppConfig.LOCAL_ADDRESSES_DB_FILENAME)
+
     fun isMapDownloaded(): Boolean {
         val file = getLocalMapFile()
         return file.exists() && file.length() > 0L
+    }
+
+    /**
+     * Фоновая догрузка офлайн-графа пешеходных дорожек (`pedestrian_graph.bin.gz`) и
+     * адресной базы FTS5 (`poznan_addresses.db.gz`) из GitHub Releases, если их ещё нет на устройстве.
+     * Ошибка (например, отсутствие сети) не критична — приложение продолжает работать.
+     */
+    suspend fun syncOfflineOsmPacksIfMissing(
+        onGraphUpdated: (() -> Unit)? = null,
+        onAddressesUpdated: (() -> Unit)? = null
+    ) = withContext(Dispatchers.IO) {
+        val graphFile = getLocalPedestrianGraphFile()
+        if (!graphFile.exists() || graphFile.length() < 40L) {
+            if (downloadAndGunzipAsset(AppConfig.PEDESTRIAN_GRAPH_GZ_URL, graphFile)) {
+                onGraphUpdated?.invoke()
+            }
+        }
+        val addrFile = getLocalAddressesDbFile()
+        if (!addrFile.exists() || addrFile.length() < 4096L) {
+            if (downloadAndGunzipAsset(AppConfig.ADDRESSES_DB_GZ_URL, addrFile)) {
+                onAddressesUpdated?.invoke()
+            }
+        }
+    }
+
+    private fun downloadAndGunzipAsset(url: String, targetFile: File): Boolean {
+        val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
+        return runCatching {
+            if (tmpFile.exists()) tmpFile.delete()
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "PyrTransit-Poznan/1.0")
+                .build()
+            okHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@runCatching false
+                val body = resp.body ?: return@runCatching false
+                GZIPInputStream(BufferedInputStream(body.byteStream(), 64 * 1024), 64 * 1024).use { gz ->
+                    BufferedOutputStream(FileOutputStream(tmpFile), 128 * 1024).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = gz.read(buf)
+                            if (read == -1) break
+                            out.write(buf, 0, read)
+                        }
+                        out.flush()
+                    }
+                }
+            }
+            if (tmpFile.length() <= 0L) {
+                tmpFile.delete()
+                return@runCatching false
+            }
+            if (targetFile.exists()) targetFile.delete()
+            tmpFile.renameTo(targetFile)
+        }.getOrElse {
+            if (tmpFile.exists()) tmpFile.delete()
+            false
+        }
     }
 
     fun downloadMap(

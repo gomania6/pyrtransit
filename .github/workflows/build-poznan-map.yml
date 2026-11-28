@@ -1,4 +1,4 @@
-name: Build Poznań Offline Map (PMTiles)
+name: Build Poznań Offline Map, Pedestrian Graph & FTS5 Addresses
 
 on:
   workflow_dispatch:
@@ -10,6 +10,17 @@ jobs:
   build-poznan-map:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pyosmium
+        run: pip install --no-cache-dir osmium
+
       - name: Download prebuilt pmtiles CLI
         run: |
           DOWNLOAD_URL=$(curl -s https://api.github.com/repos/protomaps/go-pmtiles/releases/latest \
@@ -28,16 +39,29 @@ jobs:
           ./pmtiles extract "$SOURCE_URL" poznan.pmtiles --bbox=16.65,52.28,17.15,52.53 --maxzoom=15
           ls -lh poznan.pmtiles
 
-      - name: Publish poznan.pmtiles to GitHub Releases (map-v1)
+      - name: Build OSM Pedestrian Graph & Offline FTS5 Address DB
+        run: |
+          python3 scripts/build_osm_offline_data.py --out-dir dist_osm
+          ls -lh dist_osm/pedestrian_graph.bin.gz dist_osm/poznan_addresses.db.gz
+
+      - name: Publish offline map, pedestrian graph & FTS5 addresses to GitHub Releases (map-v1)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="map-v1"
           REPO="${{ github.repository }}"
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG" poznan.pmtiles --clobber -R "$REPO"
+            gh release upload "$TAG" \
+              poznan.pmtiles \
+              dist_osm/pedestrian_graph.bin.gz \
+              dist_osm/poznan_addresses.db.gz \
+              --clobber -R "$REPO"
           else
-            gh release create "$TAG" poznan.pmtiles -R "$REPO" \
-              --title "Poznań Offline Vector Map (PMTiles)" \
-              --notes "Офлайн-векторная карта Познани и агломерации для PyrTransit."
+            gh release create "$TAG" \
+              poznan.pmtiles \
+              dist_osm/pedestrian_graph.bin.gz \
+              dist_osm/poznan_addresses.db.gz \
+              --title "Poznań Offline Vector Map, Pedestrian Graph & Addresses" \
+              --notes "Офлайн-векторная карта (PMTiles), пешеходный граф OSM (A*) и адресная база FTS5 Познани и агломерации для PyrTransit." \
+              -R "$REPO"
           fi

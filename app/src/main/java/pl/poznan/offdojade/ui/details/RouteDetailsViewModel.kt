@@ -13,7 +13,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pl.poznan.offdojade.data.gtfs.GeoUtils
-import pl.poznan.offdojade.data.location.WalkingRouteProvider
+import pl.poznan.offdojade.data.local.PreferencesRepository
+import pl.poznan.offdojade.data.location.PedestrianRouter
 import pl.poznan.offdojade.data.map.MapDownloader
 import pl.poznan.offdojade.data.realtime.LiveVehicle
 import pl.poznan.offdojade.data.realtime.RealtimeRepository
@@ -29,32 +30,50 @@ import pl.poznan.offdojade.domain.tariff.ZtmTicketCalculator
 import java.io.File
 
 /**
- * Мягкая палитра цветов для сегментов маршрута (ночные автобусы отображаются белым).
+ * Адаптивная высококонтрастная палитра сегментов маршрута PyrTransit:
+ * - Тёмная тема: изумрудно-мятный (#34D399), тёплый янтарный (#FBBF24), небесно-голубой (#38BDF8)
+ * - Светлая тема: глубокий зелёный (#15803D), тёмно-янтарный (#D97706), насыщенный синий (#0284C7)
  */
 object RouteLegColors {
     const val NIGHT_BUS_HEX = "#EAEFF5"
-    const val RAIL_HEX = "#D32F2F"
+    const val RAIL_LIGHT_HEX = "#DC2626"
+    const val RAIL_DARK_HEX = "#F87171"
 
-    val HEX_PALETTE = listOf(
-        "#3FA372", // 1-й сегмент: мягкий зелёный
-        "#4B83C3", // 2-й сегмент: мягкий синий
-        "#D98A4E", // 3-й сегмент: мягкий оранжевый
-        "#9B72CF", // 4-й сегмент: мягкий фиолетовый
-        "#CF6B9A", // 5-й сегмент: мягкий розовый
-        "#47A8B8"  // 6-й сегмент: мягкий бирюзовый
+    val LIGHT_HEX_PALETTE = listOf(
+        "#15803D", // 1-й сегмент: глубокий зелёный
+        "#D97706", // 2-й сегмент: тёмно-янтарный
+        "#0284C7", // 3-й сегмент: глубокий небесно-синий
+        "#16A34A", // 4-й сегмент: насыщенный зелёный
+        "#B45309", // 5-й сегмент: насыщенный янтарный
+        "#0369A1"  // 6-й сегмент: глубокий лазурный
+    )
+
+    val DARK_HEX_PALETTE = listOf(
+        "#34D399", // 1-й сегмент: сочный изумрудно-мятный
+        "#FBBF24", // 2-й сегмент: тёплый янтарный
+        "#38BDF8", // 3-й сегмент: яркий небесно-голубой
+        "#4ADE80", // 4-й сегмент: яркий мятно-зелёный
+        "#FB923C", // 5-й сегмент: яркий янтарно-оранжевый
+        "#60A5FA"  // 6-й сегмент: мягкий яркий синий
     )
 
     fun hexForLeg(
         transitLegIndex: Int,
         shortName: String = "",
         isTram: Boolean = false,
-        isRail: Boolean = false
-    ): String = if (isRail) RAIL_HEX else HEX_PALETTE[transitLegIndex.coerceAtLeast(0) % HEX_PALETTE.size]
+        isRail: Boolean = false,
+        isDarkTheme: Boolean = true
+    ): String {
+        if (isRail) return if (isDarkTheme) RAIL_DARK_HEX else RAIL_LIGHT_HEX
+        val palette = if (isDarkTheme) DARK_HEX_PALETTE else LIGHT_HEX_PALETTE
+        return palette[transitLegIndex.coerceAtLeast(0) % palette.size]
+    }
 }
 
 data class RouteShapePolyline(
     val legIndex: Int,
     val isTram: Boolean,
+    val isRail: Boolean = false,
     val colorHex: String,
     val coordinates: List<Pair<Double, Double>>
 )
@@ -76,7 +95,8 @@ class RouteDetailsViewModel(
     private val transitGraphRepository: TransitGraphRepository,
     private val realtimeRepository: RealtimeRepository,
     private val mapDownloader: MapDownloader,
-    private val walkingRouteProvider: WalkingRouteProvider
+    private val pedestrianRouter: PedestrianRouter,
+    private val preferencesRepository: PreferencesRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RouteDetailsUiState())
@@ -88,17 +108,11 @@ class RouteDetailsViewModel(
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeRepository.status
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RealtimeStatus.Offline())
 
-    fun getTripDelaySeconds(tripId: String?): Int? {
-        if (tripId.isNullOrBlank()) return null
-        realtimeRepository.tripDelaysSec[tripId]?.let { return it }
-        val core = tripId.substringAfter('_', "")
-        if (core.isNotEmpty()) {
-            realtimeRepository.tripDelaysSec.entries
-                .firstOrNull { it.key.substringAfter('_', "") == core }
-                ?.let { return it.value }
-        }
-        return null
-    }
+    val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
+    fun getTripDelaySeconds(tripId: String?, stopId: String? = null): Int? =
+        realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId)
 
     init {
         loadSelectedJourney()
@@ -108,7 +122,7 @@ class RouteDetailsViewModel(
             runCatching { realtimeRepository.refreshOnce() }
         }
         viewModelScope.launch {
-            realtimeRepository.status.collect {
+            realtimeRepository.lastUpdatedTimestamp.collect {
                 applyLiveDelaysToCurrentJourney()
             }
         }
@@ -122,20 +136,28 @@ class RouteDetailsViewModel(
             var changed = false
             val updatedLegs = current.legs.map { leg ->
                 if (leg is JourneyLeg.TransitLeg) {
-                    val liveDelay = getTripDelaySeconds(leg.tripId)
-                    if (liveDelay != null && liveDelay != leg.delaySeconds) {
-                        changed = true
+                    val boardDelay = getTripDelaySeconds(leg.tripId, leg.boardingStop.stopId)
+                    if (boardDelay != null) {
+                        var stopsChanged = boardDelay != leg.delaySeconds
                         val updatedStops = leg.stops.map { stop ->
-                            stop.copy(effectiveTimeSec = stop.scheduledTimeSec + liveDelay)
+                            val stopDelay = getTripDelaySeconds(leg.tripId, stop.stopId) ?: boardDelay
+                            val newEff = stop.scheduledTimeSec + stopDelay
+                            if (newEff != stop.effectiveTimeSec) stopsChanged = true
+                            stop.copy(effectiveTimeSec = newEff)
                         }
-                        val firstStop = updatedStops.firstOrNull() ?: leg.boardingStop
-                        val lastStop = updatedStops.lastOrNull() ?: leg.alightingStop
-                        leg.copy(
-                            delaySeconds = liveDelay,
-                            startTimeSec = firstStop.effectiveTimeSec,
-                            endTimeSec = lastStop.effectiveTimeSec,
-                            stops = updatedStops
-                        )
+                        if (stopsChanged) {
+                            changed = true
+                            val firstStop = updatedStops.firstOrNull() ?: leg.boardingStop
+                            val lastStop = updatedStops.lastOrNull() ?: leg.alightingStop
+                            leg.copy(
+                                delaySeconds = boardDelay,
+                                startTimeSec = firstStop.effectiveTimeSec,
+                                endTimeSec = lastStop.effectiveTimeSec,
+                                stops = updatedStops
+                            )
+                        } else {
+                            leg
+                        }
                     } else {
                         leg
                     }
@@ -204,12 +226,9 @@ class RouteDetailsViewModel(
                     when (leg) {
                         is JourneyLeg.WalkLeg -> {
                             if (leg.distanceMeters > 15) {
-                                walkLines.add(
-                                    listOf(
-                                        leg.fromLat to leg.fromLon,
-                                        leg.toLat to leg.toLon
-                                    )
-                                )
+                                val pts = leg.polyline.takeIf { it.size >= 2 }
+                                    ?: listOf(leg.fromLat to leg.fromLon, leg.toLat to leg.toLon)
+                                walkLines.add(pts)
                             }
                         }
 
@@ -252,6 +271,7 @@ class RouteDetailsViewModel(
                                     RouteShapePolyline(
                                         legIndex = transitLegIndex,
                                         isTram = leg.isTram,
+                                        isRail = leg.isRail,
                                         colorHex = colorHex,
                                         coordinates = sliced.activeCoordinates
                                     )
@@ -263,6 +283,7 @@ class RouteDetailsViewModel(
                                         RouteShapePolyline(
                                             legIndex = transitLegIndex,
                                             isTram = leg.isTram,
+                                            isRail = leg.isRail,
                                             colorHex = colorHex,
                                             coordinates = seg
                                         )
@@ -286,49 +307,43 @@ class RouteDetailsViewModel(
                 )
             }
 
-            // Параллельно достраиваем пешие участки по реальным дорогам/тротуарам (OSRM)
-            // и обновляем реальную дистанцию в метрах и время ходьбы на таймлайне.
-            // Для смены платформы на одной остановке (например, Górczyn PKM) и коротких переходов ≤ 120 м
-            // НЕ отправляем в OSRM, чтобы он не притягивал точку к эстакаде/мосту с крюком на 600+ м.
+            // Используем единый PedestrianRouter для достройки пеших полилиний, если какой-либо
+            // сегмент пришёл без готовой геометрии (например, из кэша старого формата).
+            // Данные дистанции и длительности всегда совпадают со списком маршрутов.
             val currentJourney = _uiState.value.journey
+            val walkSpeed = runCatching {
+                preferencesRepository.getAppSettings().tripSettings.walkingPace.speedMps
+            }.getOrDefault(PedestrianRouter.DEFAULT_WALKING_SPEED_MPS)
             val indexedWalkLegs = currentJourney?.legs
                 ?.mapIndexedNotNull { idx, leg ->
                     if (leg is JourneyLeg.WalkLeg && leg.distanceMeters > 15) idx to leg else null
                 }
                 .orEmpty()
-            if (indexedWalkLegs.isNotEmpty() && currentJourney != null) {
+            val needsRouting = indexedWalkLegs.any { (_, leg) -> leg.polyline.size < 2 }
+            if (needsRouting && currentJourney != null) {
                 val routedResults = coroutineScope {
                     indexedWalkLegs.map { (legIdx, leg) ->
                         async {
-                            val sameStopPlatformChange =
-                                RaptorData.normalizeStopName(leg.fromName) == RaptorData.normalizeStopName(leg.toName)
-                            val straightDist = GeoUtils.haversineMeters(
-                                leg.fromLat, leg.fromLon,
-                                leg.toLat, leg.toLon
-                            )
-                            val directFallback = pl.poznan.offdojade.data.location.WalkingRouteResult(
-                                points = listOf(leg.fromLat to leg.fromLon, leg.toLat to leg.toLon),
-                                distanceMeters = straightDist.toInt().coerceAtLeast(1)
-                            )
-                            if (sameStopPlatformChange || straightDist <= 120.0) {
-                                legIdx to directFallback
+                            if (leg.polyline.size >= 2) {
+                                legIdx to pl.poznan.offdojade.data.location.PedestrianRoute(
+                                    points = leg.polyline,
+                                    distanceMeters = leg.distanceMeters,
+                                    durationSeconds = leg.durationSec,
+                                    isFromRoadGraph = true
+                                )
                             } else {
-                                val osrm = walkingRouteProvider.getWalkingRoute(
+                                val sameStopPlatformChange =
+                                    RaptorData.normalizeStopName(leg.fromName) == RaptorData.normalizeStopName(leg.toName)
+                                val res = pedestrianRouter.route(
                                     fromLat = leg.fromLat,
                                     fromLon = leg.fromLon,
                                     toLat = leg.toLat,
-                                    toLon = leg.toLon
+                                    toLon = leg.toLon,
+                                    walkingSpeedMps = walkSpeed,
+                                    allowOnlineFallback = true,
+                                    isSameStopPlatformChange = sameStopPlatformChange
                                 )
-                                // Защита от ошибочной привязки OSRM к мосту/виадуку:
-                                // если OSRM дал крюк > 2.5× + 150 м от прямой — откатываемся на прямую с коэф. 1.25
-                                val osrmDist = osrm.distanceMeters
-                                if (osrmDist != null && osrmDist > (straightDist * 2.5 + 150.0)) {
-                                    legIdx to directFallback.copy(
-                                        distanceMeters = (straightDist * 1.25).toInt().coerceAtLeast(1)
-                                    )
-                                } else {
-                                    legIdx to osrm
-                                }
+                                legIdx to res
                             }
                         }
                     }.awaitAll()
@@ -339,17 +354,16 @@ class RouteDetailsViewModel(
                     val newLegs = j.legs.mapIndexed { idx, leg ->
                         val res = routedByLegIdx[idx]
                         if (leg is JourneyLeg.WalkLeg && res != null) {
-                            val realDist = res.distanceMeters
-                                ?: (leg.distanceMeters * 1.25).toInt()
-                            val realWalkSec = GeoUtils.walkingTimeSeconds(realDist.toDouble())
                             when {
                                 idx == 0 -> leg.copy(
-                                    distanceMeters = realDist,
-                                    startTimeSec = leg.endTimeSec - realWalkSec
+                                    distanceMeters = res.distanceMeters,
+                                    startTimeSec = leg.endTimeSec - res.durationSeconds,
+                                    polyline = res.points
                                 )
                                 else -> leg.copy(
-                                    distanceMeters = realDist,
-                                    endTimeSec = leg.startTimeSec + realWalkSec
+                                    distanceMeters = res.distanceMeters,
+                                    endTimeSec = leg.startTimeSec + res.durationSeconds,
+                                    polyline = res.points
                                 )
                             }
                         } else {

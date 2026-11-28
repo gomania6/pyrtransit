@@ -348,9 +348,9 @@ fun CatchabilityBadge(
 ) {
     val s = LocalStrings.current
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val okColor = if (isDark) LiveGreen else Color(0xFF1B7A4B)
-    val warnColor = if (isDark) DelayAmber else Color(0xFF9A5B00)
-    val errColor = if (isDark) DelayRed else Color(0xFFB3261E)
+    val okColor = if (isDark) Color(0xFF34D399) else Color(0xFF15803D)
+    val warnColor = if (isDark) Color(0xFFFBBF24) else DelayAmber
+    val errColor = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
     val (color, icon, label) = when (info.status) {
         CatchabilityStatus.COMFORTABLE -> Triple(
             okColor,

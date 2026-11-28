@@ -21,6 +21,7 @@ import pl.poznan.offdojade.domain.model.AppSettings
 import pl.poznan.offdojade.domain.model.RoutePreference
 import pl.poznan.offdojade.domain.model.ThemeMode
 import pl.poznan.offdojade.domain.model.TransportMode
+import pl.poznan.offdojade.domain.model.TripNotificationSettings
 import pl.poznan.offdojade.domain.model.TripSettings
 import pl.poznan.offdojade.domain.model.WalkingPace
 
@@ -45,7 +46,8 @@ data class SyncMetadata(
     val archiveName: String?,
     val lastSyncEpochMs: Long,
     val prebuiltDbSha256: String? = null,
-    val prebuiltBuildDate: String? = null
+    val prebuiltBuildDate: String? = null,
+    val feedVersion: String? = null
 )
 
 @Serializable
@@ -85,6 +87,7 @@ class PreferencesRepository(private val context: Context) {
         val LAST_GTFS_SYNC_MS = longPreferencesKey("last_gtfs_sync_ms")
         val LAST_PREBUILT_SHA256 = stringPreferencesKey("last_prebuilt_sha256")
         val LAST_PREBUILT_BUILD_DATE = stringPreferencesKey("last_prebuilt_build_date")
+        val LAST_FEED_VERSION = stringPreferencesKey("last_feed_version")
 
         val HOME_STOP_ID = stringPreferencesKey("home_stop_id")
         val HOME_STOP_NAME = stringPreferencesKey("home_stop_name")
@@ -107,12 +110,21 @@ class PreferencesRepository(private val context: Context) {
         val EXCLUDED_ZONES = stringSetPreferencesKey("excluded_zones")
         val LOW_FLOOR_ONLY = booleanPreferencesKey("low_floor_only")
         val MIN_TRANSFER_MINUTES = intPreferencesKey("min_transfer_minutes")
+        val ALLOW_RISKY_TRANSFERS = booleanPreferencesKey("allow_risky_transfers")
         val IS_ULGOWY_TICKET = booleanPreferencesKey("is_ulgowy_ticket")
         val WALKING_PACE = stringPreferencesKey("walking_pace")
         val MAX_ORIGIN_WALK_METERS = intPreferencesKey("max_origin_walk_meters")
         val REALTIME_POLL_INTERVAL_SEC = intPreferencesKey("realtime_poll_interval_sec")
         val AUTO_UPDATE_SCHEDULE = booleanPreferencesKey("auto_update_schedule")
         val SHOW_MAP_LANDMARKS = booleanPreferencesKey("show_map_landmarks")
+        val MAP_MAX_FPS = intPreferencesKey("map_max_fps")
+        val HIGH_ACCURACY_GPS = booleanPreferencesKey("high_accuracy_gps")
+
+        // Trip Notification Settings
+        val TRIP_EXIT_ALERTS_ENABLED = booleanPreferencesKey("trip_exit_alerts_enabled")
+        val TRIP_EXIT_VIBRATION_ENABLED = booleanPreferencesKey("trip_exit_vibration_enabled")
+        val TRIP_MIRROR_TO_SMARTWATCH = booleanPreferencesKey("trip_mirror_to_smartwatch")
+        val TRIP_ALERT_STOPS_BEFORE = intPreferencesKey("trip_alert_stops_before")
 
         // History
         val TRIP_HISTORY_JSON = stringPreferencesKey("trip_history_json")
@@ -130,7 +142,8 @@ class PreferencesRepository(private val context: Context) {
             archiveName = prefs[Keys.LAST_GTFS_ARCHIVE_NAME],
             lastSyncEpochMs = prefs[Keys.LAST_GTFS_SYNC_MS] ?: 0L,
             prebuiltDbSha256 = prefs[Keys.LAST_PREBUILT_SHA256],
-            prebuiltBuildDate = prefs[Keys.LAST_PREBUILT_BUILD_DATE]
+            prebuiltBuildDate = prefs[Keys.LAST_PREBUILT_BUILD_DATE],
+            feedVersion = prefs[Keys.LAST_FEED_VERSION]
         )
     }
 
@@ -230,14 +243,23 @@ class PreferencesRepository(private val context: Context) {
                 preferredLines = prefs[Keys.PREFERRED_LINES] ?: emptySet(),
                 excludedZones = prefs[Keys.EXCLUDED_ZONES] ?: emptySet(),
                 lowFloorOnly = prefs[Keys.LOW_FLOOR_ONLY] ?: false,
-                minTransferMinutes = prefs[Keys.MIN_TRANSFER_MINUTES] ?: 2,
+                minTransferMinutes = prefs[Keys.MIN_TRANSFER_MINUTES] ?: 3,
+                allowRiskyTransfers = prefs[Keys.ALLOW_RISKY_TRANSFERS] ?: false,
                 isUlgowyTicket = prefs[Keys.IS_ULGOWY_TICKET] ?: false,
                 walkingPace = WalkingPace.fromKey(prefs[Keys.WALKING_PACE]),
                 maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 600).coerceIn(300, 1000)
             ),
+            tripNotifications = TripNotificationSettings(
+                exitAlertsEnabled = prefs[Keys.TRIP_EXIT_ALERTS_ENABLED] ?: true,
+                vibrationEnabled = prefs[Keys.TRIP_EXIT_VIBRATION_ENABLED] ?: true,
+                mirrorToSmartwatch = prefs[Keys.TRIP_MIRROR_TO_SMARTWATCH] ?: true,
+                alertStopsBefore = (prefs[Keys.TRIP_ALERT_STOPS_BEFORE] ?: 1).coerceIn(1, 2)
+            ),
             realtimePollIntervalSec = prefs[Keys.REALTIME_POLL_INTERVAL_SEC] ?: 20,
             autoUpdateSchedule = prefs[Keys.AUTO_UPDATE_SCHEDULE] ?: true,
-            showMapLandmarks = prefs[Keys.SHOW_MAP_LANDMARKS] ?: true
+            showMapLandmarks = prefs[Keys.SHOW_MAP_LANDMARKS] ?: true,
+            mapMaxFps = if ((prefs[Keys.MAP_MAX_FPS] ?: 60) <= 30) 30 else 60,
+            highAccuracyGps = prefs[Keys.HIGH_ACCURACY_GPS] ?: true
         )
     }
 
@@ -359,6 +381,10 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.MIN_TRANSFER_MINUTES] = minutes.coerceIn(0, 15) }
     }
 
+    suspend fun setAllowRiskyTransfers(allow: Boolean) {
+        context.dataStore.edit { it[Keys.ALLOW_RISKY_TRANSFERS] = allow }
+    }
+
     suspend fun setUlgowyTicket(isUlgowy: Boolean) {
         context.dataStore.edit { it[Keys.IS_ULGOWY_TICKET] = isUlgowy }
     }
@@ -383,6 +409,30 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SHOW_MAP_LANDMARKS] = show }
     }
 
+    suspend fun setMapMaxFps(fps: Int) {
+        context.dataStore.edit { it[Keys.MAP_MAX_FPS] = if (fps <= 30) 30 else 60 }
+    }
+
+    suspend fun setHighAccuracyGps(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.HIGH_ACCURACY_GPS] = enabled }
+    }
+
+    suspend fun setTripExitAlertsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TRIP_EXIT_ALERTS_ENABLED] = enabled }
+    }
+
+    suspend fun setTripExitVibrationEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TRIP_EXIT_VIBRATION_ENABLED] = enabled }
+    }
+
+    suspend fun setTripMirrorToSmartwatch(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.TRIP_MIRROR_TO_SMARTWATCH] = enabled }
+    }
+
+    suspend fun setTripAlertStopsBefore(stops: Int) {
+        context.dataStore.edit { it[Keys.TRIP_ALERT_STOPS_BEFORE] = stops.coerceIn(1, 2) }
+    }
+
     suspend fun resetTripSettings() {
         context.dataStore.edit { prefs ->
             prefs[Keys.ROUTE_PREFERENCE] = RoutePreference.BEST.key
@@ -393,7 +443,8 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.PREFERRED_LINES] = emptySet()
             prefs[Keys.EXCLUDED_ZONES] = emptySet()
             prefs[Keys.LOW_FLOOR_ONLY] = false
-            prefs[Keys.MIN_TRANSFER_MINUTES] = 2
+            prefs[Keys.MIN_TRANSFER_MINUTES] = 3
+            prefs[Keys.ALLOW_RISKY_TRANSFERS] = false
             prefs[Keys.WALKING_PACE] = WalkingPace.NORMAL.key
             prefs[Keys.MAX_ORIGIN_WALK_METERS] = 600
         }
@@ -422,11 +473,15 @@ class PreferencesRepository(private val context: Context) {
     suspend fun updatePrebuiltDbMetadata(
         sha256: String,
         buildDate: String,
+        feedVersion: String? = null,
         syncEpochMs: Long = System.currentTimeMillis()
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LAST_PREBUILT_SHA256] = sha256
             prefs[Keys.LAST_PREBUILT_BUILD_DATE] = buildDate
+            if (!feedVersion.isNullOrBlank()) {
+                prefs[Keys.LAST_FEED_VERSION] = feedVersion
+            }
             prefs[Keys.LAST_GTFS_SYNC_MS] = syncEpochMs
         }
     }

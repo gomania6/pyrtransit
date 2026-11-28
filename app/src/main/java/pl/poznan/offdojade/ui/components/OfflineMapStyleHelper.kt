@@ -18,6 +18,7 @@ import org.maplibre.geojson.Point
 import java.io.File
 
 val LocalShowMapLandmarks = staticCompositionLocalOf { true }
+val LocalMapMaxFps = staticCompositionLocalOf { 60 }
 
 /**
  * Общий генератор стиля оффлайн-карты `poznan.pmtiles` (Protomaps v4) для светлой и тёмной темы,
@@ -38,24 +39,24 @@ object OfflineMapStyleHelper {
     )
 
     private val LANDMARKS = listOf(
-        PoznanLandmark("uam", "UAM Collegium Minus", 52.40847, 16.91534, "U", "#4B83C3"),
-        PoznanLandmark("pp", "Politechnika Poznańska", 52.40360, 16.94980, "U", "#4B83C3"),
-        PoznanLandmark("upp", "Uniwersytet Przyrodniczy", 52.42610, 16.90490, "U", "#4B83C3"),
-        PoznanLandmark("uep", "Uniwersytet Ekonomiczny", 52.40420, 16.91610, "U", "#4B83C3"),
-        PoznanLandmark("ump", "Uniwersytet Medyczny", 52.40910, 16.91680, "U", "#4B83C3"),
-        PoznanLandmark("morasko", "Kampus UAM Morasko", 52.46710, 16.92550, "U", "#4B83C3"),
-        PoznanLandmark("rynek", "Stary Rynek", 52.40820, 16.93360, "★", "#D98A4E"),
-        PoznanLandmark("zamek", "CK Zamek", 52.40765, 16.91885, "★", "#D98A4E"),
-        PoznanLandmark("katedra", "Ostrów Tumski", 52.41170, 16.94880, "★", "#D98A4E"),
-        PoznanLandmark("cytadela", "Park Cytadela", 52.42160, 16.93470, "♣", "#3FA372"),
-        PoznanLandmark("malta", "Jezioro Maltańskie", 52.40270, 16.97650, "♣", "#3FA372"),
-        PoznanLandmark("palmiarnia", "Palmiarnia", 52.39870, 16.90060, "♣", "#3FA372"),
-        PoznanLandmark("stadion", "Enea Stadion", 52.39760, 16.85800, "⚽", "#3FA372"),
-        PoznanLandmark("mtp", "MTP Targi", 52.40410, 16.90820, "★", "#9B72CF"),
-        PoznanLandmark("pkp", "Poznań Główny", 52.40180, 16.91220, "P", "#47A8B8"),
-        PoznanLandmark("browar", "Stary Browar", 52.40140, 16.92770, "S", "#9B72CF"),
-        PoznanLandmark("posnania", "Posnania", 52.39690, 16.95570, "S", "#9B72CF"),
-        PoznanLandmark("avenida", "Avenida", 52.40130, 16.91420, "S", "#9B72CF")
+        PoznanLandmark("uam", "UAM Collegium Minus", 52.40847, 16.91534, "U", "#374151"),
+        PoznanLandmark("pp", "Politechnika Poznańska", 52.40360, 16.94980, "U", "#374151"),
+        PoznanLandmark("upp", "Uniwersytet Przyrodniczy", 52.42610, 16.90490, "U", "#374151"),
+        PoznanLandmark("uep", "Uniwersytet Ekonomiczny", 52.40420, 16.91610, "U", "#374151"),
+        PoznanLandmark("ump", "Uniwersytet Medyczny", 52.40910, 16.91680, "U", "#374151"),
+        PoznanLandmark("morasko", "Kampus UAM Morasko", 52.46710, 16.92550, "U", "#374151"),
+        PoznanLandmark("rynek", "Stary Rynek", 52.40820, 16.93360, "★", "#D97706"),
+        PoznanLandmark("zamek", "CK Zamek", 52.40765, 16.91885, "★", "#D97706"),
+        PoznanLandmark("katedra", "Ostrów Tumski", 52.41170, 16.94880, "★", "#D97706"),
+        PoznanLandmark("cytadela", "Park Cytadela", 52.42160, 16.93470, "♣", "#1B5E3C"),
+        PoznanLandmark("malta", "Jezioro Maltańskie", 52.40270, 16.97650, "♣", "#1B5E3C"),
+        PoznanLandmark("palmiarnia", "Palmiarnia", 52.39870, 16.90060, "♣", "#1B5E3C"),
+        PoznanLandmark("stadion", "Enea Stadion", 52.39760, 16.85800, "S", "#1B5E3C"),
+        PoznanLandmark("mtp", "MTP Targi", 52.40410, 16.90820, "★", "#B45309"),
+        PoznanLandmark("pkp", "Poznań Główny", 52.40180, 16.91220, "P", "#123925"),
+        PoznanLandmark("browar", "Stary Browar", 52.40140, 16.92770, "M", "#475569"),
+        PoznanLandmark("posnania", "Posnania", 52.39690, 16.95570, "M", "#475569"),
+        PoznanLandmark("avenida", "Avenida", 52.40130, 16.91420, "M", "#475569")
     )
 
     fun buildOfflineMapStyleJson(localMapFile: File?, isDarkTheme: Boolean): String {
@@ -136,11 +137,10 @@ object OfflineMapStyleHelper {
                       "type": "fill",
                       "source": "poznan",
                       "source-layer": "buildings",
-                      "minzoom": 13,
+                      "minzoom": 14.5,
                       "paint": {
                         "fill-color": "$buildingFill",
-                        "fill-outline-color": "$buildingOutline",
-                        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 13, 0.35, 15, 0.88]
+                        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 14.5, 0.35, 16, 0.85]
                       }
                     },
                     {
@@ -148,11 +148,11 @@ object OfflineMapStyleHelper {
                       "type": "line",
                       "source": "poznan",
                       "source-layer": "roads",
-                      "minzoom": 12,
+                      "minzoom": 13,
                       "filter": ["==", "kind", "rail"],
                       "paint": {
                         "line-color": "$rail",
-                        "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.8, 15, 1.6],
+                        "line-width": ["interpolate", ["linear"], ["zoom"], 13, 0.8, 15, 1.6],
                         "line-opacity": 0.65
                       }
                     },
@@ -161,14 +161,14 @@ object OfflineMapStyleHelper {
                       "type": "line",
                       "source": "poznan",
                       "source-layer": "roads",
-                      "minzoom": 15,
+                      "minzoom": 16,
                       "filter": ["in", "kind", "path", "other"],
                       "layout": { "line-cap": "round", "line-join": "round" },
                       "paint": {
                         "line-color": "$path",
-                        "line-width": ["interpolate", ["linear"], ["zoom"], 15, 1.0, 17, 2.2],
+                        "line-width": ["interpolate", ["linear"], ["zoom"], 16, 1.0, 17.5, 2.0],
                         "line-dasharray": [2, 2],
-                        "line-opacity": 0.6
+                        "line-opacity": 0.55
                       }
                     },
                     {
@@ -176,12 +176,12 @@ object OfflineMapStyleHelper {
                       "type": "line",
                       "source": "poznan",
                       "source-layer": "roads",
-                      "minzoom": 12,
+                      "minzoom": 13.5,
                       "filter": ["==", "kind", "minor_road"],
                       "layout": { "line-cap": "round", "line-join": "round" },
                       "paint": {
                         "line-color": "$minorCasing",
-                        "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 12, 1.8, 14, 4.8, 16, 11.0]
+                        "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 13.5, 2.8, 15, 6.5, 16.5, 11.0]
                       }
                     },
                     {
@@ -189,12 +189,12 @@ object OfflineMapStyleHelper {
                       "type": "line",
                       "source": "poznan",
                       "source-layer": "roads",
-                      "minzoom": 12,
+                      "minzoom": 13,
                       "filter": ["==", "kind", "minor_road"],
                       "layout": { "line-cap": "round", "line-join": "round" },
                       "paint": {
                         "line-color": "$minorFill",
-                        "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 12, 1.0, 14, 3.2, 16, 8.2]
+                        "line-width": ["interpolate", ["exponential", 1.5], ["zoom"], 13, 1.5, 15, 4.8, 16.5, 8.2]
                       }
                     },
                     {
@@ -254,13 +254,13 @@ object OfflineMapStyleHelper {
                       "type": "symbol",
                       "source": "poznan",
                       "source-layer": "roads",
-                      "minzoom": 13,
+                      "minzoom": 14,
                       "filter": ["has", "name"],
                       "layout": {
                         "symbol-placement": "line",
                         "text-field": ["get", "name"],
                         "text-font": ["Noto Sans Regular"],
-                        "text-size": ["interpolate", ["linear"], ["zoom"], 13, 10, 16, 13],
+                        "text-size": ["interpolate", ["linear"], ["zoom"], 14, 10, 16.5, 13],
                         "text-max-angle": 30
                       },
                       "paint": {
@@ -334,7 +334,7 @@ object OfflineMapStyleHelper {
                     PropertyFactory.iconIgnorePlacement(false),
                     PropertyFactory.iconAnchor("left"),
                     PropertyFactory.iconOffset(arrayOf(-20f * scale, 0f))
-                ).apply { minZoom = 13.5f }
+                ).apply { minZoom = 14.5f }
         )
     }
 

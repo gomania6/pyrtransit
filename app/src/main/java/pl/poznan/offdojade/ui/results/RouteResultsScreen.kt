@@ -1,5 +1,13 @@
 package pl.poznan.offdojade.ui.results
 
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColor
@@ -45,11 +53,13 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Tram
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -70,10 +80,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -95,6 +108,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
+import pl.poznan.offdojade.data.location.GpsReadiness
+import pl.poznan.offdojade.data.realtime.DepartureStatus
+import pl.poznan.offdojade.data.realtime.DepartureStatusResolver
+import pl.poznan.offdojade.data.realtime.LiveVehicle
 import pl.poznan.offdojade.data.realtime.RealtimeStatus
 import pl.poznan.offdojade.domain.model.CheapestTicketChoice
 import pl.poznan.offdojade.domain.model.JourneyLeg
@@ -104,10 +121,8 @@ import pl.poznan.offdojade.domain.tariff.ZtmTicketCalculator
 import pl.poznan.offdojade.ui.components.AnimatedLiveSignal
 import pl.poznan.offdojade.ui.components.TimeFormatUtils
 import pl.poznan.offdojade.ui.localization.LocalStrings
-import pl.poznan.offdojade.ui.theme.ArrivalPillBlue
 import pl.poznan.offdojade.ui.theme.DelayAmber
-import pl.poznan.offdojade.ui.theme.DeparturePillGreen
-import pl.poznan.offdojade.ui.theme.LiveGreen
+import pl.poznan.offdojade.ui.theme.DelayRed
 import pl.poznan.offdojade.ui.theme.NightBusOnWhite
 import pl.poznan.offdojade.ui.theme.NightBusWhite
 import pl.poznan.offdojade.ui.theme.OfflineGray
@@ -123,8 +138,27 @@ fun RouteResultsScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
     val liveTripDelays by viewModel.liveTripDelays.collectAsStateWithLifecycle()
+    val liveVehicles by viewModel.liveVehicles.collectAsStateWithLifecycle()
+    val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
     var offlineBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val s = LocalStrings.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    val gpsResolutionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            viewModel.searchActiveRequest(forceRefresh = true)
+        }
+    }
+    val gpsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        if (grants.values.any { it }) {
+            viewModel.searchActiveRequest(forceRefresh = true)
+        }
+    }
 
     // Автоматическое обновление текущего времени каждые 15 секунд во время просмотра маршрутов
     var liveNowSec by remember {
@@ -210,7 +244,7 @@ fun RouteResultsScreen(
                             modifier = Modifier
                                 .size(11.dp)
                                 .clip(CircleShape)
-                                .background(DeparturePillGreen)
+                                .background(MaterialTheme.colorScheme.primary)
                         )
                         Box(
                             modifier = Modifier
@@ -222,7 +256,7 @@ fun RouteResultsScreen(
                             modifier = Modifier
                                 .size(11.dp)
                                 .clip(CircleShape)
-                                .background(ArrivalPillBlue)
+                                .background(MaterialTheme.colorScheme.tertiary)
                         )
                     }
                     Column(
@@ -318,6 +352,9 @@ fun RouteResultsScreen(
                 }
 
                 1 -> {
+                    val isGpsError = state.error == RouteSearchError.GPS_PERMISSION_REQUIRED ||
+                        state.error == RouteSearchError.GPS_DISABLED ||
+                        state.error == RouteSearchError.GPS_UNAVAILABLE
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -328,6 +365,20 @@ fun RouteResultsScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            if (isGpsError) {
+                                Icon(
+                                    imageVector = Icons.Default.LocationOn,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(40.dp)
+                                )
+                                Text(
+                                    text = s.gpsRequiredTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                             Text(
                                 text = when (state.error) {
                                     RouteSearchError.SCHEDULE_NOT_LOADED -> s.scheduleNotLoadedError
@@ -336,13 +387,57 @@ fun RouteResultsScreen(
                                         state.directWalkDistanceMeters,
                                         state.directWalkMinutes
                                     )
+                                    RouteSearchError.GPS_PERMISSION_REQUIRED -> s.gpsPermissionRequiredBody
+                                    RouteSearchError.GPS_DISABLED -> s.gpsDisabledBody
+                                    RouteSearchError.GPS_UNAVAILABLE -> s.gpsUnavailableBody
                                     null -> ""
                                 },
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
                             )
-                            if (state.hasActiveFilters && state.error != RouteSearchError.TOO_CLOSE_WALK) {
+                            if (isGpsError) {
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            when (val readiness = viewModel.checkGpsReadiness()) {
+                                                GpsReadiness.Ready -> viewModel.searchActiveRequest(forceRefresh = true)
+                                                GpsReadiness.PermissionMissing -> gpsPermissionLauncher.launch(
+                                                    arrayOf(
+                                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                                    )
+                                                )
+                                                is GpsReadiness.SettingsResolvable -> {
+                                                    runCatching {
+                                                        gpsResolutionLauncher.launch(
+                                                            IntentSenderRequest.Builder(readiness.exception.resolution).build()
+                                                        )
+                                                    }.onFailure {
+                                                        runCatching {
+                                                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                                        }
+                                                    }
+                                                }
+                                                GpsReadiness.Disabled -> {
+                                                    runCatching {
+                                                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(s.enableGpsAction)
+                                }
+                                OutlinedButton(
+                                    onClick = onBack,
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text(s.enterStartStopManually)
+                                }
+                            } else if (state.hasActiveFilters && state.error != RouteSearchError.TOO_CLOSE_WALK) {
                                 OutlinedButton(onClick = onOpenSettings) {
                                     Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(8.dp))
@@ -500,6 +595,13 @@ fun RouteResultsScreen(
                                         journey = journey,
                                         referenceNowSec = liveNowSec,
                                         liveTripDelays = liveTripDelays,
+                                        liveVehicles = liveVehicles,
+                                        getStopDelaySec = { tripId, stopId ->
+                                            // Зависимость от lastUpdatedTimestamp гарантирует перерасчёт при каждом пакете GTFS-RT
+                                            @Suppress("UNUSED_EXPRESSION")
+                                            lastUpdatedTimestamp
+                                            viewModel.getDelayForStop(tripId, stopId)
+                                        },
                                         onClick = {
                                             viewModel.selectJourney(journey)
                                             onOpenDetails()
@@ -552,27 +654,68 @@ private fun MinimalJourneyCard(
     journey: TransitJourney,
     referenceNowSec: Int,
     liveTripDelays: Map<String, Int> = emptyMap(),
+    liveVehicles: List<LiveVehicle> = emptyList(),
+    getStopDelaySec: (String, String?) -> Int? = { _, _ -> null },
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
-    val busDepSec = journey.transitDepartureTimeSec
-    val isDeparted = busDepSec < referenceNowSec
-    val deltaSec = busDepSec - referenceNowSec
-    val deltaMins = if (isDeparted) ((-deltaSec) + 30) / 60 else deltaSec / 60
-    val isOverHour = deltaMins > 60
-    val hasRealtime = !journey.isFutureDay && journey.transitLegs.any { leg ->
+    val firstTransit = journey.transitLegs.firstOrNull()
+    val matchedVehicle = remember(firstTransit?.tripId, liveVehicles) {
+        firstTransit?.let { DepartureStatusResolver.findVehicleForLeg(it, liveVehicles) }
+    }
+    val liveStopDelay = if (firstTransit != null && !journey.isFutureDay) {
+        getStopDelaySec(firstTransit.tripId, firstTransit.boardingStop.stopId)
+            ?: liveTripDelays[firstTransit.tripId]
+            ?: firstTransit.tripId.substringAfter('_', "").takeIf { it.isNotEmpty() }?.let { liveTripDelays[it] }
+    } else {
+        null
+    }
+    val resolvedDep = if (firstTransit != null) {
+        DepartureStatusResolver.resolve(
+            firstLeg = firstTransit,
+            referenceNowSec = referenceNowSec,
+            liveDelaySec = liveStopDelay,
+            matchedVehicle = matchedVehicle,
+            isFutureDay = journey.isFutureDay
+        )
+    } else {
+        null
+    }
+    val predictedDepSec = resolvedDep?.predictedDepartureSec ?: journey.transitDepartureTimeSec
+    val delayDeltaFromSnapshot = if (firstTransit != null && resolvedDep != null) {
+        resolvedDep.liveDelaySec - firstTransit.delaySeconds
+    } else {
+        0
+    }
+    val predictedArrSec = journey.arrivalTimeSec + delayDeltaFromSnapshot
+    val liveDelayMins = (resolvedDep?.liveDelaySec ?: 0) / 60
+
+    val depStatus = resolvedDep?.status ?: run {
+        val d = predictedDepSec - referenceNowSec
+        if (d < 0) DepartureStatus.Departed(((-d) + 30) / 60) else DepartureStatus.Upcoming(d / 60)
+    }
+    val isDeparted = depStatus is DepartureStatus.Departed
+    val isApproaching = depStatus is DepartureStatus.Approaching
+    val deltaMins = when (depStatus) {
+        is DepartureStatus.Upcoming -> depStatus.minutesUntilDeparture
+        DepartureStatus.Approaching -> 0
+        is DepartureStatus.Departed -> depStatus.minutesAgo
+    }
+    val isOverHour = !isApproaching && deltaMins > 60
+    val hasRealtime = resolvedDep?.hasRealtimeSignal ?: (!journey.isFutureDay && journey.transitLegs.any { leg ->
         val core = leg.tripId.substringAfter('_', "")
         leg.tripId in liveTripDelays || (core.isNotEmpty() && core in liveTripDelays) || leg.delaySeconds != 0
-    }
-    val isDelayed = !journey.isFutureDay && journey.transitLegs.any { leg ->
+    })
+    val isDelayed = (resolvedDep?.isDelayed == true) || (!journey.isFutureDay && journey.transitLegs.any { leg ->
         val core = leg.tripId.substringAfter('_', "")
-        val d = liveTripDelays[leg.tripId]
+        val d = getStopDelaySec(leg.tripId, leg.boardingStop.stopId)
+            ?: liveTripDelays[leg.tripId]
             ?: (if (core.isNotEmpty()) liveTripDelays[core] else null)
             ?: leg.delaySeconds
         kotlin.math.abs(d) >= 60
-    }
-    val isDepartingNow = !isDeparted && !isOverHour && deltaMins == 0
+    })
+    val isDepartingNow = isApproaching || (!isDeparted && !isOverHour && deltaMins == 0)
     val departingNowColor = if (isDepartingNow) {
         val pulse = rememberInfiniteTransition(label = "cardDepartPulse")
         val animated by pulse.animateColor(
@@ -622,10 +765,16 @@ private fun MinimalJourneyCard(
                     horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Text(
-                        text = if (isDeparted) s.departedLabel else if (isOverHour) s.onSchedule else s.departingCaption,
+                        text = when {
+                            isDepartingNow -> s.approachingLabel
+                            isDeparted -> s.departedLabel
+                            isOverHour -> s.onSchedule
+                            else -> s.departingCaption
+                        },
                         fontSize = 10.sp,
                         lineHeight = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isDepartingNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = if (isDepartingNow) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -639,7 +788,7 @@ private fun MinimalJourneyCard(
                 ) {
                     if (isOverHour) {
                         Text(
-                            text = TimeFormatUtils.formatClock(busDepSec),
+                            text = TimeFormatUtils.formatClock(predictedDepSec),
                             fontSize = 27.sp,
                             lineHeight = 29.sp,
                             fontWeight = FontWeight.Bold,
@@ -647,7 +796,7 @@ private fun MinimalJourneyCard(
                             maxLines = 1,
                             softWrap = false
                         )
-                    } else if (!isDeparted && deltaMins == 0) {
+                    } else if (isDepartingNow) {
                         Text(
                             text = "<1",
                             fontSize = 34.sp,
@@ -695,7 +844,7 @@ private fun MinimalJourneyCard(
 
             // Правая область:
             // 1-я строка: бейджи линий (FlowRow — не обрезаются при 3+ пересадках) + общее время справа
-            // 2-я строка: 🚶 X мин (отпр) длит (приб) слева + цена справа (без выталкивания цены)
+            // 2-я строка: 🚶 X мин (отпр + сдвиг) длит (приб) слева + цена справа
             val isCompactLegs = journey.transitLegs.size >= 3
             Column(
                 modifier = Modifier.weight(1f),
@@ -737,7 +886,7 @@ private fun MinimalJourneyCard(
                 } else {
                     0
                 }
-                val transitDurationMins = ((journey.arrivalTimeSec - busDepSec + 30) / 60).coerceAtLeast(1)
+                val transitDurationMins = ((predictedArrSec - predictedDepSec + 30) / 60).coerceAtLeast(1)
                 val compactTransitDur = if (transitDurationMins >= 60) {
                     val h = transitDurationMins / 60
                     val m = transitDurationMins % 60
@@ -771,12 +920,23 @@ private fun MinimalJourneyCard(
                                 softWrap = false
                             )
                         }
-                        TimePill(
-                            text = TimeFormatUtils.formatClock(busDepSec),
-                            bgColor = DeparturePillGreen
+                        CompactTimeBadge(
+                            text = TimeFormatUtils.formatClock(predictedDepSec),
+                            isDeparture = true
                         )
+                        if (liveDelayMins >= 1) {
+                            Text(
+                                text = "+$liveDelayMins",
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DelayRed,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
                         Text(
-                            text = compactTransitDur,
+                            text = "· $compactTransitDur ·",
                             fontSize = 10.sp,
                             lineHeight = 13.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -784,9 +944,9 @@ private fun MinimalJourneyCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        TimePill(
-                            text = TimeFormatUtils.formatClock(journey.arrivalTimeSec),
-                            bgColor = ArrivalPillBlue
+                        CompactTimeBadge(
+                            text = TimeFormatUtils.formatClock(predictedArrSec),
+                            isDeparture = false
                         )
                     }
                     if (!ticket.hasNonZtmPksLeg && !ticket.hasRailLeg) {
@@ -869,23 +1029,39 @@ private fun MinimalLineChip(
 }
 
 @Composable
-private fun TimePill(
+private fun CompactTimeBadge(
     text: String,
-    bgColor: Color
+    isDeparture: Boolean
 ) {
+    val containerColor = if (isDeparture) {
+        MaterialTheme.colorScheme.primaryContainer
+    } else {
+        MaterialTheme.colorScheme.tertiaryContainer
+    }
+    val contentColor = if (isDeparture) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onTertiaryContainer
+    }
+    val borderColor = if (isDeparture) {
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    } else {
+        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+    }
     Surface(
-        shape = RoundedCornerShape(50),
-        color = bgColor
+        shape = RoundedCornerShape(6.dp),
+        color = containerColor,
+        border = BorderStroke(0.9.dp, borderColor)
     ) {
         Text(
             text = text,
             fontSize = 10.5.sp,
             lineHeight = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = Color.White,
+            color = contentColor,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }
 }

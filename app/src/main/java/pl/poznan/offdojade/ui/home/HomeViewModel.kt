@@ -17,7 +17,10 @@ import pl.poznan.offdojade.data.local.QuickDestinationSlot
 import pl.poznan.offdojade.data.local.RecentStopEntry
 import pl.poznan.offdojade.data.local.TripHistoryEntry
 import pl.poznan.offdojade.data.location.AddressSearchProvider
+import pl.poznan.offdojade.data.location.GpsReadiness
 import pl.poznan.offdojade.data.location.LocationProvider
+import pl.poznan.offdojade.data.location.ReverseGeocoder
+import pl.poznan.offdojade.data.location.StrictLocationResult
 import pl.poznan.offdojade.data.location.UserLocation
 import pl.poznan.offdojade.data.map.MapDownloader
 import pl.poznan.offdojade.data.realtime.RealtimeRepository
@@ -72,6 +75,7 @@ class HomeViewModel(
     private val locationProvider: LocationProvider,
     private val preferencesRepository: PreferencesRepository,
     private val addressSearchProvider: AddressSearchProvider,
+    private val reverseGeocoder: ReverseGeocoder,
     private val mapDownloader: MapDownloader
 ) : ViewModel() {
 
@@ -80,6 +84,12 @@ class HomeViewModel(
 
     suspend fun getAllStopGroupsForMap(): List<StopGroup> =
         transitGraphRepository.searchStopGroups("", limit = 5_000)
+
+    suspend fun reverseGeocodeLocation(
+        lat: Double,
+        lon: Double,
+        nearbyStops: List<StopGroup>
+    ): AddressResult = reverseGeocoder.reverseGeocode(lat, lon, nearbyStops)
 
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
@@ -136,7 +146,7 @@ class HomeViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
             val graph = transitGraphRepository.ensureLoadedForToday()
-            val loc = locationProvider.getCurrentOrFallbackLocation()
+            val loc = (locationProvider.getStrictCurrentLocation() as? StrictLocationResult.Success)?.location
             realtimeRepository.refreshOnce()
             _uiState.update {
                 it.copy(
@@ -228,11 +238,11 @@ class HomeViewModel(
             _uiState.update { it.copy(searchResults = filtered) }
         }
 
-        if (trimmed.length >= 3) {
+        if (trimmed.length >= 2) {
             _uiState.update { it.copy(isSearchingAddresses = true) }
             addressSearchJob = viewModelScope.launch {
-                delay(180L)
-                val addresses = addressSearchProvider.searchAddresses(trimmed, limit = 6)
+                delay(90L)
+                val addresses = addressSearchProvider.searchAddresses(trimmed, limit = 8)
                 _uiState.update {
                     it.copy(
                         addressResults = addresses,
@@ -507,12 +517,17 @@ class HomeViewModel(
 
     fun isLocationEnabled(): Boolean = locationProvider.isLocationEnabled()
 
+    suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
+
     /**
-     * Быстрый маршрут: включает/обновляет свежую GPS-геолокацию и строит маршрут
-     * от ближайшей подходящей остановки к текущему местоположению пользователя.
+     * Быстрый маршрут: строит маршрут от текущего GPS-местоположения пользователя
+     * только после строгой проверки доступности геолокации (без тихого fallback на Rondo Kaponiera).
      */
-    suspend fun prepareQuickRouteFromGps(stopId: String, stopName: String) {
-        val freshLoc = locationProvider.getFreshOrFallbackLocation()
+    suspend fun prepareQuickRouteFromGps(stopId: String, stopName: String): Boolean {
+        val strictLoc = locationProvider.getStrictCurrentLocation()
+        if (strictLoc !is StrictLocationResult.Success) {
+            return false
+        }
         val group = StopGroup(
             displayName = stopName,
             primaryStopId = stopId,
@@ -525,7 +540,7 @@ class HomeViewModel(
         val target = RouteEndpoint.Stop(group)
         _uiState.update {
             it.copy(
-                userLocation = freshLoc,
+                userLocation = strictLoc.location,
                 fromEndpoint = null,
                 fromQuery = "",
                 toEndpoint = target,
@@ -541,6 +556,7 @@ class HomeViewModel(
             )
         )
         recordTripHistory(null, target)
+        return true
     }
 
     fun prepareRouteSearchToStopId(stopId: String, stopName: String) {

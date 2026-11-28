@@ -1,5 +1,6 @@
 package pl.poznan.offdojade.domain.model
 
+import androidx.compose.runtime.Immutable
 import pl.poznan.offdojade.config.ZtmTariffConfig
 
 enum class CatchabilityStatus {
@@ -8,6 +9,7 @@ enum class CatchabilityStatus {
     TOO_TIGHT
 }
 
+@Immutable
 data class CatchabilityInfo(
     val walkDistanceMeters: Int,
     val walkTimeSeconds: Int,
@@ -22,6 +24,7 @@ enum class CheapestTicketChoice {
     EQUAL
 }
 
+@Immutable
 data class TicketRecommendation(
     val pureDurationMinutes: Int,
     val delayMinutes: Int,
@@ -47,6 +50,7 @@ data class TicketRecommendation(
         get() = if (zones.isEmpty()) "Зона: A" else "Зоны: ${zones.joinToString(" + ")}"
 }
 
+@Immutable
 data class LegStop(
     val stopId: String,
     val stopName: String,
@@ -60,11 +64,13 @@ data class LegStop(
     val isOnDemand: Boolean = false
 )
 
+@Immutable
 sealed interface JourneyLeg {
     val startTimeSec: Int
     val endTimeSec: Int
     val durationSec: Int get() = (endTimeSec - startTimeSec).coerceAtLeast(0)
 
+    @Immutable
     data class WalkLeg(
         val fromName: String,
         val toStopId: String,
@@ -75,9 +81,11 @@ sealed interface JourneyLeg {
         val toLon: Double,
         val distanceMeters: Int,
         override val startTimeSec: Int,
-        override val endTimeSec: Int
+        override val endTimeSec: Int,
+        val polyline: List<Pair<Double, Double>> = emptyList()
     ) : JourneyLeg
 
+    @Immutable
     data class TransitLeg(
         val tripId: String,
         val routeShortName: String,
@@ -110,6 +118,7 @@ enum class JourneyAlternativeTag {
     BUS_ONLY
 }
 
+@Immutable
 data class TransitJourney(
     val id: String,
     val legs: List<JourneyLeg>,
@@ -142,6 +151,7 @@ data class TransitJourney(
         get() = id.startsWith("d") && id.indexOf('_') > 1
 }
 
+@Immutable
 data class UpcomingDeparture(
     val tripId: String,
     val routeShortName: String,
@@ -154,6 +164,7 @@ data class UpcomingDeparture(
     val minutesUntilDeparture: Int
 )
 
+@Immutable
 data class StopGroup(
     val displayName: String,
     val primaryStopId: String,
@@ -167,6 +178,7 @@ data class StopGroup(
         get() = if (zones.isEmpty()) "Зона A" else "Зона ${zones.joinToString("/")}"
 }
 
+@Immutable
 data class NearbyStopBoard(
     val stopId: String,
     val stopName: String,

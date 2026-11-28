@@ -34,6 +34,7 @@ data class PrebuiltScheduleVersion(
     @SerialName("stops_count") val stopsCount: Int = 0,
     @SerialName("trips_count") val tripsCount: Int = 0,
     @SerialName("room_version") val roomVersion: Int = 1,
+    @SerialName("feed_version") val feedVersion: String? = null,
     @SerialName("raptor_bundle_filename") val raptorBundleFilename: String? = null,
     @SerialName("raptor_bundle_size_bytes") val raptorBundleSizeBytes: Long = 0L
 )
@@ -159,7 +160,8 @@ class PrebuiltDbDownloader(
 
             preferencesRepository.updatePrebuiltDbMetadata(
                 sha256 = remote.sha256,
-                buildDate = remote.buildDate
+                buildDate = remote.buildDate,
+                feedVersion = remote.feedVersion
             )
             val readyMsg = if (prebuiltGraphsInstalled > 0) {
                 "Готовая база и кэш на $prebuiltGraphsInstalled дн. загружены (${remote.stopsCount} остановок)"

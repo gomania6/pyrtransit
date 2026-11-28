@@ -44,6 +44,20 @@ object AppConfig {
     /** Локальное имя файла карты в `context.filesDir` */
     const val LOCAL_MAP_FILENAME = "poznan.pmtiles"
 
+    /** Сжатый бинарный граф пешеходных дорожек OSM (`PTWG` v1) */
+    const val PEDESTRIAN_GRAPH_GZ_URL =
+        "https://github.com/gomania6/pyrtransit/releases/download/map-v1/pedestrian_graph.bin.gz"
+
+    /** Локальное имя файла пешеходного графа в `context.filesDir` */
+    const val LOCAL_PEDESTRIAN_GRAPH_FILENAME = "pedestrian_graph.bin"
+
+    /** Сжатая офлайн SQLite-база адресов, улиц и POI с индексом FTS5 */
+    const val ADDRESSES_DB_GZ_URL =
+        "https://github.com/gomania6/pyrtransit/releases/download/map-v1/poznan_addresses.db.gz"
+
+    /** Локальное имя файла базы адресов в `context.filesDir` */
+    const val LOCAL_ADDRESSES_DB_FILENAME = "poznan_addresses.db"
+
     // -------------------------------------------------------------------------
     // 4. «Бесплатный сервер» через GitHub Actions (готовая SQLite-база)
     // -------------------------------------------------------------------------
@@ -78,8 +92,8 @@ object AppConfig {
     /** Максимальный радиус пешего подхода от GPS пользователя до начальной остановки, в метрах */
     const val ORIGIN_WALK_MAX_DISTANCE_METERS = 600.0
 
-    /** Средняя скорость пешехода, м/с */
-    const val WALKING_SPEED_MPS = 1.2
+    /** Средняя скорость пешехода (~4.5 км/ч = 75 м/мин = 1.25 м/с) */
+    const val WALKING_SPEED_MPS = 1.25
 
     /** Максимум пересадок в алгоритме RAPTOR */
     const val RAPTOR_MAX_TRANSFERS = 3

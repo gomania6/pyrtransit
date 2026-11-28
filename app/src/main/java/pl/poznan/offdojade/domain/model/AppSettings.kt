@@ -36,9 +36,9 @@ enum class RoutePreference(val key: String) {
 }
 
 enum class WalkingPace(val key: String, val speedMps: Double) {
-    SLOW("slow", 0.9),
-    NORMAL("normal", 1.2),
-    FAST("fast", 1.5);
+    SLOW("slow", 0.95),
+    NORMAL("normal", 1.25),
+    FAST("fast", 1.55);
 
     companion object {
         fun fromKey(key: String?): WalkingPace =
@@ -99,7 +99,8 @@ data class TripSettings(
     val preferredLines: Set<String> = emptySet(),
     val excludedZones: Set<String> = emptySet(),
     val lowFloorOnly: Boolean = false,
-    val minTransferMinutes: Int = 2,
+    val minTransferMinutes: Int = 3,
+    val allowRiskyTransfers: Boolean = false,
     val isUlgowyTicket: Boolean = false,
     val walkingPace: WalkingPace = WalkingPace.NORMAL,
     val maxOriginWalkMeters: Int = 600
@@ -142,16 +143,28 @@ data class TripSettings(
             preferredLines.isNotEmpty() ||
             excludedZones.isNotEmpty() ||
             lowFloorOnly ||
-            minTransferMinutes != 2 ||
+            minTransferMinutes != 3 ||
+            allowRiskyTransfers ||
             walkingPace != WalkingPace.NORMAL ||
             maxOriginWalkMeters != 600
 }
+
+data class TripNotificationSettings(
+    val exitAlertsEnabled: Boolean = true,
+    val vibrationEnabled: Boolean = true,
+    val mirrorToSmartwatch: Boolean = true,
+    /** За сколько остановок предупреждать перед пересадкой или выходом: 1 или 2 */
+    val alertStopsBefore: Int = 1
+)
 
 data class AppSettings(
     val language: AppLanguage = AppLanguage.RU,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val tripSettings: TripSettings = TripSettings(),
+    val tripNotifications: TripNotificationSettings = TripNotificationSettings(),
     val realtimePollIntervalSec: Int = 20,
     val autoUpdateSchedule: Boolean = true,
-    val showMapLandmarks: Boolean = true
+    val showMapLandmarks: Boolean = true,
+    val mapMaxFps: Int = 60,
+    val highAccuracyGps: Boolean = true
 )

@@ -1,10 +1,13 @@
 package pl.poznan.offdojade.ui.home
 
 import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -112,6 +115,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import pl.poznan.offdojade.config.AppConfig
+import pl.poznan.offdojade.data.location.GpsReadiness
 import pl.poznan.offdojade.data.local.QuickDestination
 import pl.poznan.offdojade.data.local.QuickDestinationSlot
 import pl.poznan.offdojade.data.local.RecentStopEntry
@@ -125,9 +129,7 @@ import pl.poznan.offdojade.ui.components.LineBadge
 import pl.poznan.offdojade.ui.components.MapLocationPickerDialog
 import pl.poznan.offdojade.ui.components.TimeFormatUtils
 import pl.poznan.offdojade.ui.localization.LocalStrings
-import pl.poznan.offdojade.ui.theme.ArrivalPillBlue
 import pl.poznan.offdojade.ui.theme.DelayRed
-import pl.poznan.offdojade.ui.theme.DeparturePillGreen
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -153,32 +155,101 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
     val s = LocalStrings.current
 
-    var pendingQuickDest by remember { mutableStateOf<QuickDestination?>(null) }
+    var pendingGpsAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var gpsDialogReadiness by remember { mutableStateOf<GpsReadiness?>(null) }
+    var permissionDeniedOnce by remember { mutableStateOf(false) }
 
-    fun launchQuickRouteWithGps(dest: QuickDestination) {
+    val fromFocusRequester = remember { FocusRequester() }
+    val toFocusRequester = remember { FocusRequester() }
+
+    fun proceedWithGpsCheck(needsGps: Boolean, onReady: () -> Unit) {
+        if (!needsGps) {
+            onReady()
+            return
+        }
         scope.launch {
-            val resolved = viewModel.resolveQuickDestinationStop(dest)
-            if (resolved != null) {
-                viewModel.prepareQuickRouteFromGps(resolved.first, resolved.second)
-                onOpenRouteResults()
-            } else {
-                viewModel.openQuickDestinationEditor(dest.slot)
+            when (val readiness = viewModel.checkGpsReadiness()) {
+                GpsReadiness.Ready -> {
+                    gpsDialogReadiness = null
+                    pendingGpsAction = null
+                    onReady()
+                }
+                else -> {
+                    pendingGpsAction = onReady
+                    gpsDialogReadiness = readiness
+                }
             }
         }
     }
 
-    val quickLocationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        val pending = pendingQuickDest
-        pendingQuickDest = null
-        if (pending != null) {
-            if (!viewModel.isLocationEnabled()) {
-                runCatching {
-                    context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+    fun launchQuickRouteWithGps(dest: QuickDestination) {
+        proceedWithGpsCheck(needsGps = true) {
+            scope.launch {
+                val resolved = viewModel.resolveQuickDestinationStop(dest)
+                if (resolved != null) {
+                    val ok = viewModel.prepareQuickRouteFromGps(resolved.first, resolved.second)
+                    if (ok) {
+                        onOpenRouteResults()
+                    } else {
+                        gpsDialogReadiness = viewModel.checkGpsReadiness().let {
+                            if (it == GpsReadiness.Ready) GpsReadiness.Disabled else it
+                        }
+                    }
+                } else {
+                    viewModel.openQuickDestinationEditor(dest.slot)
                 }
             }
-            launchQuickRouteWithGps(pending)
+        }
+    }
+
+    val gpsResolutionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val action = pendingGpsAction
+        if (result.resultCode == Activity.RESULT_OK && action != null) {
+            gpsDialogReadiness = null
+            pendingGpsAction = null
+            scope.launch {
+                if (viewModel.checkGpsReadiness() == GpsReadiness.Ready) {
+                    action()
+                } else {
+                    gpsDialogReadiness = GpsReadiness.Disabled
+                    pendingGpsAction = action
+                }
+            }
+        }
+    }
+
+    val gpsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { grants ->
+        val granted = grants.values.any { it } || viewModel.hasLocationPermission()
+        val action = pendingGpsAction
+        if (granted) {
+            permissionDeniedOnce = false
+            scope.launch {
+                when (val readiness = viewModel.checkGpsReadiness()) {
+                    GpsReadiness.Ready -> {
+                        gpsDialogReadiness = null
+                        pendingGpsAction = null
+                        action?.invoke()
+                    }
+                    is GpsReadiness.SettingsResolvable -> {
+                        gpsDialogReadiness = readiness
+                        runCatching {
+                            gpsResolutionLauncher.launch(
+                                IntentSenderRequest.Builder(readiness.exception.resolution).build()
+                            )
+                        }
+                    }
+                    else -> {
+                        gpsDialogReadiness = readiness
+                    }
+                }
+            }
+        } else {
+            permissionDeniedOnce = true
+            gpsDialogReadiness = GpsReadiness.PermissionMissing
         }
     }
 
@@ -191,8 +262,6 @@ fun HomeScreen(
     var showTimePickerDialog by remember { mutableStateOf(false) }
     var mapPickerField by remember { mutableStateOf<ActiveStopField?>(null) }
     var mapPickerStops by remember { mutableStateOf<List<StopGroup>>(emptyList()) }
-    val fromFocusRequester = remember { FocusRequester() }
-    val toFocusRequester = remember { FocusRequester() }
 
     BackHandler(enabled = isSearchMode) {
         focusManager.clearFocus()
@@ -263,7 +332,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .size(11.dp)
                                 .clip(CircleShape)
-                                .background(DeparturePillGreen)
+                                .background(MaterialTheme.colorScheme.primary)
                         )
                         Box(
                             modifier = Modifier.weight(1f),
@@ -333,7 +402,7 @@ fun HomeScreen(
                             modifier = Modifier
                                 .size(11.dp)
                                 .clip(CircleShape)
-                                .background(ArrivalPillBlue)
+                                .background(MaterialTheme.colorScheme.tertiary)
                         )
                         Box(
                             modifier = Modifier.weight(1f),
@@ -504,8 +573,10 @@ fun HomeScreen(
                         onClick = {
                             val target = state.toEndpoint ?: return@Button
                             focusManager.clearFocus()
-                            viewModel.prepareRouteSearch(target)
-                            onOpenRouteResults()
+                            proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                viewModel.prepareRouteSearch(target)
+                                onOpenRouteResults()
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -666,8 +737,10 @@ fun HomeScreen(
                                             ActiveStopField.FROM -> viewModel.selectFromStop(asGroup)
                                             ActiveStopField.TO -> {
                                                 if (viewModel.selectToStop(asGroup)) {
-                                                    viewModel.prepareRouteSearch(RouteEndpoint.Stop(asGroup))
-                                                    onOpenRouteResults()
+                                                    proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                                        viewModel.prepareRouteSearch(RouteEndpoint.Stop(asGroup))
+                                                        onOpenRouteResults()
+                                                    }
                                                 }
                                             }
                                             null -> Unit
@@ -707,8 +780,10 @@ fun HomeScreen(
                                 ActiveStopField.FROM -> viewModel.selectFromAddress(address)
                                 ActiveStopField.TO -> {
                                     viewModel.selectToAddress(address)
-                                    viewModel.prepareRouteSearch(RouteEndpoint.Address(address))
-                                    onOpenRouteResults()
+                                    proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                        viewModel.prepareRouteSearch(RouteEndpoint.Address(address))
+                                        onOpenRouteResults()
+                                    }
                                 }
                                 null -> Unit
                             }
@@ -735,8 +810,10 @@ fun HomeScreen(
                                             ActiveStopField.FROM -> viewModel.selectFromStop(group)
                                             ActiveStopField.TO -> {
                                                 if (viewModel.selectToStop(group)) {
-                                                    viewModel.prepareRouteSearch(RouteEndpoint.Stop(group))
-                                                    onOpenRouteResults()
+                                                    proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                                        viewModel.prepareRouteSearch(RouteEndpoint.Stop(group))
+                                                        onOpenRouteResults()
+                                                    }
                                                 }
                                             }
                                             null -> Unit
@@ -767,8 +844,10 @@ fun HomeScreen(
                                 ActiveStopField.FROM -> viewModel.selectFromAddress(address)
                                 ActiveStopField.TO -> {
                                     viewModel.selectToAddress(address)
-                                    viewModel.prepareRouteSearch(RouteEndpoint.Address(address))
-                                    onOpenRouteResults()
+                                    proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                        viewModel.prepareRouteSearch(RouteEndpoint.Address(address))
+                                        onOpenRouteResults()
+                                    }
                                 }
                                 null -> Unit
                             }
@@ -807,24 +886,7 @@ fun HomeScreen(
                                 QuickDestinationCard(
                                     destination = dest.copy(title = localizedTitle),
                                     modifier = Modifier.weight(1f),
-                                    onClick = {
-                                        if (!viewModel.hasLocationPermission()) {
-                                            pendingQuickDest = dest
-                                            quickLocationPermissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                                )
-                                            )
-                                        } else {
-                                            if (!viewModel.isLocationEnabled()) {
-                                                runCatching {
-                                                    context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                                                }
-                                            }
-                                            launchQuickRouteWithGps(dest)
-                                        }
-                                    },
+                                    onClick = { launchQuickRouteWithGps(dest) },
                                     onLongClick = { viewModel.openQuickDestinationEditor(dest.slot) }
                                 )
                             }
@@ -861,8 +923,11 @@ fun HomeScreen(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .clickable {
-                                                    viewModel.prepareRouteFromHistory(item)
-                                                    onOpenRouteResults()
+                                                    val historyUsesGps = item.fromStopId.isNullOrBlank() && item.fromLat == null
+                                                    proceedWithGpsCheck(needsGps = historyUsesGps) {
+                                                        viewModel.prepareRouteFromHistory(item)
+                                                        onOpenRouteResults()
+                                                    }
                                                 }
                                                 .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
@@ -876,7 +941,7 @@ fun HomeScreen(
                                                     modifier = Modifier
                                                         .size(9.dp)
                                                         .clip(CircleShape)
-                                                        .background(DeparturePillGreen)
+                                                        .background(MaterialTheme.colorScheme.primary)
                                                 )
                                                 Box(
                                                     modifier = Modifier
@@ -888,7 +953,7 @@ fun HomeScreen(
                                                     modifier = Modifier
                                                         .size(9.dp)
                                                         .clip(CircleShape)
-                                                        .background(ArrivalPillBlue)
+                                                        .background(MaterialTheme.colorScheme.tertiary)
                                                 )
                                             }
                                             Column(
@@ -976,14 +1041,19 @@ fun HomeScreen(
             initialLat = initLat,
             initialLon = initLon,
             stopGroups = mapPickerStops,
+            onReverseGeocode = { lat, lon ->
+                viewModel.reverseGeocodeLocation(lat, lon, mapPickerStops)
+            },
             onPickStop = { group ->
                 mapPickerField = null
                 when (pickerField) {
                     ActiveStopField.FROM -> viewModel.selectFromStop(group)
                     ActiveStopField.TO -> {
                         if (viewModel.selectToStop(group)) {
-                            viewModel.prepareRouteSearch(RouteEndpoint.Stop(group))
-                            onOpenRouteResults()
+                            proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                viewModel.prepareRouteSearch(RouteEndpoint.Stop(group))
+                                onOpenRouteResults()
+                            }
                         }
                     }
                 }
@@ -994,12 +1064,103 @@ fun HomeScreen(
                     ActiveStopField.FROM -> viewModel.selectFromAddress(addr)
                     ActiveStopField.TO -> {
                         viewModel.selectToAddress(addr)
-                        viewModel.prepareRouteSearch(RouteEndpoint.Address(addr))
-                        onOpenRouteResults()
+                        proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                            viewModel.prepareRouteSearch(RouteEndpoint.Address(addr))
+                            onOpenRouteResults()
+                        }
                     }
                 }
             },
             onDismiss = { mapPickerField = null }
+        )
+    }
+
+    // Диалог строгой проверки GPS при поиске от «Моё местоположение»
+    val activeGpsDialog = gpsDialogReadiness
+    if (activeGpsDialog != null) {
+        val bodyText = when (activeGpsDialog) {
+            GpsReadiness.PermissionMissing -> s.gpsPermissionRequiredBody
+            is GpsReadiness.SettingsResolvable, GpsReadiness.Disabled -> s.gpsDisabledBody
+            GpsReadiness.Ready -> s.gpsUnavailableBody
+        }
+        AlertDialog(
+            onDismissRequest = {
+                gpsDialogReadiness = null
+                pendingGpsAction = null
+            },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.LocationOn,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text(s.gpsRequiredTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(bodyText, style = MaterialTheme.typography.bodyMedium) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        when (activeGpsDialog) {
+                            GpsReadiness.PermissionMissing -> {
+                                if (permissionDeniedOnce) {
+                                    runCatching {
+                                        context.startActivity(
+                                            Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", context.packageName, null)
+                                            )
+                                        )
+                                    }
+                                    gpsDialogReadiness = null
+                                } else {
+                                    gpsPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            }
+                            is GpsReadiness.SettingsResolvable -> {
+                                runCatching {
+                                    gpsResolutionLauncher.launch(
+                                        IntentSenderRequest.Builder(activeGpsDialog.exception.resolution).build()
+                                    )
+                                }.onFailure {
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                    }
+                                }
+                            }
+                            GpsReadiness.Disabled, GpsReadiness.Ready -> {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                }
+                                gpsDialogReadiness = null
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (activeGpsDialog == GpsReadiness.PermissionMissing && permissionDeniedOnce) {
+                            s.openAppSettingsAction
+                        } else {
+                            s.enableGpsAction
+                        }
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        gpsDialogReadiness = null
+                        pendingGpsAction = null
+                        fromFocusRequester.requestFocus()
+                    }
+                ) {
+                    Text(s.enterStartStopManually)
+                }
+            }
         )
     }
 
@@ -1403,9 +1564,9 @@ private fun AddressSearchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.Place,
+            imageVector = if (address.isPoi) Icons.Default.Place else Icons.Default.Home,
             contentDescription = null,
-            tint = ArrivalPillBlue,
+            tint = MaterialTheme.colorScheme.tertiary,
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(10.dp))
@@ -1506,21 +1667,21 @@ private fun AddressResultsCard(
                     Icon(
                         imageVector = Icons.Default.Place,
                         contentDescription = null,
-                        tint = ArrivalPillBlue,
+                        tint = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
                         text = s.addressesSectionTitle,
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.Bold,
-                        color = ArrivalPillBlue
+                        color = MaterialTheme.colorScheme.tertiary
                     )
                 }
                 if (isLoading) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(15.dp),
                         strokeWidth = 2.dp,
-                        color = ArrivalPillBlue
+                        color = MaterialTheme.colorScheme.tertiary
                     )
                 }
             }

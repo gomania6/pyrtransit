@@ -24,6 +24,7 @@ data class StorageStatusInfo(
     val stopsCount: Int = 0,
     val tripsCount: Int = 0,
     val buildDate: String = "",
+    val feedVersion: String = "",
     val mapSizeMb: String? = null,
     val isRebuildingCache: Boolean = false,
     val cacheRebuiltNotice: Boolean = false
@@ -53,6 +54,7 @@ class SettingsViewModel(
             val buildDate = meta?.prebuiltBuildDate?.take(10)
                 ?: meta?.lastModified?.take(16)
                 ?: "—"
+            val feedVersion = meta?.feedVersion.orEmpty()
             val mapFile = mapDownloader.getLocalMapFile()
             val mapMb = if (mapFile.exists() && mapFile.length() > 0L) {
                 String.format(Locale.US, "%.1f", mapFile.length() / (1024.0 * 1024.0))
@@ -64,6 +66,7 @@ class SettingsViewModel(
                     stopsCount = stops,
                     tripsCount = trips,
                     buildDate = buildDate,
+                    feedVersion = feedVersion,
                     mapSizeMb = mapMb
                 )
             }
@@ -122,6 +125,10 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesRepository.setMinTransferMinutes(minutes) }
     }
 
+    fun setAllowRiskyTransfers(allow: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAllowRiskyTransfers(allow) }
+    }
+
     fun setUlgowyTicket(isUlgowy: Boolean) {
         viewModelScope.launch { preferencesRepository.setUlgowyTicket(isUlgowy) }
     }
@@ -144,6 +151,30 @@ class SettingsViewModel(
 
     fun setShowMapLandmarks(show: Boolean) {
         viewModelScope.launch { preferencesRepository.setShowMapLandmarks(show) }
+    }
+
+    fun setMapMaxFps(fps: Int) {
+        viewModelScope.launch { preferencesRepository.setMapMaxFps(fps) }
+    }
+
+    fun setHighAccuracyGps(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setHighAccuracyGps(enabled) }
+    }
+
+    fun setTripExitAlertsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setTripExitAlertsEnabled(enabled) }
+    }
+
+    fun setTripExitVibrationEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setTripExitVibrationEnabled(enabled) }
+    }
+
+    fun setTripMirrorToSmartwatch(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setTripMirrorToSmartwatch(enabled) }
+    }
+
+    fun setTripAlertStopsBefore(stops: Int) {
+        viewModelScope.launch { preferencesRepository.setTripAlertStopsBefore(stops) }
     }
 
     fun rebuildGraphCache() {

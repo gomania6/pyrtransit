@@ -13,6 +13,9 @@ import pl.poznan.offdojade.config.AppConfig
 import pl.poznan.offdojade.data.gtfs.GtfsImporter
 import pl.poznan.offdojade.data.gtfs.PrebuiltDbDownloader
 import pl.poznan.offdojade.data.local.PreferencesRepository
+import pl.poznan.offdojade.data.location.AddressSearchProvider
+import pl.poznan.offdojade.data.location.OfflineAddressDatabase
+import pl.poznan.offdojade.data.location.PedestrianRouter
 import pl.poznan.offdojade.data.map.MapDownloader
 import pl.poznan.offdojade.domain.routing.TransitGraphRepository
 
@@ -55,7 +58,10 @@ class OnboardingViewModel(
     private val prebuiltDbDownloader: PrebuiltDbDownloader,
     private val gtfsImporter: GtfsImporter,
     private val transitGraphRepository: TransitGraphRepository,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val pedestrianRouter: PedestrianRouter,
+    private val offlineAddressDatabase: OfflineAddressDatabase,
+    private val addressSearchProvider: AddressSearchProvider
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(OnboardingUiState())
@@ -130,8 +136,19 @@ class OnboardingViewModel(
                             mapErrorIsDefault = false
                         )
                     }
-                    if (progress.isCompleted && _uiState.value.gtfsReady) {
-                        preferencesRepository.setOnboardingCompleted(true)
+                    if (progress.isCompleted) {
+                        viewModelScope.launch {
+                            mapDownloader.syncOfflineOsmPacksIfMissing(
+                                onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
+                                onAddressesUpdated = {
+                                    offlineAddressDatabase.reloadIfPresent()
+                                    addressSearchProvider.clearCache()
+                                }
+                            )
+                        }
+                        if (_uiState.value.gtfsReady) {
+                            preferencesRepository.setOnboardingCompleted(true)
+                        }
                     }
                 }
         }

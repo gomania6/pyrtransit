@@ -71,6 +71,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -519,12 +520,13 @@ private fun RouteStopsView(
 
         val currentDir = state.currentDirection ?: return
         if (showMapView) {
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
             val rType = state.selectedRoute?.routeType ?: 3
             val isRail = rType == 2 || rType == 100 || rType == 109
             val lineColorHex = when {
-                isRail -> "#D32F2F"
-                rType == 0 -> "#3FA372"
-                else -> "#4B83C3"
+                isRail -> if (isDark) "#F87171" else "#DC2626"
+                rType == 0 -> if (isDark) "#34D399" else "#15803D"
+                else -> if (isDark) "#38BDF8" else "#0284C7"
             }
             TimetableStopsMapView(
                 stops = currentDir.stops,

@@ -91,11 +91,12 @@ import org.maplibre.geojson.Point
 import pl.poznan.offdojade.config.AppConfig
 import pl.poznan.offdojade.data.location.UserLocation
 import pl.poznan.offdojade.data.realtime.RealtimeStatus
+import pl.poznan.offdojade.ui.components.LocalMapMaxFps
 import pl.poznan.offdojade.ui.components.LocalShowMapLandmarks
 import pl.poznan.offdojade.ui.components.OfflineMapStyleHelper
 import pl.poznan.offdojade.ui.components.RealtimeStatusBadge
 import pl.poznan.offdojade.ui.localization.LocalStrings
-import pl.poznan.offdojade.ui.theme.ArrivalPillBlue
+import pl.poznan.offdojade.ui.theme.DelayAmber
 import pl.poznan.offdojade.ui.theme.DelayRed
 import pl.poznan.offdojade.ui.theme.LiveGreen
 import pl.poznan.offdojade.ui.theme.NightBusOnWhite
@@ -341,7 +342,9 @@ private fun SelectedLiveVehicleCard(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var nowMs by remember(info.vehicle.vehicleId, info.lastUpdatedEpochMs) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
     LaunchedEffect(info.vehicle.vehicleId, info.lastUpdatedEpochMs) {
         while (true) {
             nowMs = System.currentTimeMillis()
@@ -361,12 +364,17 @@ private fun SelectedLiveVehicleCard(
     val delayMin = info.vehicle.delaySeconds / 60
     val (scheduleStatusText, statusColor) = when {
         delayMin >= 1 -> s.vehicleLateBy(delayMin) to DelayRed
-        delayMin <= -1 -> s.vehicleEarlyBy(-delayMin) to ArrivalPillBlue
+        delayMin <= -1 -> s.vehicleEarlyBy(-delayMin) to DelayAmber
         else -> s.vehicleOnSchedule to LiveGreen
     }
 
-    val accent = Color(android.graphics.Color.parseColor(info.vehicle.colorHex))
-    val isLightAccent = accent.luminance() > 0.6f
+    val accentHex = when {
+        info.vehicle.isNight -> "#EAEFF5"
+        info.vehicle.isTram -> if (MaterialTheme.colorScheme.background.luminance() < 0.5f) "#34D399" else "#15803D"
+        else -> if (MaterialTheme.colorScheme.background.luminance() < 0.5f) "#38BDF8" else "#0284C7"
+    }
+    val accent = Color(android.graphics.Color.parseColor(accentHex))
+    val isLightAccent = accent.luminance() > 0.42f
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -494,12 +502,18 @@ private fun LiveVehiclesMapView(
     val latestOnEmptyTapped by rememberUpdatedState(onEmptyMapTapped)
     val latestOnMapReady by rememberUpdatedState(onMapReady)
 
-    val mapView = remember { MapView(context).apply { onCreate(null) } }
+    val mapView = remember {
+        MapView(context).apply {
+            onCreate(null)
+            setMaximumFps(30)
+        }
+    }
     DisposableEffect(lifecycleOwner, mapView) {
         var destroyed = false
         fun destroyOnce() {
             if (!destroyed) {
                 destroyed = true
+                mapView.onPause()
                 mapView.onStop()
                 mapView.onDestroy()
             }
@@ -523,6 +537,8 @@ private fun LiveVehiclesMapView(
     }
 
     val showLandmarks = LocalShowMapLandmarks.current
+    val maxMapFps = LocalMapMaxFps.current
+    val latestMaxFps by rememberUpdatedState(maxMapFps)
     val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
@@ -550,6 +566,12 @@ private fun LiveVehiclesMapView(
                 }
                 if (!clickListenerAttached) {
                     clickListenerAttached = true
+                    map.addOnCameraMoveStartedListener {
+                        mv.setMaximumFps(latestMaxFps)
+                    }
+                    map.addOnCameraIdleListener {
+                        mv.setMaximumFps(30)
+                    }
                     map.addOnMapClickListener { latLng ->
                         val screenPt = map.projection.toScreenLocation(latLng)
                         val hitBox = RectF(
@@ -579,6 +601,7 @@ private fun LiveVehiclesMapView(
                         }
                         renderLiveMapOverlay(
                             style = loadedStyle,
+                            isDarkTheme = isDarkTheme,
                             vehicles = vehicles,
                             selected = selectedVehicle,
                             userLocation = userLocation,
@@ -588,6 +611,7 @@ private fun LiveVehiclesMapView(
                 } else {
                     renderLiveMapOverlay(
                         style = currentStyle,
+                        isDarkTheme = isDarkTheme,
                         vehicles = vehicles,
                         selected = selectedVehicle,
                         userLocation = userLocation,
@@ -601,17 +625,25 @@ private fun LiveVehiclesMapView(
 
 private fun renderLiveMapOverlay(
     style: Style,
+    isDarkTheme: Boolean,
     vehicles: List<EnrichedMapVehicle>,
     selected: SelectedMapVehicleInfo?,
     userLocation: UserLocation?,
     density: Float
 ) {
+    fun resolveVehicleHex(v: EnrichedMapVehicle): String = when {
+        v.isNight -> "#EAEFF5"
+        v.isTram -> if (isDarkTheme) "#34D399" else "#15803D"
+        else -> if (isDarkTheme) "#38BDF8" else "#0284C7"
+    }
+
     // 1. Полупрозрачная линия маршрута выбранного автобуса/трамвая
     val routeFeatures = if (selected != null && selected.routeCoordinates.size >= 2) {
         val pts = selected.routeCoordinates.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
+        val selColor = resolveVehicleHex(selected.vehicle)
         listOf(
             Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
-                addStringProperty("color", selected.vehicle.colorHex)
+                addStringProperty("color", selColor)
             }
         )
     } else {
@@ -636,7 +668,7 @@ private fun renderLiveMapOverlay(
 
     // 2. Остановки вдоль выбранного маршрута
     val stopFeatures = if (selected != null) {
-        val colorHex = selected.vehicle.colorHex
+        val colorHex = resolveVehicleHex(selected.vehicle)
         selected.routeStops.map { stop ->
             Feature.fromGeometry(Point.fromLngLat(stop.longitude, stop.latitude)).apply {
                 addStringProperty("color", colorHex)
@@ -677,7 +709,7 @@ private fun renderLiveMapOverlay(
         style.addLayer(
             CircleLayer(LAYER_USER_LOC, SOURCE_USER_LOC).withProperties(
                 PropertyFactory.circleRadius(7.0f),
-                PropertyFactory.circleColor("#2563EB"),
+                PropertyFactory.circleColor("#D97706"),
                 PropertyFactory.circleStrokeColor("#FFFFFF"),
                 PropertyFactory.circleStrokeWidth(2.8f)
             )
@@ -695,14 +727,15 @@ private fun renderLiveMapOverlay(
     }
     for (v in ordered) {
         val isSelected = v.vehicleId == selectedId
-        val iconId = "lm_${if (v.isTram) "t" else "b"}_${v.colorHex.removePrefix("#")}_${if (isSelected) "s" else "n"}_${v.lineLabel}"
+        val vehColorHex = resolveVehicleHex(v)
+        val iconId = "lm_${if (v.isTram) "t" else "b"}_${vehColorHex.removePrefix("#")}_${if (isSelected) "s" else "n"}_${v.lineLabel}"
         if (style.getImage(iconId) == null) {
             style.addImage(
                 iconId,
                 createCompactVehicleBitmap(
                     label = v.lineLabel,
                     isTram = v.isTram,
-                    colorHex = v.colorHex,
+                    colorHex = vehColorHex,
                     isSelected = isSelected,
                     density = density
                 )
@@ -752,11 +785,11 @@ private fun createCompactVehicleBitmap(
     val r = android.graphics.Color.red(parsedBg) / 255f
     val g = android.graphics.Color.green(parsedBg) / 255f
     val b = android.graphics.Color.blue(parsedBg) / 255f
-    val isLightBg = (0.299f * r + 0.587f * g + 0.114f * b) > 0.65f
-    val fgInt = if (isLightBg) android.graphics.Color.parseColor("#141820") else android.graphics.Color.WHITE
+    val isLightBg = (0.299f * r + 0.587f * g + 0.114f * b) > 0.52f
+    val fgInt = if (isLightBg) android.graphics.Color.parseColor("#0B1215") else android.graphics.Color.WHITE
     val borderInt = when {
-        isSelected -> android.graphics.Color.parseColor("#FACC15")
-        isLightBg -> android.graphics.Color.parseColor("#2A303C")
+        isSelected -> android.graphics.Color.parseColor("#FBBF24")
+        isLightBg -> android.graphics.Color.parseColor("#111827")
         else -> android.graphics.Color.WHITE
     }
 
