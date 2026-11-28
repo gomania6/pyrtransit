@@ -108,7 +108,7 @@ class PedestrianRouter {
         isSameStopPlatformChange: Boolean = false
     ): PedestrianRoute {
         val straight = GeoUtils.haversineMeters(fromLat, fromLon, toLat, toLon)
-        if (isSameStopPlatformChange || straight < SHORT_DIRECT_THRESHOLD_METERS) {
+        if (straight < SHORT_DIRECT_THRESHOLD_METERS) {
             val meters = straight.roundToInt().coerceAtLeast(1)
             return PedestrianRoute(
                 points = listOf(fromLat to fromLon, toLat to toLon),
@@ -147,7 +147,8 @@ class PedestrianRouter {
             }
         }
 
-        val estMeters = (straight * FALLBACK_STREET_DETOUR_FACTOR).roundToInt().coerceAtLeast(1)
+        val factor = if (isSameStopPlatformChange) 1.0 else FALLBACK_STREET_DETOUR_FACTOR
+        val estMeters = (straight * factor).roundToInt().coerceAtLeast(1)
         return PedestrianRoute(
             points = listOf(fromLat to fromLon, toLat to toLon),
             distanceMeters = estMeters,
@@ -230,6 +231,27 @@ class PedestrianRouter {
         }
     }
 
+    /**
+     * Прокладывает реальную пешеходную полилинию (по дорожкам и зебрам OSM) между двумя точками.
+     * Откат на прямую линию выполняется только если дистанция < 15 м или путь в графе не найден.
+     */
+    suspend fun findPath(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double,
+        walkingSpeedMps: Double = DEFAULT_WALKING_SPEED_MPS,
+        allowOnlineFallback: Boolean = true
+    ): PedestrianRoute = route(
+        fromLat = fromLat,
+        fromLon = fromLon,
+        toLat = toLat,
+        toLon = toLon,
+        walkingSpeedMps = walkingSpeedMps,
+        allowOnlineFallback = allowOnlineFallback,
+        isSameStopPlatformChange = false
+    )
+
     private fun putCache(key: String, entry: CachedRawWalk) {
         if (routeCache.size > 1_000) routeCache.clear()
         routeCache[key] = entry
@@ -241,8 +263,8 @@ class PedestrianRouter {
     companion object {
         /** ~4.5 км/ч = 75 м/мин = 1.25 м/с */
         const val DEFAULT_WALKING_SPEED_MPS = 1.25
-        private const val SHORT_DIRECT_THRESHOLD_METERS = 25.0
-        private const val OSRM_SKIP_SHORT_METERS = 80.0
+        private const val SHORT_DIRECT_THRESHOLD_METERS = 15.0
+        private const val OSRM_SKIP_SHORT_METERS = 15.0
         private const val FALLBACK_STREET_DETOUR_FACTOR = 1.25
 
         fun walkingTimeSeconds(

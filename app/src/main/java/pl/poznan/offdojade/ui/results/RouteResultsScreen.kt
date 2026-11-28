@@ -821,13 +821,13 @@ private fun MinimalJourneyCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(start = 12.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             // Левая колонка: компактные цифры и подпись «мин» ровно по нижней базовой линии цифр
             Column(
-                modifier = Modifier.widthIn(min = 82.dp, max = 104.dp),
+                modifier = Modifier.widthIn(min = 68.dp, max = 92.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
@@ -912,69 +912,54 @@ private fun MinimalJourneyCard(
                 }
             }
 
-            // Правая область:
-            // 1-я строка: бейджи линий (FlowRow — не обрезаются при 3+ пересадках) + общее время справа
-            // 2-я строка: 🚶 X мин (отпр + сдвиг) длит (приб) слева + цена справа
+            // Центральная колонка (weight(1f)):
+            // 1-я строка: крупные бейджи линий (FlowRow — не обрезаются при 3+ пересадках)
+            // 2-я строка: 🚶 X мин (отпр + сдвиг) · длит · (приб)
             val isCompactLegs = journey.transitLegs.size >= 3
+            val firstWalkLeg = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg
+            val initialWalkMins = if (firstWalkLeg != null && firstWalkLeg.distanceMeters > 15) {
+                ((firstWalkLeg.durationSec + 30) / 60).coerceAtLeast(1)
+            } else {
+                0
+            }
+            val transitDurationMins = ((predictedArrSec - predictedDepSec + 30) / 60).coerceAtLeast(1)
+            val compactTransitDur = if (transitDurationMins >= 60) {
+                val h = transitDurationMins / 60
+                val m = transitDurationMins % 60
+                if (m == 0) "$h${s.hourShort}" else "$h${s.hourShort} $m${s.minShort.take(1)}"
+            } else {
+                "$transitDurationMins ${s.minShort}"
+            }
+
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f, fill = false)
-                    ) {
-                        journey.transitLegs.forEach { leg ->
-                            MinimalLineChip(
-                                shortName = leg.routeShortName,
-                                isTram = leg.isTram,
-                                isRail = leg.isRail,
-                                compact = isCompactLegs,
-                                showIcon = leg.isRail
-                            )
-                        }
+                    journey.transitLegs.forEach { leg ->
+                        MinimalLineChip(
+                            shortName = leg.routeShortName,
+                            isTram = leg.isTram,
+                            isRail = leg.isRail,
+                            compact = isCompactLegs,
+                            showIcon = leg.isRail
+                        )
                     }
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = TimeFormatUtils.formatDuration(journey.totalDurationMinutes, s),
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
-                    )
                 }
 
-                val firstWalkLeg = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg
-                val initialWalkMins = if (firstWalkLeg != null && firstWalkLeg.distanceMeters > 15) {
-                    ((firstWalkLeg.durationSec + 30) / 60).coerceAtLeast(1)
-                } else {
-                    0
-                }
-                val transitDurationMins = ((predictedArrSec - predictedDepSec + 30) / 60).coerceAtLeast(1)
-                val compactTransitDur = if (transitDurationMins >= 60) {
-                    val h = transitDurationMins / 60
-                    val m = transitDurationMins % 60
-                    if (m == 0) "$h${s.hourShort}" else "$h${s.hourShort} $m${s.minShort.take(1)}"
-                } else {
-                    "$transitDurationMins ${s.minShort}"
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.weight(1f, fill = false),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        if (initialWalkMins > 0) {
+                    if (initialWalkMins > 0) {
+                        Row(
+                            modifier = Modifier.align(Alignment.CenterVertically),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
                                 contentDescription = null,
@@ -990,46 +975,65 @@ private fun MinimalJourneyCard(
                                 softWrap = false
                             )
                         }
-                        CompactTimeBadge(
-                            text = TimeFormatUtils.formatClock(predictedDepSec),
-                            isDeparture = true
-                        )
-                        if (liveDelayMins >= 1) {
-                            Text(
-                                text = "+$liveDelayMins",
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = DelayRed,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                    }
+                    CompactTimeBadge(
+                        text = TimeFormatUtils.formatClock(predictedDepSec),
+                        isDeparture = true,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                    if (liveDelayMins >= 1) {
                         Text(
-                            text = "· $compactTransitDur ·",
+                            text = "+$liveDelayMins",
                             fontSize = 10.sp,
-                            lineHeight = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DelayRed,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        CompactTimeBadge(
-                            text = TimeFormatUtils.formatClock(predictedArrSec),
-                            isDeparture = false
+                            softWrap = false,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
-                    if (!ticket.hasNonZtmPksLeg && !ticket.hasRailLeg) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = ZtmTicketCalculator.formatPln(bestPricePln),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Text(
+                        text = "· $compactTransitDur ·",
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                    CompactTimeBadge(
+                        text = TimeFormatUtils.formatClock(predictedArrSec),
+                        isDeparture = false,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                }
+            }
+
+            // Правая колонка (измеряется до weight(1f), поэтому время и цена никогда не обрезаются)
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = TimeFormatUtils.formatDuration(journey.totalDurationMinutes, s),
+                    fontSize = 12.sp,
+                    lineHeight = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                if (!ticket.hasNonZtmPksLeg && !ticket.hasRailLeg) {
+                    Text(
+                        text = ZtmTicketCalculator.formatPln(bestPricePln),
+                        fontSize = 12.5.sp,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -1067,14 +1071,14 @@ private fun MinimalLineChip(
             )
         }
         Surface(
-            shape = RoundedCornerShape(6.dp),
+            shape = RoundedCornerShape(8.dp),
             color = when {
                 isRail -> railAccent.copy(alpha = 0.14f)
                 isNightLine -> NightBusWhite
                 else -> Color.Transparent
             },
             border = BorderStroke(
-                width = 1.dp,
+                width = 1.25.dp,
                 color = when {
                     isRail -> railAccent
                     isNightLine -> NightBusWhite
@@ -1084,14 +1088,15 @@ private fun MinimalLineChip(
         ) {
             Text(
                 text = shortName,
-                fontSize = if (compact) 11.5.sp else 12.5.sp,
-                lineHeight = if (compact) 14.sp else 15.5.sp,
+                fontSize = if (compact) 14.sp else 15.sp,
+                lineHeight = if (compact) 17.sp else 18.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (isNightLine) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.padding(
-                    horizontal = if (compact) 5.dp else 6.5.dp,
-                    vertical = if (compact) 1.dp else 1.5.dp
+                    horizontal = if (compact) 8.dp else 10.dp,
+                    vertical = 4.dp
                 )
             )
         }
@@ -1101,7 +1106,8 @@ private fun MinimalLineChip(
 @Composable
 private fun CompactTimeBadge(
     text: String,
-    isDeparture: Boolean
+    isDeparture: Boolean,
+    modifier: Modifier = Modifier
 ) {
     val containerColor = if (isDeparture) {
         MaterialTheme.colorScheme.primaryContainer
@@ -1119,6 +1125,7 @@ private fun CompactTimeBadge(
         MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
     }
     Surface(
+        modifier = modifier,
         shape = RoundedCornerShape(6.dp),
         color = containerColor,
         border = BorderStroke(0.9.dp, borderColor)

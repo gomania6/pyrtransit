@@ -84,5 +84,5 @@
 ---
 
 ## 3. Текущий статус
-- Юнит-тесты: **51/51 passed** (`testDebugUnitTest`, включая `RecentPlaceRankerTest`, `PedestrianAndTransferOptimizationTest`, `ShapeSlicerTest`, `DepartureStatusAndParetoTest` и `RaptorDataCacheBundleTest`) + локальный самотест `scripts/build_osm_offline_data.py --self-test` + `py_compile` обоих Python-сборщиков.
+- Юнит-тесты: **52/52 passed** (`testDebugUnitTest`, включая `RecentPlaceRankerTest`, `PedestrianAndTransferOptimizationTest`, `ShapeSlicerTest`, `DepartureStatusAndParetoTest` и `RaptorDataCacheBundleTest`) + локальный самотест `scripts/build_osm_offline_data.py --self-test` + `py_compile` обоих Python-сборщиков.
 - Релизная сборка: подписанный `app/build/outputs/apk/release/app-release.apk` (`BUILD SUCCESSFUL`, `lintVitalRelease` + R8).

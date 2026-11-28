@@ -307,77 +307,130 @@ class RouteDetailsViewModel(
                 )
             }
 
-            // Используем единый PedestrianRouter для достройки пеших полилиний, если какой-либо
-            // сегмент пришёл без готовой геометрии (например, из кэша старого формата).
-            // Данные дистанции и длительности всегда совпадают со списком маршрутов.
+            // Прокладываем реальные пешеходные траектории по графу OSM (`PedestrianRouter.findPath`)
+            // для каждого пешего подхода и каждой пересадки >= 15 м (если полилиния отсутствует
+            // или была двухточечной прямой). Откат на прямую — только если < 15 м или путь не найден.
             val currentJourney = _uiState.value.journey
             val walkSpeed = runCatching {
                 preferencesRepository.getAppSettings().tripSettings.walkingPace.speedMps
             }.getOrDefault(PedestrianRouter.DEFAULT_WALKING_SPEED_MPS)
-            val indexedWalkLegs = currentJourney?.legs
-                ?.mapIndexedNotNull { idx, leg ->
-                    if (leg is JourneyLeg.WalkLeg && leg.distanceMeters > 15) idx to leg else null
-                }
-                .orEmpty()
-            val needsRouting = indexedWalkLegs.any { (_, leg) -> leg.polyline.size < 2 }
-            if (needsRouting && currentJourney != null) {
-                val routedResults = coroutineScope {
-                    indexedWalkLegs.map { (legIdx, leg) ->
-                        async {
-                            if (leg.polyline.size >= 2) {
-                                legIdx to pl.poznan.offdojade.data.location.PedestrianRoute(
-                                    points = leg.polyline,
-                                    distanceMeters = leg.distanceMeters,
-                                    durationSeconds = leg.durationSec,
-                                    isFromRoadGraph = true
-                                )
-                            } else {
-                                val sameStopPlatformChange =
-                                    RaptorData.normalizeStopName(leg.fromName) == RaptorData.normalizeStopName(leg.toName)
-                                val res = pedestrianRouter.route(
-                                    fromLat = leg.fromLat,
-                                    fromLon = leg.fromLon,
-                                    toLat = leg.toLat,
-                                    toLon = leg.toLon,
-                                    walkingSpeedMps = walkSpeed,
-                                    allowOnlineFallback = true,
-                                    isSameStopPlatformChange = sameStopPlatformChange
-                                )
-                                legIdx to res
-                            }
-                        }
-                    }.awaitAll()
-                }
-                val routedByLegIdx = routedResults.toMap()
-                _uiState.update { state ->
-                    val j = state.journey ?: return@update state
-                    val newLegs = j.legs.mapIndexed { idx, leg ->
-                        val res = routedByLegIdx[idx]
-                        if (leg is JourneyLeg.WalkLeg && res != null) {
-                            when {
-                                idx == 0 -> leg.copy(
-                                    distanceMeters = res.distanceMeters,
-                                    startTimeSec = leg.endTimeSec - res.durationSeconds,
-                                    polyline = res.points
-                                )
-                                else -> leg.copy(
-                                    distanceMeters = res.distanceMeters,
-                                    endTimeSec = leg.startTimeSec + res.durationSeconds,
-                                    polyline = res.points
-                                )
-                            }
-                        } else {
-                            leg
-                        }
+            if (currentJourney != null) {
+                val indexedWalkLegs = currentJourney.legs.mapIndexedNotNull { idx, leg ->
+                    if (leg is JourneyLeg.WalkLeg) {
+                        val straight = GeoUtils.haversineMeters(leg.fromLat, leg.fromLon, leg.toLat, leg.toLon)
+                        if (leg.distanceMeters >= 15 || straight >= 15.0) idx to leg else null
+                    } else {
+                        null
                     }
-                    state.copy(
-                        journey = j.copy(
-                            legs = newLegs,
-                            departureTimeSec = newLegs.firstOrNull()?.startTimeSec ?: j.departureTimeSec,
-                            arrivalTimeSec = newLegs.lastOrNull()?.endTimeSec ?: j.arrivalTimeSec
-                        ),
-                        walkPolylines = routedResults.map { it.second.points }
+                }
+                // Также проверяем пересадки между двумя подряд TransitLeg без явного WalkLeg
+                val implicitTransfers = ArrayList<Pair<Pair<Double, Double>, Pair<Double, Double>>>()
+                for (i in 0 until currentJourney.legs.lastIndex) {
+                    val prev = currentJourney.legs[i] as? JourneyLeg.TransitLeg ?: continue
+                    val next = currentJourney.legs[i + 1] as? JourneyLeg.TransitLeg ?: continue
+                    val dist = GeoUtils.haversineMeters(
+                        prev.alightingStop.latitude, prev.alightingStop.longitude,
+                        next.boardingStop.latitude, next.boardingStop.longitude
                     )
+                    if (dist >= 15.0) {
+                        implicitTransfers.add(
+                            (prev.alightingStop.latitude to prev.alightingStop.longitude) to
+                                (next.boardingStop.latitude to next.boardingStop.longitude)
+                        )
+                    }
+                }
+
+                val needsRouting = indexedWalkLegs.any { (_, leg) -> leg.polyline.size <= 2 } ||
+                    implicitTransfers.isNotEmpty()
+                if (needsRouting) {
+                    val routedResults = coroutineScope {
+                        indexedWalkLegs.map { (legIdx, leg) ->
+                            async {
+                                if (leg.polyline.size > 2) {
+                                    legIdx to pl.poznan.offdojade.data.location.PedestrianRoute(
+                                        points = leg.polyline,
+                                        distanceMeters = leg.distanceMeters,
+                                        durationSeconds = leg.durationSec,
+                                        isFromRoadGraph = true
+                                    )
+                                } else {
+                                    val res = pedestrianRouter.findPath(
+                                        fromLat = leg.fromLat,
+                                        fromLon = leg.fromLon,
+                                        toLat = leg.toLat,
+                                        toLon = leg.toLon,
+                                        walkingSpeedMps = walkSpeed,
+                                        allowOnlineFallback = true
+                                    )
+                                    legIdx to res
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    val implicitPolylines = coroutineScope {
+                        implicitTransfers.map { (fromPt, toPt) ->
+                            async {
+                                pedestrianRouter.findPath(
+                                    fromLat = fromPt.first,
+                                    fromLon = fromPt.second,
+                                    toLat = toPt.first,
+                                    toLon = toPt.second,
+                                    walkingSpeedMps = walkSpeed,
+                                    allowOnlineFallback = true
+                                ).points
+                            }
+                        }.awaitAll()
+                    }
+
+                    val routedByLegIdx = routedResults.toMap()
+                    _uiState.update { state ->
+                        val j = state.journey ?: return@update state
+                        val newLegs = j.legs.mapIndexed { idx, leg ->
+                            val res = routedByLegIdx[idx]
+                            if (leg is JourneyLeg.WalkLeg && res != null) {
+                                val nextTransit = j.legs.getOrNull(idx + 1) as? JourneyLeg.TransitLeg
+                                when {
+                                    idx == 0 -> leg.copy(
+                                        distanceMeters = res.distanceMeters,
+                                        startTimeSec = leg.endTimeSec - res.durationSeconds,
+                                        polyline = res.points
+                                    )
+                                    idx == j.legs.lastIndex -> leg.copy(
+                                        distanceMeters = res.distanceMeters,
+                                        endTimeSec = leg.startTimeSec + res.durationSeconds,
+                                        polyline = res.points
+                                    )
+                                    else -> {
+                                        val maxEnd = nextTransit?.startTimeSec ?: (leg.startTimeSec + res.durationSeconds)
+                                        val clampedEnd = (leg.startTimeSec + res.durationSeconds).coerceAtMost(maxEnd)
+                                        leg.copy(
+                                            distanceMeters = res.distanceMeters,
+                                            endTimeSec = clampedEnd.coerceAtLeast(leg.startTimeSec),
+                                            polyline = res.points
+                                        )
+                                    }
+                                }
+                            } else {
+                                leg
+                            }
+                        }
+                        val allWalkPolys = buildList {
+                            routedResults.forEach { (_, r) ->
+                                if (r.points.size >= 2) add(r.points)
+                            }
+                            implicitPolylines.forEach { pts ->
+                                if (pts.size >= 2) add(pts)
+                            }
+                        }
+                        state.copy(
+                            journey = j.copy(
+                                legs = newLegs,
+                                departureTimeSec = newLegs.firstOrNull()?.startTimeSec ?: j.departureTimeSec,
+                                arrivalTimeSec = newLegs.lastOrNull()?.endTimeSec ?: j.arrivalTimeSec
+                            ),
+                            walkPolylines = allWalkPolys
+                        )
+                    }
                 }
             }
             applyLiveDelaysToCurrentJourney()

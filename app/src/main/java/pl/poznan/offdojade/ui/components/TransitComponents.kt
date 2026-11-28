@@ -28,13 +28,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ConfirmationNumber
-import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Sensors
-import androidx.compose.material.icons.filled.Train
-import androidx.compose.material.icons.filled.Tram
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.Train
+import androidx.compose.material.icons.rounded.Tram
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -53,10 +53,18 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathFillType
+import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.VectorGroup
+import androidx.compose.ui.graphics.vector.VectorNode
+import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.graphics.vector.toPath
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import pl.poznan.offdojade.data.realtime.RealtimeStatus
 import pl.poznan.offdojade.domain.model.CatchabilityInfo
 import pl.poznan.offdojade.domain.model.CatchabilityStatus
@@ -259,6 +267,68 @@ fun RealtimeStatusBadge(
     }
 }
 
+/**
+ * Возвращает единый залитый скруглённый глиф транспорта (автобус / трамвай / поезд),
+ * используемый одновременно в кружках бокового таймлайна, бейджах и растровых маркерах MapLibre.
+ */
+fun transitVehicleVectorIcon(
+    isTram: Boolean,
+    isRail: Boolean = false
+): ImageVector = when {
+    isRail -> Icons.Rounded.Train
+    isTram -> Icons.Rounded.Tram
+    else -> Icons.Rounded.DirectionsBus
+}
+
+/**
+ * Растеризует векторный глиф [ImageVector] (`Icons.Rounded.DirectionsBus` / `Tram` / `Train`)
+ * напрямую на Android [android.graphics.Canvas], гарантируя 100% визуальное совпадение
+ * между маркерами на карте MapLibre и кружками бокового таймлайна.
+ */
+fun drawTransitVectorIconOnCanvas(
+    canvas: android.graphics.Canvas,
+    isTram: Boolean,
+    isRail: Boolean = false,
+    left: Float,
+    top: Float,
+    sizePx: Float,
+    tintColor: Int
+) {
+    val vector = transitVehicleVectorIcon(isTram = isTram, isRail = isRail)
+    if (vector.viewportWidth <= 0f || vector.viewportHeight <= 0f) return
+    val scaleX = sizePx / vector.viewportWidth
+    val scaleY = sizePx / vector.viewportHeight
+    val fillPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = tintColor
+        style = android.graphics.Paint.Style.FILL
+    }
+    canvas.save()
+    canvas.translate(left, top)
+    canvas.scale(scaleX, scaleY)
+
+    fun drawNode(node: VectorNode) {
+        when (node) {
+            is VectorPath -> {
+                val androidPath = node.pathData.toPath().asAndroidPath()
+                androidPath.fillType = if (node.pathFillType == PathFillType.EvenOdd) {
+                    android.graphics.Path.FillType.EVEN_ODD
+                } else {
+                    android.graphics.Path.FillType.WINDING
+                }
+                canvas.drawPath(androidPath, fillPaint)
+            }
+            is VectorGroup -> {
+                for (i in 0 until node.size) {
+                    drawNode(node[i])
+                }
+            }
+        }
+    }
+
+    drawNode(vector.root)
+    canvas.restore()
+}
+
 @Composable
 fun LineBadge(
     shortName: String,
@@ -313,29 +383,28 @@ fun LineBadge(
         border = if (isLightBg) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)) else null
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
-                imageVector = when {
-                    isRail -> Icons.Default.Train
-                    isTram -> Icons.Default.Tram
-                    else -> Icons.Default.DirectionsBus
-                },
+                imageVector = transitVehicleVectorIcon(isTram = isTram, isRail = isRail),
                 contentDescription = when {
                     isRail -> s.modeRail
                     isTram -> s.modeTram
                     else -> s.modeBus
                 },
                 tint = fgColor,
-                modifier = Modifier.size(14.dp)
+                modifier = Modifier.size(15.dp)
             )
             Text(
                 text = shortName,
-                style = MaterialTheme.typography.labelLarge,
+                fontSize = 14.5.sp,
+                lineHeight = 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = fgColor
+                color = fgColor,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -511,7 +580,7 @@ fun TicketRecommendationCard(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Train,
+                            imageVector = Icons.Rounded.Train,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)

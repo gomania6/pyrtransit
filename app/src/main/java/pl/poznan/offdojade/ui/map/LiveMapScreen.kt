@@ -31,11 +31,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Tram
+import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.Tram
+import pl.poznan.offdojade.ui.components.drawTransitVectorIconOnCanvas
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -226,7 +227,7 @@ fun LiveMapScreen(
                     selected = state.filter == LiveMapVehicleFilter.TRAMS,
                     onClick = { viewModel.setFilter(LiveMapVehicleFilter.TRAMS) },
                     leadingIcon = {
-                        Icon(Icons.Default.Tram, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.Tram, contentDescription = null, modifier = Modifier.size(15.dp))
                     },
                     label = {
                         Text(
@@ -241,7 +242,7 @@ fun LiveMapScreen(
                     selected = state.filter == LiveMapVehicleFilter.BUSES,
                     onClick = { viewModel.setFilter(LiveMapVehicleFilter.BUSES) },
                     leadingIcon = {
-                        Icon(Icons.Default.DirectionsBus, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Rounded.DirectionsBus, contentDescription = null, modifier = Modifier.size(15.dp))
                     },
                     label = {
                         Text(
@@ -399,7 +400,7 @@ private fun SelectedLiveVehicleCard(
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(
-                        imageVector = if (info.vehicle.isTram) Icons.Default.Tram else Icons.Default.DirectionsBus,
+                        imageVector = if (info.vehicle.isTram) Icons.Rounded.Tram else Icons.Rounded.DirectionsBus,
                         contentDescription = null,
                         tint = if (isLightAccent) NightBusOnWhite else Color.White,
                         modifier = Modifier.size(16.dp)
@@ -805,35 +806,31 @@ private fun createCompactVehicleBitmap(
     canvas.drawCircle(cx, cy, radius, bgPaint)
     canvas.drawCircle(cx, cy, radius, borderPaint)
 
-    // Небольшой маркер типа (трамвай — полоска пантографа сверху, автобус — точка)
-    if (isTram) {
-        val pantograph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = fgInt
-            style = Paint.Style.STROKE
-            strokeWidth = 2.2f * scale
-            strokeCap = Paint.Cap.ROUND
-        }
-        val topY = cy - radius * 0.52f
-        canvas.drawLine(cx - 7f * scale, topY, cx + 7f * scale, topY, pantograph)
-        canvas.drawLine(cx, topY, cx, topY + 4f * scale, pantograph)
-    }
+    // Залитая иконка автобуса/трамвая (Icons.Rounded) сверху + номер линии снизу
+    val iconSize = (if (isSelected) 28f else 20f) * scale
+    val iconTop = cy - radius + (if (isSelected) 9f else 6.5f) * scale
+    drawTransitVectorIconOnCanvas(
+        canvas = canvas,
+        isTram = isTram,
+        isRail = false,
+        left = cx - iconSize / 2f,
+        top = iconTop,
+        sizePx = iconSize,
+        tintColor = fgInt
+    )
 
     val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = fgInt
         val baseFont = when {
-            label.length >= 4 -> if (isSelected) 18f else 14f
-            label.length == 3 -> if (isSelected) 22f else 17.5f
-            else -> if (isSelected) 26f else 21f
+            label.length >= 4 -> if (isSelected) 16.5f else 12.5f
+            label.length == 3 -> if (isSelected) 20.5f else 15.5f
+            else -> if (isSelected) 23f else 18f
         }
         textSize = baseFont * scale
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         textAlign = Paint.Align.CENTER
     }
-    val textY = if (isTram) {
-        cy + (if (isSelected) 14f else 11f) * scale
-    } else {
-        cy - (textPaint.descent() + textPaint.ascent()) / 2f
-    }
+    val textY = cy + radius - (if (isSelected) 13.5f else 9.5f) * scale
     canvas.drawText(label, cx, textY, textPaint)
 
     return bitmap

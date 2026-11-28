@@ -66,7 +66,8 @@ data class AppExtendedStrings(
     val wifiOnlyAutoSyncNote: String,
     val updateMapNowAction: String,
     val frequentPlacesTitle: String,
-    val recentPlacesTitle: String
+    val recentPlacesTitle: String,
+    val fitEntireRouteTooltip: String
 )
 
 data class AppStrings(
@@ -388,6 +389,7 @@ data class AppStrings(
     val updateMapNowAction: String get() = ext.updateMapNowAction
     val frequentPlacesTitle: String get() = ext.frequentPlacesTitle
     val recentPlacesTitle: String get() = ext.recentPlacesTitle
+    val fitEntireRouteTooltip: String get() = ext.fitEntireRouteTooltip
     fun ticketDurationLabel(ticketId: String, maxMinutes: Int): String = when (ticketId) {
         "t24h" -> ticket24hLabel
         else -> "$maxMinutes $minShort"
@@ -743,7 +745,8 @@ private val RussianStrings = AppStrings(
         wifiOnlyAutoSyncNote = "Фоновые обновления расписания и карты выполняются строго по Wi-Fi.",
         updateMapNowAction = "Обновить карту и данные",
         frequentPlacesTitle = "Частые места",
-        recentPlacesTitle = "Недавние места"
+        recentPlacesTitle = "Недавние места",
+        fitEntireRouteTooltip = "Весь маршрут"
     )
 )
 
@@ -1059,7 +1062,8 @@ private val UkrainianStrings = AppStrings(
         wifiOnlyAutoSyncNote = "Фонові оновлення розкладу й карти виконуються лише через Wi-Fi.",
         updateMapNowAction = "Оновити карту і дані",
         frequentPlacesTitle = "Часті місця",
-        recentPlacesTitle = "Недавні місця"
+        recentPlacesTitle = "Недавні місця",
+        fitEntireRouteTooltip = "Весь маршрут"
     )
 )
 
@@ -1375,7 +1379,8 @@ private val PolishStrings = AppStrings(
         wifiOnlyAutoSyncNote = "Automatyczne aktualizacje rozkładu i mapy w tle działają wyłącznie przez Wi-Fi.",
         updateMapNowAction = "Zaktualizuj mapę i dane",
         frequentPlacesTitle = "Częste miejsca",
-        recentPlacesTitle = "Ostatnie miejsca"
+        recentPlacesTitle = "Ostatnie miejsca",
+        fitEntireRouteTooltip = "Cała trasa"
     )
 )
 
@@ -1684,7 +1689,8 @@ private val EnglishStrings = AppStrings(
         wifiOnlyAutoSyncNote = "Background schedule and map auto-updates run over Wi-Fi only.",
         updateMapNowAction = "Update map & data",
         frequentPlacesTitle = "Frequent places",
-        recentPlacesTitle = "Recent places"
+        recentPlacesTitle = "Recent places",
+        fitEntireRouteTooltip = "Show entire route"
     )
 )
 
@@ -1993,6 +1999,7 @@ private val GermanStrings = AppStrings(
         wifiOnlyAutoSyncNote = "Automatische Hintergrund-Updates für Fahrplan und Karte laufen nur über WLAN.",
         updateMapNowAction = "Karte & Daten aktualisieren",
         frequentPlacesTitle = "Häufige Orte",
-        recentPlacesTitle = "Letzte Orte"
+        recentPlacesTitle = "Letzte Orte",
+        fitEntireRouteTooltip = "Gesamte Route"
     )
 )

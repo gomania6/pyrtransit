@@ -209,4 +209,35 @@ class PedestrianAndTransferOptimizationTest {
         assertTrue(homeAddr.isAddress)
         assertFalse(centerStop.isAddress)
     }
+
+    @Test
+    fun pedestrianRouter_routesTransferBetweenPlatformsAlongOsmPathAndFallsBackUnder15m() {
+        // Пересадка ~90 м между платформами на одном узле (через пешеходный переход в углу)
+        val nodes = listOf(
+            52.3820 to 16.8780, // 0: платформа высадки
+            52.3824 to 16.8780, // 1: пешеходный переход (~44 м)
+            52.3824 to 16.8787  // 2: платформа посадки (~48 м)
+        )
+        val pedGraph = PedestrianGraph.buildInMemory(nodes, listOf(0 to 1, 1 to 2))
+        val router = PedestrianRouter(inMemoryGraph = pedGraph)
+
+        val transferRoute = router.routeFastSync(
+            fromLat = 52.3820,
+            fromLon = 16.8780,
+            toLat = 52.3824,
+            toLon = 16.8787,
+            isSameStopPlatformChange = true
+        )
+        assertTrue("Пересадка >= 15 м должна строиться по графу OSM", transferRoute.isFromRoadGraph)
+        assertEquals("Полилиния должна содержать промежуточную точку перехода", 3, transferRoute.points.size)
+
+        // Короткий переход < 15 м — откат на прямую двухточечную линию
+        val microTransfer = router.routeFastSync(
+            fromLat = 52.38200,
+            fromLon = 16.87800,
+            toLat = 52.38205,
+            toLon = 16.87805
+        )
+        assertEquals(2, microTransfer.points.size)
+    }
 }
