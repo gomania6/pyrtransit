@@ -28,10 +28,10 @@
 ## Zrzuty ekranu
 
 <p align="center">
-  <img src="docs/screenshots/screen1.png" alt="Wyszukiwanie połączeń" width="23%" />
-  <img src="docs/screenshots/screen2.png" alt="Mapa offline i pojazdy na żywo" width="23%" />
-  <img src="docs/screenshots/screen3.png" alt="Szczegóły trasy i kalkulator PEKA" width="23%" />
-  <img src="docs/screenshots/screen4.png" alt="Asystent podróży i alerty" width="23%" />
+  <img src="docs/screenshots/screen1.jpg" alt="Wyniki wyszukiwania połączeń offline (RAPTOR)" width="23%" />
+  <img src="docs/screenshots/screen2.jpg" alt="Mapa wektorowa offline MapLibre i PMTiles z trasą" width="23%" />
+  <img src="docs/screenshots/screen3.jpg" alt="Szczegóły trasy z pociągiem PKM i ostrzeżeniem o krótkiej przesiadce" width="23%" />
+  <img src="docs/screenshots/screen4.jpg" alt="Szczegóły przesiadki i kalkulator taryfy PEKA tPortmonetka" width="23%" />
 </p>
 
 ---
