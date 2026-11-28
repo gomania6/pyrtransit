@@ -1,0 +1,65 @@
+package pl.poznan.pyrtransit.di
+
+import okhttp3.OkHttpClient
+import org.koin.android.ext.koin.androidContext
+import org.koin.core.module.dsl.viewModel
+import org.koin.dsl.module
+import pl.poznan.pyrtransit.data.gtfs.GtfsImporter
+import pl.poznan.pyrtransit.data.gtfs.PrebuiltDbDownloader
+import pl.poznan.pyrtransit.data.local.DatabaseHolder
+import pl.poznan.pyrtransit.data.local.PreferencesRepository
+import pl.poznan.pyrtransit.data.location.AddressSearchProvider
+import pl.poznan.pyrtransit.data.location.LocationProvider
+import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
+import pl.poznan.pyrtransit.data.location.PedestrianRouter
+import pl.poznan.pyrtransit.data.location.ReverseGeocoder
+import pl.poznan.pyrtransit.data.location.WalkingRouteProvider
+import pl.poznan.pyrtransit.data.map.MapDownloader
+import pl.poznan.pyrtransit.data.realtime.GtfsRtClient
+import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
+import pl.poznan.pyrtransit.domain.routing.RaptorEngine
+import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
+import pl.poznan.pyrtransit.ui.details.RouteDetailsViewModel
+import pl.poznan.pyrtransit.ui.home.HomeViewModel
+import pl.poznan.pyrtransit.ui.map.LiveMapViewModel
+import pl.poznan.pyrtransit.ui.onboarding.OnboardingViewModel
+import pl.poznan.pyrtransit.ui.results.RouteResultsViewModel
+import pl.poznan.pyrtransit.ui.settings.SettingsViewModel
+import pl.poznan.pyrtransit.ui.timetables.TimetablesViewModel
+import java.util.concurrent.TimeUnit
+
+val appModule = module {
+    single {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .build()
+    }
+
+    single { DatabaseHolder(androidContext()) }
+    single { PreferencesRepository(androidContext()) }
+    single { LocationProvider(androidContext()) }
+    single { OfflineAddressDatabase(androidContext()) }
+    single { ReverseGeocoder(androidContext(), get()) }
+    single { AddressSearchProvider(androidContext(), get(), get()) }
+    single { WalkingRouteProvider(get()) }
+    single { PedestrianRouter(androidContext(), get()) }
+    single { MapDownloader(androidContext(), get(), get()) }
+    single { PrebuiltDbDownloader(androidContext(), get(), get(), get()) }
+    single { GtfsImporter(get(), get(), get()) }
+    single { GtfsRtClient(get()) }
+    single { RealtimeRepository(get()) }
+    single { ZtmAlertsRepository(androidContext(), get(), get()) }
+    single { RaptorEngine(get()) }
+    single { TransitGraphRepository(get()) }
+
+    viewModel { OnboardingViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { RouteResultsViewModel(get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { RouteDetailsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get()) }
+    viewModel { TimetablesViewModel(get(), get(), get(), get()) }
+    viewModel { LiveMapViewModel(get(), get(), get(), get()) }
+}

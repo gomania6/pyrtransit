@@ -73,9 +73,10 @@ The release APK is generated at `app/build/outputs/apk/release/app-release.apk`.
 
 ## Data Sources, Licenses & Attribution
 
-- **Offline schedules & real-time transit data:** powered by open public data from **ZTM Poznań (Otwarte Dane)** (`ztm.poznan.pl`), supplemented with regional rail GTFS (**Koleje Wielkopolskie** / **Polregio**).
-- **Offline vector map basemap:** **© OpenStreetMap contributors** (via Protomaps PMTiles).
+- **Schedules & real-time transit data:** **ZTM Poznań (Otwarte Dane)** (`ztm.poznan.pl`), **Koleje Wielkopolskie**, and **Polregio** (via aggregator **mkuran.pl**).
+- **Maps & geodata:** **© OpenStreetMap contributors (ODbL)**, **Protomaps** (PMTiles), and **MapLibre** (MapLibre Native).
 - **Walking geometry & geocoding:** **OSRM** / **Photon** / **Nominatim**.
+- **Application License:** [MIT License](LICENSE).
 
 ### Disclaimer / Дисклеймер
 

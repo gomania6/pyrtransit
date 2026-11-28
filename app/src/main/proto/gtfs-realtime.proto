@@ -2,7 +2,7 @@ syntax = "proto2";
 
 package transit_realtime;
 
-option java_package = "pl.poznan.offdojade.gtfsrt";
+option java_package = "pl.poznan.pyrtransit.gtfsrt";
 
 message FeedMessage {
   required FeedHeader header = 1;
@@ -86,6 +86,7 @@ message VehiclePosition {
 message Alert {
   repeated TimeRange active_period = 1;
   repeated EntitySelector informed_entity = 5;
+  optional TranslatedString url = 8;
   optional TranslatedString header_text = 10;
   optional TranslatedString description_text = 11;
 }

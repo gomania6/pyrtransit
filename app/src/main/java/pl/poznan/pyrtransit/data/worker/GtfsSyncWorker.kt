@@ -1,0 +1,129 @@
+package pl.poznan.pyrtransit.data.worker
+
+import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.flow.collect
+import org.koin.core.component.KoinComponent
+import org.koin.core.component.inject
+import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.gtfs.GtfsImporter
+import pl.poznan.pyrtransit.data.gtfs.PrebuiltDbDownloader
+import pl.poznan.pyrtransit.data.local.PreferencesRepository
+import pl.poznan.pyrtransit.data.location.AddressSearchProvider
+import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
+import pl.poznan.pyrtransit.data.location.PedestrianRouter
+import pl.poznan.pyrtransit.data.map.MapDownloader
+import pl.poznan.pyrtransit.data.notifications.OffDojadeNotifications
+import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
+import java.util.concurrent.TimeUnit
+
+/**
+ * Единый фоновый планировщик обновлений **строго по Wi-Fi (`NetworkType.UNMETERED`)**:
+ * 1. Проверяет `version.json` и обновляет офлайн-базу расписаний GTFS + бандл RAPTOR.
+ * 2. Проверяет `map_version.json` (SHA-256) и атомарно обновляет офлайн-карту `poznan.pmtiles`,
+ *    пешеходный граф OSM (`pedestrian_graph.bin`) и адресную базу FTS5 (`poznan_addresses.db`).
+ *
+ * Работает только на нелимитированном Wi-Fi и при достаточном заряде батареи, не тратя мобильный трафик.
+ */
+class GtfsSyncWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params), KoinComponent {
+
+    private val prebuiltDbDownloader: PrebuiltDbDownloader by inject()
+    private val gtfsImporter: GtfsImporter by inject()
+    private val mapDownloader: MapDownloader by inject()
+    private val pedestrianRouter: PedestrianRouter by inject()
+    private val offlineAddressDatabase: OfflineAddressDatabase by inject()
+    private val addressSearchProvider: AddressSearchProvider by inject()
+    private val preferencesRepository: PreferencesRepository by inject()
+    private val transitGraphRepository: TransitGraphRepository by inject()
+
+    override suspend fun doWork(): Result {
+        val settings = runCatching { preferencesRepository.getAppSettings() }.getOrNull()
+        if (settings != null && !settings.autoUpdateSchedule) {
+            return Result.success()
+        }
+
+        OffDojadeNotifications.showBackgroundSyncNotification(applicationContext)
+        return try {
+            var scheduleOk = false
+
+            // 1. Обновление базы расписаний GTFS + предсобранного бандла RAPTOR
+            if (AppConfig.isPrebuiltScheduleConfigured()) {
+                scheduleOk = runCatching {
+                    prebuiltDbDownloader.syncFromGitHubReleases(forceDownload = false).collect()
+                    transitGraphRepository.reloadForToday(preferDiskCache = true)
+                }.isSuccess
+            }
+
+            if (!scheduleOk && !transitGraphRepository.hasDatabaseData()) {
+                // Fallback на прямой GTFS ZIP только если нет локальной базы ZTM+ж/д
+                val localMeta = preferencesRepository.getSyncMetadata()
+                val remoteHeaders = gtfsImporter.fetchRemoteHeaders()
+                val needsUpdate = when {
+                    remoteHeaders == null -> true
+                    remoteHeaders.etag != null && remoteHeaders.etag != localMeta.etag -> true
+                    remoteHeaders.lastModified != null && remoteHeaders.lastModified != localMeta.lastModified -> true
+                    remoteHeaders.archiveName != null && remoteHeaders.archiveName != localMeta.archiveName -> true
+                    localMeta.lastSyncEpochMs == 0L -> true
+                    else -> false
+                }
+                if (needsUpdate) {
+                    gtfsImporter.downloadAndImport().collect()
+                    transitGraphRepository.reloadForToday()
+                }
+                scheduleOk = true
+            }
+
+            // 2. Автообновление офлайн-карты (PMTiles с SHA-256) + пешеходного графа + FTS5-адресов по Wi-Fi
+            runCatching {
+                mapDownloader.syncMapAndOsmPacksIfUpdated(
+                    forceDownload = false,
+                    onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
+                    onAddressesUpdated = {
+                        offlineAddressDatabase.reloadIfPresent()
+                        addressSearchProvider.clearCache()
+                    }
+                )
+            }
+
+            if (scheduleOk) Result.success() else Result.retry()
+        } catch (_: Exception) {
+            Result.retry()
+        } finally {
+            OffDojadeNotifications.cancelBackgroundSyncNotification(applicationContext)
+        }
+    }
+
+    companion object {
+        private const val UNIQUE_WORK_NAME = "ztm_poznan_background_gtfs_sync"
+
+        /**
+         * Планирует периодическое фоновое обновление расписаний и офлайн-карты (раз в 12 часов)
+         * СТРОГО по Wi-Fi (`NetworkType.UNMETERED`) и при достаточном заряде батареи.
+         */
+        fun scheduleBackgroundSync(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.UNMETERED)
+                .setRequiresBatteryNotLow(true)
+                .build()
+
+            val request = PeriodicWorkRequestBuilder<GtfsSyncWorker>(12, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+                UNIQUE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                request
+            )
+        }
+    }
+}

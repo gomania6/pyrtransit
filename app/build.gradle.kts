@@ -10,11 +10,11 @@ plugins {
 }
 
 android {
-    namespace = "pl.poznan.offdojade"
+    namespace = "pl.poznan.pyrtransit"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "pl.poznan.offdojade"
+        applicationId = "pl.poznan.pyrtransit"
         minSdk = 26
         targetSdk = 35
         versionCode = 1

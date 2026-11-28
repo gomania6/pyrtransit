@@ -1,0 +1,303 @@
+package pl.poznan.pyrtransit.ui.onboarding
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.gtfs.GtfsImporter
+import pl.poznan.pyrtransit.data.gtfs.PrebuiltDbDownloader
+import pl.poznan.pyrtransit.data.local.PreferencesRepository
+import pl.poznan.pyrtransit.data.location.AddressSearchProvider
+import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
+import pl.poznan.pyrtransit.data.location.PedestrianRouter
+import pl.poznan.pyrtransit.data.map.MapDownloader
+import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
+
+enum class OnboardingGtfsStage {
+    WAITING,
+    ALREADY_LOADED,
+    CHECKING_GITHUB,
+    DOWNLOADING_DIRECT,
+    FALLBACK_DIRECT,
+    BUILDING_GRAPH,
+    READY_OFFLINE,
+    CUSTOM
+}
+
+data class OnboardingUiState(
+    val mapDownloaded: Boolean = false,
+    val mapDownloading: Boolean = false,
+    val mapSkipped: Boolean = false,
+    val mapPercent: Int = 0,
+    val mapDownloadedMb: Double = 0.0,
+    val mapTotalMb: Double = 0.0,
+    val mapError: String? = null,
+    val mapErrorIsDefault: Boolean = false,
+
+    val gtfsReady: Boolean = false,
+    val gtfsSyncing: Boolean = false,
+    val gtfsProgress: Float = 0f,
+    val gtfsStageType: OnboardingGtfsStage = OnboardingGtfsStage.WAITING,
+    val gtfsStageCustom: String = "",
+    val gtfsRowsImported: Int = 0,
+    val gtfsError: String? = null,
+    val gtfsErrorIsDefault: Boolean = false
+) {
+    val canContinue: Boolean
+        get() = gtfsReady && (mapDownloaded || mapSkipped || !mapDownloading)
+}
+
+class OnboardingViewModel(
+    private val mapDownloader: MapDownloader,
+    private val prebuiltDbDownloader: PrebuiltDbDownloader,
+    private val gtfsImporter: GtfsImporter,
+    private val transitGraphRepository: TransitGraphRepository,
+    private val preferencesRepository: PreferencesRepository,
+    private val pedestrianRouter: PedestrianRouter,
+    private val offlineAddressDatabase: OfflineAddressDatabase,
+    private val addressSearchProvider: AddressSearchProvider
+) : ViewModel() {
+
+    private val _uiState = MutableStateFlow(OnboardingUiState())
+    val uiState: StateFlow<OnboardingUiState> = _uiState.asStateFlow()
+
+    private var mapJob: Job? = null
+    private var gtfsJob: Job? = null
+
+    init {
+        checkInitialStatus()
+    }
+
+    private fun checkInitialStatus() {
+        viewModelScope.launch {
+            val mapExists = mapDownloader.isMapDownloaded()
+            val dbHasData = transitGraphRepository.hasDatabaseData()
+            _uiState.update {
+                it.copy(
+                    mapDownloaded = mapExists,
+                    mapPercent = if (mapExists) 100 else 0,
+                    gtfsReady = dbHasData,
+                    gtfsProgress = if (dbHasData) 1f else 0f,
+                    gtfsStageType = if (dbHasData) OnboardingGtfsStage.ALREADY_LOADED else it.gtfsStageType
+                )
+            }
+            if (!mapExists) {
+                // Офлайн-карта скачивается сразу вместе с расписанием
+                startMapDownload()
+            }
+            if (!dbHasData) {
+                startGtfsSync(alsoDownloadMapIfMissing = false)
+            } else {
+                // Прогреваем граф и индекс остановок пока пользователь на экране ознакомления
+                viewModelScope.launch {
+                    transitGraphRepository.ensureLoadedForToday()
+                    transitGraphRepository.searchStopGroups("", limit = 1)
+                }
+            }
+        }
+    }
+
+    fun startMapDownload() {
+        if (mapJob?.isActive == true) return
+        mapJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    mapDownloading = true,
+                    mapSkipped = false,
+                    mapError = null,
+                    mapErrorIsDefault = false
+                )
+            }
+            mapDownloader.downloadMap()
+                .catch { e ->
+                    _uiState.update {
+                        it.copy(
+                            mapDownloading = false,
+                            mapError = e.localizedMessage,
+                            mapErrorIsDefault = e.localizedMessage.isNullOrBlank()
+                        )
+                    }
+                }
+                .collect { progress ->
+                    _uiState.update {
+                        it.copy(
+                            mapDownloading = !progress.isCompleted,
+                            mapDownloaded = progress.isCompleted,
+                            mapPercent = progress.percent,
+                            mapDownloadedMb = progress.downloadedMb,
+                            mapTotalMb = progress.totalMb,
+                            mapError = progress.errorMessage,
+                            mapErrorIsDefault = false
+                        )
+                    }
+                    if (progress.isCompleted) {
+                        viewModelScope.launch {
+                            mapDownloader.syncOfflineOsmPacksIfMissing(
+                                onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
+                                onAddressesUpdated = {
+                                    offlineAddressDatabase.reloadIfPresent()
+                                    addressSearchProvider.clearCache()
+                                }
+                            )
+                        }
+                        if (_uiState.value.gtfsReady) {
+                            preferencesRepository.setOnboardingCompleted(true)
+                        }
+                    }
+                }
+        }
+    }
+
+    fun skipMapForNow() {
+        mapJob?.cancel()
+        _uiState.update {
+            it.copy(
+                mapDownloading = false,
+                mapSkipped = true,
+                mapError = null
+            )
+        }
+    }
+
+    fun startGtfsSync(
+        alsoDownloadMapIfMissing: Boolean = true,
+        forceDownload: Boolean = false
+    ) {
+        if (alsoDownloadMapIfMissing &&
+            !_uiState.value.mapDownloaded &&
+            !_uiState.value.mapDownloading &&
+            !_uiState.value.mapSkipped
+        ) {
+            startMapDownload()
+        }
+        if (gtfsJob?.isActive == true) return
+        gtfsJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    gtfsSyncing = true,
+                    gtfsError = null,
+                    gtfsErrorIsDefault = false,
+                    gtfsProgress = 0.02f,
+                    gtfsStageType = if (AppConfig.isPrebuiltScheduleConfigured()) {
+                        OnboardingGtfsStage.CHECKING_GITHUB
+                    } else {
+                        OnboardingGtfsStage.DOWNLOADING_DIRECT
+                    },
+                    gtfsStageCustom = ""
+                )
+            }
+
+            var prebuiltSucceeded = false
+            var prebuiltError: String? = null
+            val hadExistingData = transitGraphRepository.hasDatabaseData()
+            if (AppConfig.isPrebuiltScheduleConfigured()) {
+                try {
+                    prebuiltDbDownloader.syncFromGitHubReleases(forceDownload = forceDownload).collect { progress ->
+                        _uiState.update {
+                            it.copy(
+                                gtfsProgress = progress.progress,
+                                gtfsStageType = OnboardingGtfsStage.CUSTOM,
+                                gtfsStageCustom = progress.stage,
+                                gtfsRowsImported = progress.rowsImported
+                            )
+                        }
+                        if (progress.isFinished) {
+                            prebuiltSucceeded = true
+                        }
+                    }
+                } catch (e: Exception) {
+                    prebuiltError = e.localizedMessage
+                    if (!hadExistingData) {
+                        _uiState.update {
+                            it.copy(
+                                gtfsStageType = OnboardingGtfsStage.FALLBACK_DIRECT,
+                                gtfsStageCustom = ""
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (prebuiltSucceeded) {
+                finalizeGraphReload(preferPrebuiltCache = true)
+                return@launch
+            }
+
+            // Если база с поездами уже есть, не перезаписываем её ZTM-only импортом при ошибке GitHub —
+            // показываем ошибку пользователю, чтобы он мог повторить загрузку без потери электричек
+            if (hadExistingData && AppConfig.isPrebuiltScheduleConfigured()) {
+                _uiState.update {
+                    it.copy(
+                        gtfsSyncing = false,
+                        gtfsReady = true,
+                        gtfsProgress = 1f,
+                        gtfsStageType = OnboardingGtfsStage.ALREADY_LOADED,
+                        gtfsStageCustom = "",
+                        gtfsError = prebuiltError,
+                        gtfsErrorIsDefault = prebuiltError.isNullOrBlank()
+                    )
+                }
+                return@launch
+            }
+
+            gtfsImporter.downloadAndImport()
+                .catch { e ->
+                    _uiState.update {
+                        it.copy(
+                            gtfsSyncing = false,
+                            gtfsError = e.localizedMessage,
+                            gtfsErrorIsDefault = e.localizedMessage.isNullOrBlank()
+                        )
+                    }
+                }
+                .collect { progress ->
+                    _uiState.update {
+                        it.copy(
+                            gtfsProgress = progress.progress,
+                            gtfsStageType = OnboardingGtfsStage.CUSTOM,
+                            gtfsStageCustom = progress.stage,
+                            gtfsRowsImported = progress.rowsImported
+                        )
+                    }
+                    if (progress.isFinished) {
+                        finalizeGraphReload(preferPrebuiltCache = false)
+                    }
+                }
+        }
+    }
+
+    private suspend fun finalizeGraphReload(preferPrebuiltCache: Boolean = false) {
+        _uiState.update {
+            it.copy(
+                gtfsStageType = OnboardingGtfsStage.BUILDING_GRAPH,
+                gtfsStageCustom = ""
+            )
+        }
+        transitGraphRepository.reloadForToday(preferDiskCache = preferPrebuiltCache)
+        if (_uiState.value.mapDownloaded || _uiState.value.mapSkipped) {
+            preferencesRepository.setOnboardingCompleted(true)
+        }
+        _uiState.update {
+            it.copy(
+                gtfsSyncing = false,
+                gtfsReady = true,
+                gtfsProgress = 1f,
+                gtfsStageType = OnboardingGtfsStage.READY_OFFLINE,
+                gtfsStageCustom = ""
+            )
+        }
+    }
+
+    fun markOnboardingDone(onDone: () -> Unit) {
+        viewModelScope.launch {
+            preferencesRepository.setOnboardingCompleted(true)
+            onDone()
+        }
+    }
+}
