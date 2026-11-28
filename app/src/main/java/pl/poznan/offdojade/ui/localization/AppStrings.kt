@@ -64,7 +64,9 @@ data class AppExtendedStrings(
     val resolvingAddressLabel: String,
     val mapUpdatedDateLabel: (String) -> String,
     val wifiOnlyAutoSyncNote: String,
-    val updateMapNowAction: String
+    val updateMapNowAction: String,
+    val frequentPlacesTitle: String,
+    val recentPlacesTitle: String
 )
 
 data class AppStrings(
@@ -384,6 +386,8 @@ data class AppStrings(
     val mapUpdatedDateLabel: (String) -> String get() = ext.mapUpdatedDateLabel
     val wifiOnlyAutoSyncNote: String get() = ext.wifiOnlyAutoSyncNote
     val updateMapNowAction: String get() = ext.updateMapNowAction
+    val frequentPlacesTitle: String get() = ext.frequentPlacesTitle
+    val recentPlacesTitle: String get() = ext.recentPlacesTitle
     fun ticketDurationLabel(ticketId: String, maxMinutes: Int): String = when (ticketId) {
         "t24h" -> ticket24hLabel
         else -> "$maxMinutes $minShort"
@@ -737,7 +741,9 @@ private val RussianStrings = AppStrings(
         resolvingAddressLabel = "Определение адреса...",
         mapUpdatedDateLabel = { d -> "Офлайн-карта обновлена: $d" },
         wifiOnlyAutoSyncNote = "Фоновые обновления расписания и карты выполняются строго по Wi-Fi.",
-        updateMapNowAction = "Обновить карту и данные"
+        updateMapNowAction = "Обновить карту и данные",
+        frequentPlacesTitle = "Частые места",
+        recentPlacesTitle = "Недавние места"
     )
 )
 
@@ -1051,7 +1057,9 @@ private val UkrainianStrings = AppStrings(
         resolvingAddressLabel = "Визначення адреси...",
         mapUpdatedDateLabel = { d -> "Офлайн-карту оновлено: $d" },
         wifiOnlyAutoSyncNote = "Фонові оновлення розкладу й карти виконуються лише через Wi-Fi.",
-        updateMapNowAction = "Оновити карту і дані"
+        updateMapNowAction = "Оновити карту і дані",
+        frequentPlacesTitle = "Часті місця",
+        recentPlacesTitle = "Недавні місця"
     )
 )
 
@@ -1365,7 +1373,9 @@ private val PolishStrings = AppStrings(
         resolvingAddressLabel = "Ustalanie adresu...",
         mapUpdatedDateLabel = { d -> "Mapa offline zaktualizowana: $d" },
         wifiOnlyAutoSyncNote = "Automatyczne aktualizacje rozkładu i mapy w tle działają wyłącznie przez Wi-Fi.",
-        updateMapNowAction = "Zaktualizuj mapę i dane"
+        updateMapNowAction = "Zaktualizuj mapę i dane",
+        frequentPlacesTitle = "Częste miejsca",
+        recentPlacesTitle = "Ostatnie miejsca"
     )
 )
 
@@ -1672,7 +1682,9 @@ private val EnglishStrings = AppStrings(
         resolvingAddressLabel = "Resolving address...",
         mapUpdatedDateLabel = { d -> "Offline map updated: $d" },
         wifiOnlyAutoSyncNote = "Background schedule and map auto-updates run over Wi-Fi only.",
-        updateMapNowAction = "Update map & data"
+        updateMapNowAction = "Update map & data",
+        frequentPlacesTitle = "Frequent places",
+        recentPlacesTitle = "Recent places"
     )
 )
 
@@ -1979,6 +1991,8 @@ private val GermanStrings = AppStrings(
         resolvingAddressLabel = "Adresse wird ermittelt...",
         mapUpdatedDateLabel = { d -> "Offline-Karte aktualisiert: $d" },
         wifiOnlyAutoSyncNote = "Automatische Hintergrund-Updates für Fahrplan und Karte laufen nur über WLAN.",
-        updateMapNowAction = "Karte & Daten aktualisieren"
+        updateMapNowAction = "Karte & Daten aktualisieren",
+        frequentPlacesTitle = "Häufige Orte",
+        recentPlacesTitle = "Letzte Orte"
     )
 )

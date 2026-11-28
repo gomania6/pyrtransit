@@ -24,6 +24,8 @@ import pl.poznan.offdojade.domain.model.TransportMode
 import pl.poznan.offdojade.domain.model.TripNotificationSettings
 import pl.poznan.offdojade.domain.model.TripSettings
 import pl.poznan.offdojade.domain.model.WalkingPace
+import java.time.LocalTime
+import java.time.ZoneId
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "offdojade_prefs")
 
@@ -84,6 +86,30 @@ data class TripHistoryEntry(
     val toLat: Double = 0.0,
     val toLon: Double = 0.0,
     val timestampMs: Long = 0L
+)
+
+@Serializable
+enum class RecentPlaceType {
+    STOP,
+    ADDRESS
+}
+
+@Serializable
+data class RecentPlace(
+    val id: String,
+    val type: RecentPlaceType,
+    val title: String,
+    val subtitle: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val stopId: String? = null,
+    val zones: List<String> = listOf("A"),
+    val platformCount: Int = 1,
+    val isPoi: Boolean = false,
+    val lastUsedTimestamp: Long = 0L,
+    val useCount: Int = 1,
+    val morningCount: Int = 0,
+    val eveningCount: Int = 0
 )
 
 @Serializable
@@ -158,6 +184,7 @@ class PreferencesRepository(private val context: Context) {
         // History
         val TRIP_HISTORY_JSON = stringPreferencesKey("trip_history_json")
         val RECENT_STOPS_JSON = stringPreferencesKey("recent_stops_json")
+        val RECENT_PLACES_JSON = stringPreferencesKey("recent_places_json")
     }
 
     val onboardingCompleted: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -242,6 +269,39 @@ class PreferencesRepository(private val context: Context) {
         runCatching { json.decodeFromString<List<RecentStopEntry>>(raw) }.getOrDefault(emptyList())
     }
 
+    /**
+     * Единый поток недавних мест (остановки + точные адреса) с автоматическим подхватом
+     * старого списка `recent_stops_json` для обратной совместимости.
+     */
+    val recentPlaces: Flow<List<RecentPlace>> = context.dataStore.data.map { prefs ->
+        val rawPlaces = prefs[Keys.RECENT_PLACES_JSON]
+        if (!rawPlaces.isNullOrBlank()) {
+            runCatching { json.decodeFromString<List<RecentPlace>>(rawPlaces) }
+                .getOrDefault(emptyList())
+                .sortedByDescending { it.lastUsedTimestamp }
+        } else {
+            val legacy = prefs[Keys.RECENT_STOPS_JSON]
+                ?.let { runCatching { json.decodeFromString<List<RecentStopEntry>>(it) }.getOrNull() }
+                .orEmpty()
+            val now = System.currentTimeMillis()
+            legacy.mapIndexed { idx, s ->
+                RecentPlace(
+                    id = "stop_${s.stopId}",
+                    type = RecentPlaceType.STOP,
+                    title = s.displayName,
+                    subtitle = s.zones.joinToString("/").ifEmpty { "A" },
+                    latitude = s.latitude,
+                    longitude = s.longitude,
+                    stopId = s.stopId,
+                    zones = s.zones,
+                    platformCount = s.platformCount,
+                    lastUsedTimestamp = now - idx * 60_000L,
+                    useCount = 1
+                )
+            }
+        }
+    }
+
     suspend fun addTripHistory(entry: TripHistoryEntry) {
         context.dataStore.edit { prefs ->
             val current = prefs[Keys.TRIP_HISTORY_JSON]
@@ -279,7 +339,97 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun clearRecentStops() {
-        context.dataStore.edit { it.remove(Keys.RECENT_STOPS_JSON) }
+        context.dataStore.edit {
+            it.remove(Keys.RECENT_STOPS_JSON)
+            it.remove(Keys.RECENT_PLACES_JSON)
+        }
+    }
+
+    suspend fun recordRecentPlace(
+        place: RecentPlace,
+        nowMs: Long = System.currentTimeMillis(),
+        hourOfDay: Int = LocalTime.now(ZoneId.of("Europe/Warsaw")).hour
+    ) {
+        val isMorning = hourOfDay in 6..10
+        val isEvening = hourOfDay in 15..21
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_PLACES_JSON]
+                ?.let { runCatching { json.decodeFromString<List<RecentPlace>>(it) }.getOrNull() }
+                ?: prefs[Keys.RECENT_STOPS_JSON]
+                    ?.let { runCatching { json.decodeFromString<List<RecentStopEntry>>(it) }.getOrNull() }
+                    ?.mapIndexed { idx, s ->
+                        RecentPlace(
+                            id = "stop_${s.stopId}",
+                            type = RecentPlaceType.STOP,
+                            title = s.displayName,
+                            subtitle = s.zones.joinToString("/").ifEmpty { "A" },
+                            latitude = s.latitude,
+                            longitude = s.longitude,
+                            stopId = s.stopId,
+                            zones = s.zones,
+                            platformCount = s.platformCount,
+                            lastUsedTimestamp = nowMs - (idx + 1) * 60_000L,
+                            useCount = 1
+                        )
+                    }
+                    .orEmpty()
+
+            val existing = current.firstOrNull { sameRecentPlace(it, place) }
+            val merged = if (existing != null) {
+                existing.copy(
+                    title = place.title.ifBlank { existing.title },
+                    subtitle = place.subtitle.ifBlank { existing.subtitle },
+                    latitude = if (place.latitude != 0.0) place.latitude else existing.latitude,
+                    longitude = if (place.longitude != 0.0) place.longitude else existing.longitude,
+                    stopId = place.stopId ?: existing.stopId,
+                    zones = if (place.zones.isNotEmpty()) place.zones else existing.zones,
+                    platformCount = maxOf(place.platformCount, existing.platformCount),
+                    isPoi = place.isPoi,
+                    lastUsedTimestamp = nowMs,
+                    useCount = existing.useCount + 1,
+                    morningCount = existing.morningCount + if (isMorning) 1 else 0,
+                    eveningCount = existing.eveningCount + if (isEvening) 1 else 0
+                )
+            } else {
+                place.copy(
+                    lastUsedTimestamp = nowMs,
+                    useCount = 1,
+                    morningCount = if (isMorning) 1 else 0,
+                    eveningCount = if (isEvening) 1 else 0
+                )
+            }
+
+            val updated = (listOf(merged) + current.filterNot { sameRecentPlace(it, merged) })
+                .sortedByDescending { it.lastUsedTimestamp }
+                .take(30)
+            prefs[Keys.RECENT_PLACES_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeRecentPlace(id: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.RECENT_PLACES_JSON]
+                ?.let { runCatching { json.decodeFromString<List<RecentPlace>>(it) }.getOrNull() }
+                .orEmpty()
+            val updated = current.filterNot { it.id == id }
+            prefs[Keys.RECENT_PLACES_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearRecentPlaces() {
+        clearRecentStops()
+    }
+
+    private fun sameRecentPlace(a: RecentPlace, b: RecentPlace): Boolean {
+        if (a.type != b.type) return false
+        return when (a.type) {
+            RecentPlaceType.STOP ->
+                (!a.stopId.isNullOrBlank() && a.stopId == b.stopId) ||
+                    a.title.trim().equals(b.title.trim(), ignoreCase = true)
+            RecentPlaceType.ADDRESS ->
+                a.title.trim().equals(b.title.trim(), ignoreCase = true) &&
+                    a.subtitle.trim().equals(b.subtitle.trim(), ignoreCase = true)
+        }
     }
 
     val appSettings: Flow<AppSettings> = context.dataStore.data.map { prefs ->

@@ -55,7 +55,7 @@ val appModule = module {
 
     viewModel { OnboardingViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { RouteResultsViewModel(get(), get(), get(), get(), get(), get()) }
+    viewModel { RouteResultsViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { RouteDetailsViewModel(get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get()) }
     viewModel { TimetablesViewModel(get(), get()) }

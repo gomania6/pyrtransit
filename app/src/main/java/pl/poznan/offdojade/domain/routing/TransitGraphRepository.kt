@@ -289,6 +289,13 @@ class TransitGraphRepository(
             }
         }
 
+    suspend fun getAllStopGroups(): List<StopGroup> =
+        cachedStopGroups?.takeIf { it.isNotEmpty() } ?: withContext(Dispatchers.IO) {
+            groupStopsByName(dao.getAllStops()).also { loaded ->
+                if (loaded.isNotEmpty()) cachedStopGroups = loaded
+            }
+        }
+
     /**
      * Поиск остановок с автоматическим объединением одинаковых по названию платформ в одну [StopGroup],
      * поддержкой польских диакритических знаков (`ó→o`, `ź/ż→z`, `ł→l`, `ą→a`, `ę→e`, `ś→s`, `ć→c`, `ń→n`)

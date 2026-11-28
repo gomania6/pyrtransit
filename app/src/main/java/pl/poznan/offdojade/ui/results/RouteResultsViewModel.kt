@@ -22,6 +22,7 @@ import pl.poznan.offdojade.data.local.PreferencesRepository
 import pl.poznan.offdojade.data.location.GpsReadiness
 import pl.poznan.offdojade.data.location.LocationProvider
 import pl.poznan.offdojade.data.location.PedestrianRouter
+import pl.poznan.offdojade.data.location.ReverseGeocoder
 import pl.poznan.offdojade.data.location.StrictLocationResult
 import pl.poznan.offdojade.data.realtime.LiveVehicle
 import pl.poznan.offdojade.data.realtime.RealtimeRepository
@@ -75,7 +76,8 @@ class RouteResultsViewModel(
     private val realtimeRepository: RealtimeRepository,
     private val locationProvider: LocationProvider,
     private val preferencesRepository: PreferencesRepository,
-    private val pedestrianRouter: PedestrianRouter
+    private val pedestrianRouter: PedestrianRouter,
+    private val reverseGeocoder: ReverseGeocoder
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(RouteResultsUiState())
@@ -118,6 +120,7 @@ class RouteResultsViewModel(
 
     private var cachedOriginLat: Double = AppConfig.POZNAN_CENTER_LAT
     private var cachedOriginLon: Double = AppConfig.POZNAN_CENTER_LON
+    private var hasResolvedGpsOrigin: Boolean = false
     private var currentTripSettings: TripSettings = TripSettings()
     private var activeRequest: RouteSearchRequest? = null
     private var loadedDayOffset: Int = 0
@@ -142,6 +145,68 @@ class RouteResultsViewModel(
 
     suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
 
+    /**
+     * Быстрый реверс маршрута («Откуда» ↔ «Куда») прямо на экране результатов.
+     * Поддерживает остановки, точные адреса и исходную GPS-позицию (через офлайн-геокодер).
+     */
+    fun swapOriginAndDestination() {
+        if (_uiState.value.isLoading) return
+        val currentReq = activeRequest ?: transitGraphRepository.activeSearchRequest.value ?: return
+        val currentFrom = currentReq.from
+
+        if (currentFrom != null) {
+            val swapped = currentReq.copy(
+                from = currentReq.to,
+                to = currentFrom
+            )
+            activeRequest = swapped
+            transitGraphRepository.setActiveSearchRequest(swapped)
+            searchActiveRequest(forceRefresh = true)
+            return
+        }
+
+        // Исходная точка была «Моё местоположение» (GPS) -> разворачиваем к текущим координатам пользователя
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    fromStopName = currentReq.to.displayName,
+                    isLoading = true,
+                    error = null
+                )
+            }
+            var originLat = cachedOriginLat
+            var originLon = cachedOriginLon
+            if (!hasResolvedGpsOrigin) {
+                when (val locRes = locationProvider.getStrictCurrentLocation()) {
+                    is StrictLocationResult.Success -> {
+                        originLat = locRes.location.latitude
+                        originLon = locRes.location.longitude
+                        cachedOriginLat = originLat
+                        cachedOriginLon = originLon
+                        hasResolvedGpsOrigin = true
+                    }
+                    else -> {
+                        _uiState.update { it.copy(isLoading = false) }
+                        return@launch
+                    }
+                }
+            }
+            val nearbyStops = runCatching { transitGraphRepository.getAllStopGroups() }.getOrDefault(emptyList())
+            val resolvedOrigin = reverseGeocoder.reverseGeocode(
+                lat = originLat,
+                lon = originLon,
+                nearbyStops = nearbyStops
+            )
+            val swapped = currentReq.copy(
+                from = currentReq.to,
+                to = RouteEndpoint.Address(resolvedOrigin)
+            )
+            activeRequest = swapped
+            transitGraphRepository.setActiveSearchRequest(swapped)
+            searchActiveRequest(forceRefresh = true)
+        }
+    }
+
     fun searchActiveRequest(forceRefresh: Boolean = false) {
         val request = transitGraphRepository.activeSearchRequest.value ?: activeRequest ?: return
         activeRequest = request
@@ -156,6 +221,7 @@ class RouteResultsViewModel(
                 if (cached != null && cached.request == request && cached.tripSettings == settings && cached.journeys.isNotEmpty()) {
                     cachedOriginLat = cached.originLat
                     cachedOriginLon = cached.originLon
+                    if (request.from == null) hasResolvedGpsOrigin = true
                     loadedDayOffset = cached.loadedDayOffset
                     maxDayOffset = cached.maxDayOffset
                     val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
@@ -229,6 +295,7 @@ class RouteResultsViewModel(
                         is StrictLocationResult.Success -> {
                             cachedOriginLat = locRes.location.latitude
                             cachedOriginLon = locRes.location.longitude
+                            hasResolvedGpsOrigin = true
                         }
                         StrictLocationResult.PermissionMissing -> {
                             _uiState.update {

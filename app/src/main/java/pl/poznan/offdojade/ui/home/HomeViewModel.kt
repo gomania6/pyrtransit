@@ -8,12 +8,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pl.poznan.offdojade.data.local.PreferencesRepository
 import pl.poznan.offdojade.data.local.QuickDestination
 import pl.poznan.offdojade.data.local.QuickDestinationSlot
+import pl.poznan.offdojade.data.local.RecentPlace
+import pl.poznan.offdojade.data.local.RecentPlaceType
 import pl.poznan.offdojade.data.local.RecentStopEntry
 import pl.poznan.offdojade.data.local.SavedPlace
 import pl.poznan.offdojade.data.local.TripHistoryEntry
@@ -36,6 +39,7 @@ import pl.poznan.offdojade.domain.model.StopGroup
 import pl.poznan.offdojade.domain.model.TimeQueryMode
 import pl.poznan.offdojade.domain.routing.RaptorData
 import pl.poznan.offdojade.domain.routing.RaptorEngine
+import pl.poznan.offdojade.domain.routing.RecentPlaceRanker
 import pl.poznan.offdojade.domain.routing.TransitGraphRepository
 import java.time.LocalTime
 import java.time.ZoneId
@@ -110,6 +114,17 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val recentStops: StateFlow<List<RecentStopEntry>> = preferencesRepository.recentStops
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val recentPlaces: StateFlow<List<RecentPlace>> = preferencesRepository.recentPlaces
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val frequentPlaces: StateFlow<List<RecentPlace>> = preferencesRepository.recentPlaces
+        .map { places ->
+            val nowMs = System.currentTimeMillis()
+            val hour = LocalTime.now(ZoneId.of("Europe/Warsaw")).hour
+            RecentPlaceRanker.rankFrequentPlaces(places, nowMs = nowMs, hourOfDay = hour, limit = 5)
+        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private var searchJob: Job? = null
@@ -293,6 +308,7 @@ class HomeViewModel(
     }
 
     fun selectFromAddress(address: AddressResult) {
+        recordRecentAddress(address)
         _uiState.update {
             it.copy(
                 fromEndpoint = RouteEndpoint.Address(address),
@@ -333,6 +349,7 @@ class HomeViewModel(
     }
 
     fun selectToAddress(address: AddressResult) {
+        recordRecentAddress(address)
         _uiState.update {
             it.copy(
                 toEndpoint = RouteEndpoint.Address(address),
@@ -476,19 +493,45 @@ class HomeViewModel(
     }
 
     fun clearRecentStops() {
-        viewModelScope.launch { preferencesRepository.clearRecentStops() }
+        viewModelScope.launch { preferencesRepository.clearRecentPlaces() }
+    }
+
+    fun removeRecentPlace(id: String) {
+        viewModelScope.launch { preferencesRepository.removeRecentPlace(id) }
     }
 
     private fun recordRecentStop(group: StopGroup) {
         viewModelScope.launch {
-            preferencesRepository.addRecentStop(
-                RecentStopEntry(
-                    stopId = group.primaryStopId,
-                    displayName = group.displayName,
-                    zones = group.zones,
-                    platformCount = group.platformCount,
+            preferencesRepository.recordRecentPlace(
+                RecentPlace(
+                    id = "stop_${group.primaryStopId}",
+                    type = RecentPlaceType.STOP,
+                    title = group.displayName,
+                    subtitle = group.zones.joinToString("/").ifEmpty { "A" },
                     latitude = group.latitude,
-                    longitude = group.longitude
+                    longitude = group.longitude,
+                    stopId = group.primaryStopId,
+                    zones = group.zones,
+                    platformCount = group.platformCount
+                )
+            )
+        }
+    }
+
+    private fun recordRecentAddress(address: AddressResult) {
+        if (address.displayName.isBlank()) return
+        viewModelScope.launch {
+            val safeKey = "${address.displayName.trim().lowercase()}_${address.subtitle.trim().lowercase()}"
+            preferencesRepository.recordRecentPlace(
+                RecentPlace(
+                    id = "addr_${safeKey.hashCode()}",
+                    type = RecentPlaceType.ADDRESS,
+                    title = address.displayName,
+                    subtitle = address.subtitle.ifBlank { "Poznań" },
+                    latitude = address.latitude,
+                    longitude = address.longitude,
+                    stopId = null,
+                    isPoi = address.isPoi
                 )
             )
         }
@@ -548,6 +591,10 @@ class HomeViewModel(
                 plannedTime = _uiState.value.plannedTime
             )
         )
+        when (target) {
+            is RouteEndpoint.Stop -> recordRecentStop(target.group)
+            is RouteEndpoint.Address -> recordRecentAddress(target.address)
+        }
         recordTripHistory(null, target)
         return true
     }

@@ -59,6 +59,7 @@ import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Directions
+import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -119,6 +120,8 @@ import pl.poznan.offdojade.config.AppConfig
 import pl.poznan.offdojade.data.location.GpsReadiness
 import pl.poznan.offdojade.data.local.QuickDestination
 import pl.poznan.offdojade.data.local.QuickDestinationSlot
+import pl.poznan.offdojade.data.local.RecentPlace
+import pl.poznan.offdojade.data.local.RecentPlaceType
 import pl.poznan.offdojade.data.local.RecentStopEntry
 import pl.poznan.offdojade.domain.model.AddressResult
 import pl.poznan.offdojade.domain.model.NearbyStopBoard
@@ -150,7 +153,8 @@ fun HomeScreen(
     val quickDestinations by viewModel.quickDestinations.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteStopIds.collectAsStateWithLifecycle()
     val tripHistory by viewModel.tripHistory.collectAsStateWithLifecycle()
-    val recentStops by viewModel.recentStops.collectAsStateWithLifecycle()
+    val recentPlaces by viewModel.recentPlaces.collectAsStateWithLifecycle()
+    val frequentPlaces by viewModel.frequentPlaces.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -690,19 +694,75 @@ fun HomeScreen(
                 }
             }
 
-            // История остановок в поиске (до ввода 2 букв)
+            // Частые места (Frecency) и единая история недавних мест (остановки + адреса) до ввода 2 букв
             val excludedOppositeName = when (state.activeField) {
                 ActiveStopField.FROM -> state.toEndpoint?.displayName?.trim()?.lowercase()
                 ActiveStopField.TO -> state.fromEndpoint?.displayName?.trim()?.lowercase()
                 null -> null
             }
-            val visibleRecentStops = if (excludedOppositeName != null) {
-                recentStops.filterNot { it.displayName.trim().lowercase() == excludedOppositeName }
+            val visibleFrequentPlaces = if (excludedOppositeName != null) {
+                frequentPlaces.filterNot { it.title.trim().lowercase() == excludedOppositeName }
             } else {
-                recentStops
+                frequentPlaces
             }
-            if (isSearchMode && activeQuery.trim().length < 2 && visibleRecentStops.isNotEmpty()) {
-                item {
+            val visibleRecentPlaces = if (excludedOppositeName != null) {
+                recentPlaces.filterNot { it.title.trim().lowercase() == excludedOppositeName }
+            } else {
+                recentPlaces
+            }
+
+            fun onPickRecentPlaceForActiveField(place: RecentPlace) {
+                focusManager.clearFocus()
+                when (place.type) {
+                    RecentPlaceType.STOP -> {
+                        val asGroup = StopGroup(
+                            displayName = place.title,
+                            primaryStopId = place.stopId ?: place.id,
+                            stopIds = listOf(place.stopId ?: place.id),
+                            zones = place.zones,
+                            platformCount = place.platformCount,
+                            latitude = place.latitude,
+                            longitude = place.longitude
+                        )
+                        when (state.activeField) {
+                            ActiveStopField.FROM -> viewModel.selectFromStop(asGroup)
+                            ActiveStopField.TO -> {
+                                if (viewModel.selectToStop(asGroup)) {
+                                    proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                        viewModel.prepareRouteSearch(RouteEndpoint.Stop(asGroup))
+                                        onOpenRouteResults()
+                                    }
+                                }
+                            }
+                            null -> Unit
+                        }
+                    }
+                    RecentPlaceType.ADDRESS -> {
+                        val asAddress = AddressResult(
+                            id = place.id,
+                            displayName = place.title,
+                            subtitle = place.subtitle.ifBlank { "Poznań" },
+                            latitude = place.latitude,
+                            longitude = place.longitude,
+                            isPoi = place.isPoi
+                        )
+                        when (state.activeField) {
+                            ActiveStopField.FROM -> viewModel.selectFromAddress(asAddress)
+                            ActiveStopField.TO -> {
+                                viewModel.selectToAddress(asAddress)
+                                proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                    viewModel.prepareRouteSearch(RouteEndpoint.Address(asAddress))
+                                    onOpenRouteResults()
+                                }
+                            }
+                            null -> Unit
+                        }
+                    }
+                }
+            }
+
+            if (isSearchMode && activeQuery.trim().length < 2 && visibleFrequentPlaces.isNotEmpty()) {
+                item(key = "frequent_places_search_card") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -712,49 +772,90 @@ fun HomeScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 2.dp),
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = s.frequentPlacesTitle,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.tertiary
+                                )
+                            }
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 14.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant
+                            )
+                            visibleFrequentPlaces.forEachIndexed { idx, place ->
+                                RecentPlaceSearchRow(
+                                    place = place,
+                                    isFrequentBadge = true,
+                                    onClick = { onPickRecentPlaceForActiveField(place) },
+                                    onDelete = null
+                                )
+                                if (idx < visibleFrequentPlaces.lastIndex) {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isSearchMode && activeQuery.trim().length < 2 && visibleRecentPlaces.isNotEmpty()) {
+                item(key = "recent_places_search_card") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 2.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = s.recentStopsTitle,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.History,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = s.recentPlacesTitle,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                                 TextButton(onClick = viewModel::clearRecentStops) {
                                     Text(s.clearHistory)
                                 }
                             }
-                            visibleRecentStops.forEachIndexed { idx, recent ->
-                                val asGroup = StopGroup(
-                                    displayName = recent.displayName,
-                                    primaryStopId = recent.stopId,
-                                    stopIds = listOf(recent.stopId),
-                                    zones = recent.zones,
-                                    platformCount = recent.platformCount,
-                                    latitude = recent.latitude,
-                                    longitude = recent.longitude
+                            visibleRecentPlaces.take(10).forEachIndexed { idx, place ->
+                                RecentPlaceSearchRow(
+                                    place = place,
+                                    isFrequentBadge = false,
+                                    onClick = { onPickRecentPlaceForActiveField(place) },
+                                    onDelete = { viewModel.removeRecentPlace(place.id) }
                                 )
-                                RecentStopSearchRow(
-                                    entry = recent,
-                                    onClick = {
-                                        focusManager.clearFocus()
-                                        when (state.activeField) {
-                                            ActiveStopField.FROM -> viewModel.selectFromStop(asGroup)
-                                            ActiveStopField.TO -> {
-                                                if (viewModel.selectToStop(asGroup)) {
-                                                    proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
-                                                        viewModel.prepareRouteSearch(RouteEndpoint.Stop(asGroup))
-                                                        onOpenRouteResults()
-                                                    }
-                                                }
-                                            }
-                                            null -> Unit
-                                        }
-                                    }
-                                )
-                                if (idx < visibleRecentStops.lastIndex) {
+                                if (idx < visibleRecentPlaces.take(10).lastIndex) {
                                     HorizontalDivider(
                                         modifier = Modifier.padding(horizontal = 14.dp),
                                         color = MaterialTheme.colorScheme.outlineVariant
@@ -896,6 +997,88 @@ fun HomeScreen(
                                     onClick = { launchQuickRouteWithGps(dest) },
                                     onLongClick = { viewModel.openQuickDestinationEditor(dest.slot) }
                                 )
+                            }
+                        }
+                    }
+                }
+
+                // 1б. Умные рекомендации «Частые места» (Frecency) на главном экране — запуск в одно касание
+                if (frequentPlaces.isNotEmpty()) {
+                    item(key = "home_frequent_places") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Star,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.tertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = s.frequentPlacesTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Column {
+                                    frequentPlaces.forEachIndexed { idx, place ->
+                                        RecentPlaceSearchRow(
+                                            place = place,
+                                            isFrequentBadge = true,
+                                            onClick = {
+                                                val targetEndpoint = when (place.type) {
+                                                    RecentPlaceType.STOP -> RouteEndpoint.Stop(
+                                                        StopGroup(
+                                                            displayName = place.title,
+                                                            primaryStopId = place.stopId ?: place.id,
+                                                            stopIds = listOf(place.stopId ?: place.id),
+                                                            zones = place.zones,
+                                                            platformCount = place.platformCount,
+                                                            latitude = place.latitude,
+                                                            longitude = place.longitude
+                                                        )
+                                                    )
+                                                    RecentPlaceType.ADDRESS -> RouteEndpoint.Address(
+                                                        AddressResult(
+                                                            id = place.id,
+                                                            displayName = place.title,
+                                                            subtitle = place.subtitle.ifBlank { "Poznań" },
+                                                            latitude = place.latitude,
+                                                            longitude = place.longitude,
+                                                            isPoi = place.isPoi
+                                                        )
+                                                    )
+                                                }
+                                                proceedWithGpsCheck(needsGps = true) {
+                                                    scope.launch {
+                                                        val ok = viewModel.prepareQuickRouteToEndpointFromGps(targetEndpoint)
+                                                        if (ok) {
+                                                            onOpenRouteResults()
+                                                        } else {
+                                                            gpsDialogReadiness = viewModel.checkGpsReadiness().let {
+                                                                if (it == GpsReadiness.Ready) GpsReadiness.Disabled else it
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            onDelete = null
+                                        )
+                                        if (idx < frequentPlaces.lastIndex) {
+                                            HorizontalDivider(
+                                                modifier = Modifier.padding(horizontal = 14.dp),
+                                                color = MaterialTheme.colorScheme.outlineVariant
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1629,37 +1812,85 @@ private fun WheelPickerColumn(
 }
 
 @Composable
-private fun RecentStopSearchRow(
-    entry: RecentStopEntry,
-    onClick: () -> Unit
+private fun RecentPlaceSearchRow(
+    place: RecentPlace,
+    isFrequentBadge: Boolean,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)?
 ) {
     val s = LocalStrings.current
+    val isAddress = place.type == RecentPlaceType.ADDRESS
+    val leadingIcon = when {
+        isAddress && place.isPoi -> Icons.Default.Place
+        isAddress -> Icons.Default.Home
+        else -> Icons.Default.DirectionsBus
+    }
+    val iconTint = if (isAddress) {
+        MaterialTheme.colorScheme.tertiary
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+    val subtitleText = if (isAddress) {
+        place.subtitle.ifBlank { "Poznań" }
+    } else {
+        val zonesText = "${s.zonePrefix} ${place.zones.joinToString("/").ifEmpty { "A" }}"
+        val platformSuffix = if (place.platformCount > 1) s.mergedPlatformsSuffix(place.platformCount) else ""
+        "$zonesText$platformSuffix"
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(
+                start = 14.dp,
+                end = if (onDelete != null) 4.dp else 14.dp,
+                top = 10.dp,
+                bottom = 10.dp
+            ),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
-            imageVector = Icons.Default.History,
+            imageVector = leadingIcon,
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = iconTint,
             modifier = Modifier.size(20.dp)
         )
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = entry.displayName,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium
+                text = place.title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-            val zonesText = "${s.zonePrefix} ${entry.zones.joinToString("/").ifEmpty { "A" }}"
-            val platformSuffix = if (entry.platformCount > 1) s.mergedPlatformsSuffix(entry.platformCount) else ""
             Text(
-                text = "$zonesText$platformSuffix",
+                text = subtitleText,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (onDelete != null) {
+            IconButton(
+                onClick = onDelete,
+                modifier = Modifier.size(34.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = s.close,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        } else if (isFrequentBadge) {
+            Icon(
+                imageVector = Icons.Default.History,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.size(16.dp)
             )
         }
     }
