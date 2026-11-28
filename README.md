@@ -1,85 +1,110 @@
-# PyrTransit — Offline-First Transit Navigator for ZTM Poznań
+<div align="center">
+  <img src="icon/pyricon.png" alt="PyrTransit Logo" width="110" height="110" />
 
-**PyrTransit** is a fast, local-first Android public transit navigator for **ZTM Poznań** (trams, city buses, suburban buses, night lines, and regional trains **Koleje Wielkopolskie / Polregio** across tariff zones **A, B, C, D**).
+  <h1>PyrTransit</h1>
 
-Built with **Kotlin 2.0**, **Jetpack Compose (Material 3)** with an adaptive high-contrast light/dark palette (**emerald `#15803D`/`#34D399`**, **amber `#D97706`/`#FBBF24`**, and **sky blue `#0284C7`/`#38BDF8`**), an in-memory 3-criteria **Range-RAPTOR** routing engine, **MapLibre Native** with offline **PMTiles** vector maps, and **GTFS-RT** real-time tracking.
+  <p><strong>Szybka nawigacja komunikacji miejskiej ZTM Poznań w trybie offline-first — z silnikiem Range-RAPTOR, mapami wektorowymi i śledzeniem GTFS-RT.</strong></p>
 
----
+  <p>
+    <img src="https://img.shields.io/badge/API-26%2B-15803D?style=flat-square&logo=android&logoColor=white" alt="Min SDK 26+" />
+    <img src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0.21" />
+    <a href="https://github.com/gomania6/pyrtransit/releases/latest">
+      <img src="https://img.shields.io/github/v/release/gomania6/pyrtransit?style=flat-square&color=0284C7&label=Release" alt="Latest Release" />
+    </a>
+    <a href="LICENSE">
+      <img src="https://img.shields.io/badge/License-MIT-D97706?style=flat-square" alt="License MIT" />
+    </a>
+  </p>
 
-## Features
-
-- **Instant Offline Routing (3-Criteria Pareto Range-RAPTOR)**
-  - Flat primitive array (`IntArray`) in-memory RAPTOR engine (~1–20 ms per query) with prebuilt binary graph bundles (`raptor_graphs.bundle.gz`) and cold-start pre-warming.
-  - 3-criteria Pareto optimality **(arrival time + transfer count + total walking time)** preserves convenient hub transfers (e.g., *Górczyn PKM*, *Rondo Kaponiera*) without dropping lower-walk alternatives.
-  - 45-minute **Range-RAPTOR** departure window (`[T, T + 45 min]`) finds the full grid of hub connections in a single search.
-  - Strict GPS check on *"My location"* searches with system location resolution (`SettingsClient` / `ResolvableApiException`) and manual stop input fallback (no silent fallback to *Rondo Kaponiera*).
-  - Flexible trip planning: **Now**, **Depart at**, **Arrive by**, arbitrary future dates, and swipe-up/down pagination.
-
-- **Real-Time Tracking & Smart Trip Alerts (GTFS-RT)**
-  - Live `trip_updates.pb` and `vehicle_positions.pb` polling via Square Wire protobufs with `ETag` / `Last-Modified` (`304 Not Modified`) caching, GZIP compression, and `repeatOnLifecycle(STARTED)` battery protection.
-  - Stop-level `StopTimeUpdate` delay matching (`stop_id` / `stop_sequence`), `predictedDepartureTime`-based countdowns, freshness timer reset, and GPS **Spatial / Sequence Lock** preventing false *"Departed"* status while a vehicle is still approaching.
-  - **Trip Companion (`TripTrackingService` & `TripNotificationManager`)**:
-    - Ongoing active trip notification (`IMPORTANCE_LOW`) with line, direction, remaining stops, progress bar, and **Finish** action.
-    - One-shot Heads-Up exit alert (`IMPORTANCE_HIGH`) with double vibration (`0, 300, 150, 300 ms`) firing 1 or 2 stops before (or `< 400 m` from) a transfer or destination.
-    - Full **smartwatch compatibility** (Wear OS, Mi Band, Zepp, Garmin) using standard `NotificationCompat.Builder`, `CATEGORY_NAVIGATION`, `VISIBILITY_PUBLIC`, and configurable mirroring in Settings.
-    - Adaptive GPS polling (`PRIORITY_BALANCED_POWER_ACCURACY` every 12–15 s when `> 1.5 km` away; `PRIORITY_HIGH_ACCURACY` every 3–5 s on the final stretch).
-
-- **Offline Vector Maps (MapLibre + PMTiles)**
-  - Full Poznań & agglomeration offline map (`poznan.pmtiles`, Protomaps v4) with automatic **Light & AMOLED Dark** themes, dynamic 60/30 FPS capping, and zoom-simplified vector layers for low GPU/battery impact.
-  - Live map tab showing all active ZTM trams and buses, route overlays, and interactive stop timetables (`List | Map`).
-
-- **ZTM Poznań Tariff Calculator**
-  - Automatic comparison of **PEKA tPortmonetka** (including `≤ 20 min` transfer continuation rules) vs **time-based tickets** (15 / 45 / 90 min, 24h) for both **Normalny** and **Ulgowy** fares across zones **A / B / C / D**.
-
-- **5-Language Interface**
-  - Built-in support for **Polish (PL)**, **English (EN)**, **Russian (RU)**, **Ukrainian (UK)**, and **German (DE)**.
+  <p>
+    <a href="https://github.com/gomania6/pyrtransit/releases/latest">
+      <img src="https://img.shields.io/badge/Pobierz%20APK-GitHub%20Releases-15803D?style=for-the-badge&logo=android&logoColor=white" alt="Pobierz APK z GitHub Releases" />
+    </a>
+  </p>
+</div>
 
 ---
 
-## Automated Schedule & Map Releases
+## Zrzuty ekranu
 
-GitHub Actions automatically checks ZTM Poznań daily, writes a Markdown summary report to `$GITHUB_STEP_SUMMARY`, supports manual `force_rebuild`, commits `version.json` on updates, and includes `keepalive-workflow` protection against the 60-day cron inactivity timeout:
-
-- Schedule metadata: `https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/version.json`
-- Prebuilt Room v4 SQLite DB (gzipped): `https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/poznan_schedule.db.gz`
-- Prebuilt 7-day RAPTOR binary graph bundle: `https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/raptor_graphs.bundle.gz`
-- Offline vector map (Protomaps v4 PMTiles): `https://github.com/gomania6/pyrtransit/releases/download/map-v1/poznan.pmtiles`
-
-Workflows:
-- [`.github/workflows/update-ztm-schedule.yml`](.github/workflows/update-ztm-schedule.yml) — nightly GTFS fetch, SHA-256 change detection, SQLite + RAPTOR bundle build (`scripts/build_gtfs_db.py`), GitHub Release upload, and keepalive.
-- [`.github/workflows/build-poznan-map.yml`](.github/workflows/build-poznan-map.yml) — Poznań & agglomeration PMTiles vector map extractor.
+<p align="center">
+  <img src="docs/screenshots/screen1.png" alt="Wyszukiwanie połączeń" width="23%" />
+  <img src="docs/screenshots/screen2.png" alt="Mapa offline i pojazdy na żywo" width="23%" />
+  <img src="docs/screenshots/screen3.png" alt="Szczegóły trasy i kalkulator PEKA" width="23%" />
+  <img src="docs/screenshots/screen4.png" alt="Asystent podróży i alerty" width="23%" />
+</p>
 
 ---
 
-## Building Locally
+## Kluczowe funkcje
 
-### Requirements
-- **JDK 21**
-- **Android SDK** (`compileSdk 35`, `minSdk 26`)
-
-### Commands
-
-```bash
-# Run unit tests
-./gradlew testDebugUnitTest
-
-# Build optimized release APK (R8 minification + resource shrinking)
-./gradlew assembleRelease
-```
-
-The release APK is generated at `app/build/outputs/apk/release/app-release.apk`.
+* **Błyskawiczne wyznaczanie tras offline (Range-RAPTOR):** własny silnik oparty na płaskich tablicach `IntArray` w pamięci RAM (~1–20 ms na zapytanie) z prekompilowanym grafem binarnym (`raptor_graphs.bundle.gz`) i 3-kryterialną optymalizacją Pareto (*czas dotarcia + liczba przesiadek + łączny czas dojścia*).
+* **Pełna siatka połączeń aglomeracji:** obsługa tramwajów, autobusów dziennych, nocnych i podmiejskich **ZTM Poznań** oraz pociągów **Kolei Wielkopolskich / Polregio** w strefach taryfowych **A, B, C i D**.
+* **Śledzenie na żywo (GTFS-RT):** odświeżanie `trip_updates.pb` oraz `vehicle_positions.pb` przez Square Wire Protobuf z obsługą `ETag`/`304 Not Modified`, kompresją GZIP, ochroną baterii (`repeatOnLifecycle(STARTED)`) oraz blokadą przestrzenną GPS zapobiegającą przedwczesnemu statusowi *„Odjechał”*.
+* **Asystent podróży i alerty wysiadania:** stałe powiadomienie z postępem trasy, jednorazowy alert *Heads-Up* z podwójną wibracją (1–2 przystanki lub `< 400 m` przed przesiadką/celem), adaptacyjne próbkowanie GPS oraz pełne wsparcie dla smartwatchy (**Wear OS, Garmin, Mi Band, Zepp**).
+* **Mapy wektorowe offline (MapLibre + PMTiles):** mapa Poznania i okolic (`poznan.pmtiles`, Protomaps v4) z motywem jasnym oraz **AMOLED Dark**, dynamicznym limitem 60/30 FPS, podglądem pojazdów na żywo i interaktywnymi tabliczkami przystankowymi.
+* **Kalkulator taryfy ZTM Poznań:** automatyczne porównanie kosztów **PEKA tPortmonetka** (z uwzględnieniem zasad przesiadek `≤ 20 min`) oraz biletów czasowych (15 / 45 / 90 min, 24h) dla taryfy **Normalnej** i **Ulgowej**.
+* **Interfejs w 5 językach:** natywne wsparcie dla języka polskiego (**PL**), angielskiego (**EN**), ukraińskiego (**UK**), rosyjskiego (**RU**) i niemieckiego (**DE**).
 
 ---
 
-## Data Sources, Licenses & Attribution
+## Architektura i stos technologiczny
 
-- **Schedules & real-time transit data:** **ZTM Poznań (Otwarte Dane)** (`ztm.poznan.pl`), **Koleje Wielkopolskie**, and **Polregio** (via aggregator **mkuran.pl**).
-- **Maps & geodata:** **© OpenStreetMap contributors (ODbL)**, **Protomaps** (PMTiles), and **MapLibre** (MapLibre Native).
-- **Walking geometry & geocoding:** **OSRM** / **Photon** / **Nominatim**.
-- **Application License:** [MIT License](LICENSE).
+Projekt wykorzystuje architekturę **Clean Architecture (`data` / `domain` / `ui`)** połączoną z wzorcem **MVVM** i reaktywnym przepływem danych:
 
-### Disclaimer / Дисклеймер
+* **UI i motyw:** Jetpack Compose (BOM `2024.10.01`), Material 3, Navigation Compose, adaptacyjna paleta o wysokim kontraście (Light / AMOLED Dark).
+* **Asynchroniczność i DI:** Kotlin Coroutines & Flow, Koin `4.0` (`koin-android`, `koin-androidx-compose`, `koin-androidx-workmanager`).
+* **Dane lokalne i praca w tle:** Room `2.6` (KSP), DataStore Preferences, WorkManager `2.10`.
+* **Sieć i dane czasu rzeczywistego:** OkHttp 4, Square Wire `5.1` (GTFS-RT Protobuf), `kotlinx.serialization`, Google Play Services Location.
+* **Mapy:** MapLibre Native Android SDK `11.13` + offline PMTiles (Protomaps v4).
+* **Automatyzacja (CI/CD):** GitHub Actions codziennie pobiera rozkłady ZTM Poznań, wykrywa zmiany przez SHA-256 i publikuje gotowe paczki SQLite + grafy RAPTOR (`schedule-latest`) oraz ekstrakt mapy (`map-v1`) w sekcji GitHub Releases.
 
-> **PyrTransit — независимый некоммерческий проект с открытым исходным кодом, не связанный с ZTM Poznań или какой-либо другой компанией.**
->
-> *PyrTransit is an independent, non-commercial open-source project not affiliated with ZTM Poznań or any other company.*
+---
+
+## Budowanie projektu lokalnie
+
+Projekt **nie wymaga żadnych kluczy API ani plików Firebase** — kompiluje się od razu po sklonowaniu.
+
+### Wymagania
+* **JDK 21** (kompilacja JVM target 17)
+* **Android SDK** (`compileSdk 35`, `minSdk 26`)
+* **Android Studio** Ladybug lub nowsze (opcjonalnie)
+
+### Krok po kroku
+
+1. **Sklonuj repozytorium:**
+   ```bash
+   git clone https://github.com/gomania6/pyrtransit.git
+   cd pyrtransit
+   ```
+
+2. **(Opcjonalnie) Skonfiguruj podpis wersji Release:**
+   Jeśli chcesz podpisać paczkę własnym kluczem, utwórz plik `keystore.properties` w katalogu głównym projektu (w przeciwnym razie Gradle użyje klucza debug):
+   ```properties
+   storeFile=pyrtransit-release.jks
+   storePassword=TWOJE_HASLO_KEYSTORE
+   keyAlias=TWOJ_ALIAS
+   keyPassword=TWOJE_HASLO_KLUCZA
+   ```
+
+3. **Uruchom testy jednostkowe:**
+   ```bash
+   ./gradlew testDebugUnitTest
+   ```
+
+4. **Zbuduj zoptymalizowany plik APK (R8 + shrinkResources):**
+   ```bash
+   ./gradlew assembleRelease
+   ```
+   Gotowy plik APK znajdziesz w ścieżce: `app/build/outputs/apk/release/app-release.apk`.
+
+---
+
+## Źródła danych i licencja
+
+* **Rozkłady jazdy i dane na żywo:** ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie oraz Polregio (za pośrednictwem agregatora `mkuran.pl`).
+* **Mapy i geodane:** © OpenStreetMap contributors (ODbL), Protomaps (PMTiles), MapLibre Native.
+* **Geometria piesza i geokodowanie:** OSRM, Photon, Nominatim.
+* **Licencja aplikacji:** udostępniana na licencji [MIT](LICENSE).
+
+> **Zastrzeżenie:** PyrTransit jest niezależnym, niekomercyjnym projektem open-source i nie jest powiązany z ZTM Poznań ani żadnym innym przewoźnikiem.
