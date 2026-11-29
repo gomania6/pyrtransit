@@ -16,6 +16,12 @@ import java.io.IOException
  */
 class DatabaseHolder(private val context: Context) {
 
+    val appContext: Context get() = context
+
+    fun getRaptorBinFile(): File = File(context.filesDir, AppConfig.LOCAL_RAPTOR_BIN_FILENAME)
+
+    fun getUiMetaDbFile(): File = File(context.filesDir, AppConfig.LOCAL_UI_META_FILENAME)
+
     private val lock = Any()
 
     @Volatile

@@ -77,20 +77,34 @@ object AppConfig {
     const val SCHEDULE_VERSION_URL =
         "https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/version.json"
 
-    /** Сжатая готовая SQLite-база расписаний с индексами и пешими пересадками. */
+    /** Сжатый бинарный граф RAPTOR (формат CSR `PYRT` v1 для `mmap`). */
+    const val SCHEDULE_RAPTOR_BIN_GZ_URL =
+        "https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/raptor_engine.bin.gz"
+
+    /** Сжатая лёгкая UI SQLite-база (`stops_ui`, `stops_fts`, `routes_ui`, `shapes_ui`). */
+    const val SCHEDULE_UI_META_GZ_URL =
+        "https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/ui_meta.db.gz"
+
+    /** Локальное имя бинарного графа RAPTOR в `context.filesDir`. */
+    const val LOCAL_RAPTOR_BIN_FILENAME = "raptor_engine.bin"
+
+    /** Локальное имя лёгкой UI SQLite-базы в `context.filesDir`. */
+    const val LOCAL_UI_META_FILENAME = "ui_meta.db"
+
+    /** Сжатая готовая SQLite-база расписаний (legacy fallback). */
     const val SCHEDULE_DB_GZ_URL =
         "https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/poznan_schedule.db.gz"
 
-    /** Предсобранный бинарный бандл готовых графов RAPTOR на ближайшие 7 дней (~1.5–2.5 МБ). */
+    /** Предсобранный бинарный бандл готовых графов RAPTOR (legacy fallback). */
     const val SCHEDULE_RAPTOR_BUNDLE_URL =
         "https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/raptor_graphs.bundle.gz"
 
-    /** Имя локального файла базы Room */
+    /** Имя локального файла базы Room (legacy) */
     const val DATABASE_NAME = "ztm_poznan_gtfs.db"
 
     /** Проверяет, подставил ли пользователь свой репозиторий вместо плейсхолдера USER/REPO */
     fun isPrebuiltScheduleConfigured(): Boolean =
-        !SCHEDULE_VERSION_URL.contains("/USER/REPO/") && !SCHEDULE_DB_GZ_URL.contains("/USER/REPO/")
+        !SCHEDULE_VERSION_URL.contains("/USER/REPO/") && !SCHEDULE_RAPTOR_BIN_GZ_URL.contains("/USER/REPO/")
 
     // -------------------------------------------------------------------------
     // Параметры движка маршрутизации и синхронизации

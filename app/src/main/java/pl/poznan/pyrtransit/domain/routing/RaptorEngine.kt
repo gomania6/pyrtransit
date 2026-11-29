@@ -55,7 +55,7 @@ class RaptorEngine(
      * до целевой остановки [targetStopId] (автоматически учитывает все платформы с тем же названием).
      */
     fun searchFromCoordinates(
-        data: RaptorData,
+        data: RaptorSchedule,
         originLat: Double,
         originLon: Double,
         targetStopId: String,
@@ -76,7 +76,7 @@ class RaptorEngine(
 
         val effectiveMaxTransfers = minOf(maxTransfers, tripSettings.effectiveMaxTransfers)
         val scratch = RaptorScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1, PARETO_BAG_CAPACITY)
-        val tripDelayByIdx = buildTripDelayArray(data, tripDelays)
+        val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         return searchDiverseAtTime(
             data = data,
             query = resolved,
@@ -94,7 +94,7 @@ class RaptorEngine(
      * Автоматически объединяет все платформы с одинаковым названием как для старта, так и для финиша.
      */
     fun searchFromStop(
-        data: RaptorData,
+        data: RaptorSchedule,
         originStopId: String,
         targetStopId: String,
         departureTimeSec: Int,
@@ -112,7 +112,7 @@ class RaptorEngine(
 
         val effectiveMaxTransfers = minOf(maxTransfers, tripSettings.effectiveMaxTransfers)
         val scratch = RaptorScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1, PARETO_BAG_CAPACITY)
-        val tripDelayByIdx = buildTripDelayArray(data, tripDelays)
+        val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         return searchDiverseAtTime(
             data = data,
             query = resolved,
@@ -130,7 +130,7 @@ class RaptorEngine(
      * для старта и финиша (используется при выборе адреса или точки на карте через граф OSM).
      */
     fun searchFromMultiSource(
-        data: RaptorData,
+        data: RaptorSchedule,
         originStops: List<Pair<String, Int>>,
         targetStops: List<Pair<String, Int>>,
         departureTimeSec: Int,
@@ -184,7 +184,7 @@ class RaptorEngine(
         )
         val effectiveMaxTransfers = minOf(maxTransfers, tripSettings.effectiveMaxTransfers)
         val scratch = RaptorScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1, PARETO_BAG_CAPACITY)
-        val tripDelayByIdx = buildTripDelayArray(data, tripDelays)
+        val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         return searchDiverseAtTime(
             data = data,
             query = query,
@@ -202,7 +202,7 @@ class RaptorEngine(
      * включая альтернативные виды доезда (например, прямой автобус и короткий трамвай с пересадкой).
      */
     fun searchUpcomingJourneys(
-        data: RaptorData,
+        data: RaptorSchedule,
         originStopId: String?,
         originLat: Double,
         originLon: Double,
@@ -238,7 +238,7 @@ class RaptorEngine(
             tripSettings.effectiveMaxTransfers
         }
         val scratch = RaptorScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1, PARETO_BAG_CAPACITY)
-        val tripDelayByIdx = buildTripDelayArray(data, tripDelays)
+        val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
 
         val collectedByRouteKey = LinkedHashMap<String, TransitJourney>()
         val seenTripSignatures = HashSet<String>()
@@ -394,7 +394,7 @@ class RaptorEngine(
      * Возвращает до [limit] маршрутов, отсортированных хронологически (от более ранних к более поздним).
      */
     fun searchEarlierJourneys(
-        data: RaptorData,
+        data: RaptorSchedule,
         originStopId: String?,
         originLat: Double,
         originLon: Double,
@@ -427,7 +427,7 @@ class RaptorEngine(
 
         val effectiveMaxTransfers = tripSettings.effectiveMaxTransfers
         val scratch = RaptorScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1, PARETO_BAG_CAPACITY)
-        val tripDelayByIdx = buildTripDelayArray(data, tripDelays)
+        val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         val existingIds = existingJourneys.mapTo(HashSet(existingJourneys.size * 2)) { it.id }
         val maxTransferWaitSec = if (isEvening) {
             GeneralizedCostRanker.NIGHT_MAX_TRANSFER_WAIT_SEC
@@ -495,7 +495,7 @@ class RaptorEngine(
      * отсортированных хронологически.
      */
     fun searchArrivingByJourneys(
-        data: RaptorData,
+        data: RaptorSchedule,
         originStopId: String?,
         originLat: Double,
         originLon: Double,
@@ -526,7 +526,7 @@ class RaptorEngine(
 
         val effectiveMaxTransfers = tripSettings.effectiveMaxTransfers
         val scratch = RaptorScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1, PARETO_BAG_CAPACITY)
-        val tripDelayByIdx = buildTripDelayArray(data, tripDelays)
+        val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         val collected = LinkedHashMap<String, TransitJourney>()
         val seenTripSignatures = HashSet<String>()
         val minSearchTime = (arriveByTimeSec - EARLIER_SEARCH_HORIZON_SEC).coerceAtLeast(0)
@@ -571,7 +571,7 @@ class RaptorEngine(
      * отсеивая неразумные объезды через весь город.
      */
     private fun searchDiverseAtTime(
-        data: RaptorData,
+        data: RaptorSchedule,
         query: ResolvedQuery,
         departureTimeSec: Int,
         tripDelays: Map<String, Int>,
@@ -1093,7 +1093,7 @@ class RaptorEngine(
     ): List<TransitJourney> = GeneralizedCostRanker.pruneStrictlyDominated(journeys, settings)
 
     private fun findNearbyAccesses(
-        data: RaptorData,
+        data: RaptorSchedule,
         lat: Double,
         lon: Double,
         maxMeters: Double,
@@ -1189,7 +1189,7 @@ class RaptorEngine(
      * - железнодорожные станции (PKM / KW / REG) в расширенном радиусе 700 м с расчётом пешего подхода.
      */
     private fun findStopClusterWithRailAccesses(
-        data: RaptorData,
+        data: RaptorSchedule,
         lat: Double,
         lon: Double,
         ownStopSet: Set<Int>,
@@ -1222,7 +1222,7 @@ class RaptorEngine(
     }
 
     private fun resolveGeneralQuery(
-        data: RaptorData,
+        data: RaptorSchedule,
         originStopId: String?,
         originLat: Double,
         originLon: Double,
@@ -1351,7 +1351,7 @@ class RaptorEngine(
     }
 
     private fun resolveCoordinateQuery(
-        data: RaptorData,
+        data: RaptorSchedule,
         originLat: Double,
         originLon: Double,
         targetStopId: String,
@@ -1393,7 +1393,7 @@ class RaptorEngine(
     }
 
     private fun resolveStopQuery(
-        data: RaptorData,
+        data: RaptorSchedule,
         originStopId: String,
         targetStopId: String,
         tripSettings: TripSettings = TripSettings(),
@@ -1458,7 +1458,7 @@ class RaptorEngine(
      * объединяются в одну карточку с общим списком ближайших отправлений.
      */
     fun findNearbyStopBoards(
-        data: RaptorData,
+        data: RaptorSchedule,
         userLat: Double,
         userLon: Double,
         currentTimeSec: Int,
@@ -1530,7 +1530,7 @@ class RaptorEngine(
      * Ближайшие отправления с остановки [stopIdx] за следующие 90 минут с учетом задержек GTFS-RT.
      */
     fun getUpcomingDepartures(
-        data: RaptorData,
+        data: RaptorSchedule,
         stopIdx: Int,
         currentTimeSec: Int,
         tripDelays: Map<String, Int>,
@@ -1539,25 +1539,26 @@ class RaptorEngine(
         val windowEnd = currentTimeSec + 90 * 60
         val list = ArrayList<UpcomingDeparture>(16)
 
-        val pStart = data.stopToPatternOffsets[stopIdx]
-        val pEnd = data.stopToPatternOffsets[stopIdx + 1]
+        val pStart = data.stopPatternStart(stopIdx)
+        val pEnd = data.stopPatternEnd(stopIdx)
         for (idx in pStart until pEnd) {
-            val patternIdx = data.stopToPatterns[idx]
-            val pos = data.stopToPatternPos[idx]
+            val patternIdx = data.stopPatternAt(idx)
+            val pos = data.stopPatternPosAt(idx)
             val pStopCount = data.patternStopCount(patternIdx)
             if (pos >= pStopCount - 1) continue
 
-            val tStart = data.patternTripOffsets[patternIdx]
-            val tEnd = data.patternTripOffsets[patternIdx + 1]
+            val tStart = data.patternTripStart(patternIdx)
+            val tEnd = data.patternTripEnd(patternIdx)
             for (tripIdx in tStart until tEnd) {
+                if (!data.isTripActiveOnTargetDay(tripIdx)) continue
                 val scheduledDep = data.tripDepartureAt(tripIdx, pos)
-                val delaySec = resolveTripDelay(tripDelays, data.tripIds[tripIdx])
+                val delaySec = resolveTripDelay(tripDelays, data.tripId(tripIdx))
                 val effectiveDep = scheduledDep + delaySec
                 if (effectiveDep in currentTimeSec..windowEnd) {
                     val mins = ((effectiveDep - currentTimeSec) / 60).coerceAtLeast(0)
                     list.add(
                         UpcomingDeparture(
-                            tripId = data.tripIds[tripIdx],
+                            tripId = data.tripId(tripIdx),
                             routeShortName = data.patternRouteShortName[patternIdx],
                             routeType = data.patternRouteType[patternIdx],
                             routeColorHex = data.patternRouteColor[patternIdx],
@@ -1596,28 +1597,15 @@ class RaptorEngine(
     /**
      * Быстрый O(1) массив задержек по индексу рейса (`tripIdx -> delaySeconds`).
      */
-    private fun buildTripDelayArray(data: RaptorData, tripDelays: Map<String, Int>): IntArray? {
-        if (tripDelays.isEmpty() || data.tripCount == 0) return null
-        val arr = IntArray(data.tripCount)
-        val map = data.tripIdToIndex
-        for ((rawId, delay) in tripDelays) {
-            if (delay == 0) continue
-            map[rawId]?.let { arr[it] = delay }
-            if (!rawId.startsWith(TransitGraphBuilder.OVERNIGHT_TRIP_PREFIX)) {
-                map[TransitGraphBuilder.OVERNIGHT_TRIP_PREFIX + rawId]?.let { arr[it] = delay }
-            } else {
-                map[TransitGraphBuilder.stripOvernightPrefix(rawId)]?.let { arr[it] = delay }
-            }
-        }
-        return arr
-    }
+    private fun buildTripDelayArray(data: RaptorSchedule, tripDelays: Map<String, Int>): IntArray? =
+        data.resolveTripDelayArray(tripDelays)
 
     /**
      * Находит ближайшее фактическое время отправления любого разрешённого рейса со стартовых остановок
      * начиная с [afterSec] (включительно), чтобы в ночном окне не прокручивать пустые интервалы.
      */
     private fun findNextOriginDepartureSec(
-        data: RaptorData,
+        data: RaptorSchedule,
         query: ResolvedQuery,
         afterSec: Int,
         maxEndSec: Int,
@@ -1630,15 +1618,15 @@ class RaptorEngine(
             if (stopIdx !in 0 until data.stopCount) continue
             val minStopDep = afterSec + access.walkSeconds
             val maxStopDep = maxEndSec + access.walkSeconds
-            val pStart = data.stopToPatternOffsets[stopIdx]
-            val pEnd = data.stopToPatternOffsets[stopIdx + 1]
+            val pStart = data.stopPatternStart(stopIdx)
+            val pEnd = data.stopPatternEnd(stopIdx)
             for (idx in pStart until pEnd) {
-                val p = data.stopToPatterns[idx]
+                val p = data.stopPatternAt(idx)
                 if (!tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p])) continue
-                val pos = data.stopToPatternPos[idx]
+                val pos = data.stopPatternPosAt(idx)
                 if (pos >= data.patternStopCount(p) - 1) continue
-                val tStart = data.patternTripOffsets[p]
-                val tEnd = data.patternTripOffsets[p + 1]
+                val tStart = data.patternTripStart(p)
+                val tEnd = data.patternTripEnd(p)
                 val floor = minStopDep - MAX_EXPECTED_DELAY_SEC
                 var lo = tStart
                 var hi = tEnd
@@ -1647,10 +1635,11 @@ class RaptorEngine(
                     if (data.tripDepartureAt(mid, pos) < floor) lo = mid + 1 else hi = mid
                 }
                 for (t in lo until tEnd) {
+                    if (!data.isTripActiveOnTargetDay(t)) continue
                     val sched = data.tripDepartureAt(t, pos)
                     if (sched > maxStopDep + MAX_EXPECTED_EARLY_SEC) break
                     if (!data.tripCanBoardAt(t, pos)) continue
-                    if (tripSettings.lowFloorOnly && data.tripWheelchairAccessible[t] != 1) continue
+                    if (tripSettings.lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
                     val delay = if (tripDelayByIdx != null) tripDelayByIdx[t] else 0
                     val effDep = sched + delay
                     if (effDep in minStopDep..maxStopDep) {
@@ -1669,7 +1658,7 @@ class RaptorEngine(
      * для Range-RAPTOR (45-минутное окно отправлений за один запрос).
      */
     private fun collectRangeDepartureProbes(
-        data: RaptorData,
+        data: RaptorSchedule,
         query: ResolvedQuery,
         windowStartSec: Int,
         windowEndSec: Int,
@@ -1686,16 +1675,16 @@ class RaptorEngine(
             val minStopDep = windowStartSec + access.walkSeconds
             val maxStopDep = windowEndSec + access.walkSeconds
 
-            val pStart = data.stopToPatternOffsets[stopIdx]
-            val pEnd = data.stopToPatternOffsets[stopIdx + 1]
+            val pStart = data.stopPatternStart(stopIdx)
+            val pEnd = data.stopPatternEnd(stopIdx)
             for (idx in pStart until pEnd) {
-                val p = data.stopToPatterns[idx]
+                val p = data.stopPatternAt(idx)
                 if (!tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p])) continue
-                val pos = data.stopToPatternPos[idx]
+                val pos = data.stopPatternPosAt(idx)
                 if (pos >= data.patternStopCount(p) - 1) continue
 
-                val tStart = data.patternTripOffsets[p]
-                val tEnd = data.patternTripOffsets[p + 1]
+                val tStart = data.patternTripStart(p)
+                val tEnd = data.patternTripEnd(p)
                 // Бинарный поиск первого возможного рейса с учётом возможного опоздания
                 val floor = minStopDep - MAX_EXPECTED_DELAY_SEC
                 var lo = tStart
@@ -1705,10 +1694,11 @@ class RaptorEngine(
                     if (data.tripDepartureAt(mid, pos) < floor) lo = mid + 1 else hi = mid
                 }
                 for (t in lo until tEnd) {
+                    if (!data.isTripActiveOnTargetDay(t)) continue
                     val sched = data.tripDepartureAt(t, pos)
                     if (sched > maxStopDep + MAX_EXPECTED_EARLY_SEC) break
                     if (!data.tripCanBoardAt(t, pos)) continue
-                    if (tripSettings.lowFloorOnly && data.tripWheelchairAccessible[t] != 1) continue
+                    if (tripSettings.lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
                     val delay = if (tripDelayByIdx != null) tripDelayByIdx[t] else 0
                     val effDep = sched + delay
                     if (effDep in minStopDep..maxStopDep) {
@@ -1829,7 +1819,7 @@ class RaptorEngine(
         val rideWalkSec = IntArray(stride)
 
         fun prepareMasks(
-            data: RaptorData,
+            data: RaptorSchedule,
             query: ResolvedQuery,
             tripSettings: TripSettings
         ) {
@@ -1873,7 +1863,7 @@ class RaptorEngine(
     }
 
     private fun executeRaptor(
-        data: RaptorData,
+        data: RaptorSchedule,
         query: ResolvedQuery,
         departureTimeSec: Int,
         tripDelays: Map<String, Int>,
@@ -1893,7 +1883,7 @@ class RaptorEngine(
         val rounds = maxTransfers + 1
         val stopCount = data.stopCount
         val patternCount = data.patternCount
-        val resolvedDelayByIdx = tripDelayByIdx ?: buildTripDelayArray(data, tripDelays)
+        val resolvedDelayByIdx = tripDelayByIdx ?: data.resolveTripDelayArray(tripDelays)
         val minTransferSec = if (tripSettings.allowRiskyTransfers) {
             maxOf(MIN_SAME_STOP_TRANSFER_SEC, minOf(tripSettings.minTransferSeconds, 90))
         } else {
@@ -1930,7 +1920,7 @@ class RaptorEngine(
         val activePatterns = activeScratch.activePatterns
         val stopIsRail = data.stopIsRail
         val stopCrossModalHubMin = data.stopSameHubCrossModalMinTransferSec
-        val fpHubMin = data.footpathHubMinTransferSec
+        
 
         // Целевые границы Парето для быстрого отсечения заведомо проигрышных ветвей
         var targetBestArr = INF
@@ -2082,13 +2072,13 @@ class RaptorEngine(
             for (access in originAccesses) {
                 val startStop = access.stopIdx
                 val baseLabelId = if (bagCount[0][startStop] > 0) bagLabelIds[0][startStop * stride] else -1
-                val fpStart = data.footpathOffsets[startStop]
-                val fpEnd = data.footpathOffsets[startStop + 1]
+                val fpStart = data.footpathStart(startStop)
+                val fpEnd = data.footpathEnd(startStop)
                 for (f in fpStart until fpEnd) {
-                    val toStop = data.footpathToStop[f]
+                    val toStop = data.footpathToStopAt(f)
                     if (!allowedStop[toStop] || isTargetStop[toStop]) continue
-                    if (data.footpathDistanceMeters[f] > maxFootpathMeters) continue
-                    val wSec = data.footpathWalkSec[f]
+                    if (data.footpathDistanceMetersAt(f) > maxFootpathMeters) continue
+                    val wSec = data.footpathWalkSecAt(f)
                     val arr = departureTimeSec + wSec
                     if (tryInsertLabel(
                             k = 0,
@@ -2101,7 +2091,7 @@ class RaptorEngine(
                             pTrip = -1,
                             pBoardPos = -1,
                             pAlightPos = -1,
-                            edgeWalkDist = data.footpathDistanceMeters[f]
+                            edgeWalkDist = data.footpathDistanceMetersAt(f)
                         )
                     ) {
                         if (!markedStops[toStop]) {
@@ -2124,12 +2114,12 @@ class RaptorEngine(
             var activePatternCount = 0
             for (m in 0 until markedCount) {
                 val s = markedList[m]
-                val pStart = data.stopToPatternOffsets[s]
-                val pEnd = data.stopToPatternOffsets[s + 1]
+                val pStart = data.stopPatternStart(s)
+                val pEnd = data.stopPatternEnd(s)
                 for (idx in pStart until pEnd) {
-                    val p = data.stopToPatterns[idx]
+                    val p = data.stopPatternAt(idx)
                     if (!allowedPattern[p]) continue
-                    val pos = data.stopToPatternPos[idx]
+                    val pos = data.stopPatternPosAt(idx)
                     if (patternEarliestPos[p] == INF) {
                         activePatterns[activePatternCount++] = p
                         patternEarliestPos[p] = pos
@@ -2150,8 +2140,8 @@ class RaptorEngine(
                 patternEarliestPos[p] = INF
 
                 val pStopCount = data.patternStopCount(p)
-                val tripStart = data.patternTripOffsets[p]
-                val tripEnd = data.patternTripOffsets[p + 1]
+                val tripStart = data.patternTripStart(p)
+                val tripEnd = data.patternTripEnd(p)
                 if (tripStart >= tripEnd) continue
 
                 var activeRides = 0
@@ -2211,7 +2201,7 @@ class RaptorEngine(
 
                                 val transferBuffer = if (k > 1 && prevType != PARENT_FOOTPATH) {
                                     val prevTripIdx = arena.parentTrip[prevId]
-                                    val prevPatternIdx = if (prevTripIdx >= 0) data.tripPatternIndex[prevTripIdx] else -1
+                                    val prevPatternIdx = if (prevTripIdx >= 0) data.tripPatternIndex(prevTripIdx) else -1
                                     val prevIsTram = prevType == PARENT_TRANSIT && prevPatternIdx >= 0 && data.patternRouteType[prevPatternIdx] == 0
                                     val baseBuf = if (prevIsTram && nextIsTram) {
                                         minOf(minTransferSec, 120)
@@ -2237,7 +2227,16 @@ class RaptorEngine(
                                 if (candidateTrip == -1) continue
 
                                 val candDelay = if (resolvedDelayByIdx != null) resolvedDelayByIdx[candidateTrip] else 0
-                                val candDep = data.tripDepartureAt(candidateTrip, pos) + candDelay
+                                val rawCandDep = data.tripDepartureAt(candidateTrip, pos) + candDelay
+                                val candShift = if (
+                                    minBoardTime < 6 * 3600 &&
+                                    data.hasOvernightTrips &&
+                                    data.isTripActiveOnPrevDay(candidateTrip) &&
+                                    data.tripFirstDepartureSec(candidateTrip) >= 86_400 &&
+                                    rawCandDep >= 86_400
+                                ) -86_400 else 0
+                                val candEffOffset = candDelay + candShift
+                                val candDep = rawCandDep + candShift
                                 if (k > 1 && (candDep - prevArrAtStop) > effectiveMaxTransferWaitSec) continue
 
                                 // Проверяем Парето-доминирование среди активных поездок на этом паттерне
@@ -2294,7 +2293,7 @@ class RaptorEngine(
 
                                 if (activeRides < stride) {
                                     rideTrip[activeRides] = candidateTrip
-                                    rideDelay[activeRides] = candDelay
+                                    rideDelay[activeRides] = candEffOffset
                                     rideBoardStop[activeRides] = stop
                                     rideBoardPos[activeRides] = pos
                                     rideBoardLabelId[activeRides] = prevId
@@ -2335,8 +2334,8 @@ class RaptorEngine(
                 if (cnt == 0) continue
 
                 val base = s * stride
-                val fpStart = data.footpathOffsets[s]
-                val fpEnd = data.footpathOffsets[s + 1]
+                val fpStart = data.footpathStart(s)
+                val fpEnd = data.footpathEnd(s)
                 if (fpStart >= fpEnd) continue
                 val fromIsRail = stopIsRail[s]
                 val fromGroup = data.stopGroupIds[s]
@@ -2350,10 +2349,10 @@ class RaptorEngine(
                     if (targetBestArr < INF && baseTime > targetBestArr + PARETO_TARGET_SLACK_SEC) continue
 
                     for (f in fpStart until fpEnd) {
-                        val toStop = data.footpathToStop[f]
+                        val toStop = data.footpathToStopAt(f)
                         if (!allowedStop[toStop]) continue
                         val toTarget = isTargetStop[toStop]
-                        val edgeDistMeters = data.footpathDistanceMeters[f]
+                        val edgeDistMeters = data.footpathDistanceMetersAt(f)
                         if (!toTarget) {
                             val effectiveMaxFp = if (fromIsRail || stopIsRail[toStop]) {
                                 maxOf(maxFootpathMeters, RAIL_TRANSFER_WALK_METERS)
@@ -2362,8 +2361,8 @@ class RaptorEngine(
                             }
                             if (edgeDistMeters > effectiveMaxFp) continue
                         }
-                        val edgeWalk = data.footpathWalkSec[f]
-                        val hubMin = fpHubMin[f]
+                        val edgeWalk = data.footpathWalkSecAt(f)
+                        val hubMin = data.footpathHubMinTransferSecAt(f)
                         val transferTime = when {
                             toTarget -> edgeWalk
                             hubMin > 0 -> maxOf(edgeWalk, hubMin, minTransferSec)
@@ -2509,7 +2508,7 @@ class RaptorEngine(
     }
 
     private fun findEarliestTrip(
-        data: RaptorData,
+        data: RaptorSchedule,
         tripStart: Int,
         tripEnd: Int,
         pos: Int,
@@ -2532,6 +2531,7 @@ class RaptorEngine(
         var bestTrip = -1
         var bestEffectiveDep = INF
         for (t in lo until tripEnd) {
+            if (!data.isTripActiveOnTargetDay(t)) continue
             val scheduled = data.tripDepartureAt(t, pos)
             if (scheduled > bestEffectiveDep + MAX_EXPECTED_EARLY_SEC) {
                 break
@@ -2539,7 +2539,7 @@ class RaptorEngine(
             if (!data.tripCanBoardAt(t, pos)) {
                 continue
             }
-            if (lowFloorOnly && data.tripWheelchairAccessible[t] != 1) {
+            if (lowFloorOnly && data.tripWheelchairAccessible(t) != 1) {
                 continue
             }
             val delay = if (tripDelayByIdx != null) tripDelayByIdx[t] else 0
@@ -2549,11 +2549,26 @@ class RaptorEngine(
                 bestTrip = t
             }
         }
+        if (minDepartureSec < 6 * 3600 && data.hasOvernightTrips) {
+            for (t in tripEnd - 1 downTo tripStart) {
+                if (data.tripFirstDepartureSec(t) < 86_400) break
+                if (!data.isTripActiveOnPrevDay(t)) continue
+                if (!data.tripCanBoardAt(t, pos)) continue
+                if (lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
+                val scheduled = data.tripDepartureAt(t, pos) - 86_400
+                val delay = if (tripDelayByIdx != null) tripDelayByIdx[t] else 0
+                val effective = scheduled + delay
+                if (effective >= minDepartureSec && effective < bestEffectiveDep) {
+                    bestEffectiveDep = effective
+                    bestTrip = t
+                }
+            }
+        }
         return bestTrip
     }
 
     private fun reconstructJourney(
-        data: RaptorData,
+        data: RaptorSchedule,
         query: ResolvedQuery,
         round: Int,
         targetStopIdx: Int,
@@ -2659,18 +2674,24 @@ class RaptorEngine(
                     val prevLabelId = arena.parentLabelId[curLabelId]
                     if (tripIdx < 0 || boardPos < 0 || alightPos <= boardPos) break
 
-                    val patternIdx = data.tripPatternIndex[tripIdx]
-                    val tripId = data.tripIds[tripIdx]
-                    val delaySec = resolveTripDelay(tripDelays, tripId)
+                    val patternIdx = data.tripPatternIndex(tripIdx)
+                    val tripId = data.tripId(tripIdx)
+                    val delaySec = data.resolveTripDelayArray(tripDelays)?.getOrNull(tripIdx)
+                        ?: resolveTripDelay(tripDelays, tripId)
+                    val overnightShift = if (
+                        data.isTripActiveOnPrevDay(tripIdx) &&
+                        data.tripFirstDepartureSec(tripIdx) >= 86_400 &&
+                        arena.arrSec[curLabelId] < 43_200
+                    ) -86_400 else 0
 
                     val stops = ArrayList<LegStop>(alightPos - boardPos + 1)
                     for (pos in boardPos..alightPos) {
                         val sIdx = data.patternStopAt(patternIdx, pos)
-                        val sched = if (pos == boardPos) {
+                        val sched = (if (pos == boardPos) {
                             data.tripDepartureAt(tripIdx, pos)
                         } else {
                             data.tripArrivalAt(tripIdx, pos)
-                        }
+                        }) + overnightShift
                         stops.add(
                             LegStop(
                                 stopId = data.stopIds[sIdx],
@@ -2693,12 +2714,12 @@ class RaptorEngine(
                             routeType = data.patternRouteType[patternIdx],
                             routeColorHex = data.patternRouteColor[patternIdx],
                             headsign = data.patternHeadsign[patternIdx],
-                            shapeId = data.tripShapeIds[tripIdx],
+                            shapeId = data.tripShapeId(tripIdx),
                             delaySeconds = delaySec,
                             stops = stops,
                             startTimeSec = stops.first().effectiveTimeSec,
                             endTimeSec = stops.last().effectiveTimeSec,
-                            wheelchairAccessible = data.tripWheelchairAccessible[tripIdx]
+                            wheelchairAccessible = data.tripWheelchairAccessible(tripIdx)
                         )
                     )
 
@@ -2824,7 +2845,7 @@ class RaptorEngine(
      * и пассажир всё равно успевает на следующий рейс — продлеваем поездку до более близкой остановки.
      */
     private fun optimizeTransferAlighting(
-        data: RaptorData,
+        data: RaptorSchedule,
         legs: List<JourneyLeg>,
         tripDelays: Map<String, Int>,
         minTransferSec: Int,
@@ -2839,9 +2860,9 @@ class RaptorEngine(
             val nextTransit = legs.getOrNull(i + 2) as? JourneyLeg.TransitLeg
 
             if (current is JourneyLeg.TransitLeg && walk != null && nextTransit != null && walk.distanceMeters > 15) {
-                val tripIdx = data.tripIdToIndex[current.tripId] ?: -1
+                val tripIdx = data.findTripIndex(current.tripId)
                 if (tripIdx >= 0) {
-                    val patternIdx = data.tripPatternIndex[tripIdx]
+                    val patternIdx = data.tripPatternIndex(tripIdx)
                     val pStopCount = data.patternStopCount(patternIdx)
                     val curBoardStopId = current.boardingStop.stopId
                     val curAlightStopId = current.alightingStop.stopId

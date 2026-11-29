@@ -35,7 +35,7 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check ZTM GTFS and build compact SQLite DB + RAPTOR bundle
+      - name: Check ZTM GTFS and build hybrid RAPTOR CSR binary + UI Meta DB
         id: build_schedule
         run: |
           FORCE_FLAG=""
@@ -52,18 +52,18 @@ jobs:
             $PED_FLAG \
             $FORCE_FLAG
 
-      - name: Publish poznan_schedule.db.gz, raptor_graphs.bundle.gz and version.json to GitHub Releases
+      - name: Publish raptor_engine.bin.gz, ui_meta.db.gz and version.json to GitHub Releases
         if: steps.build_schedule.outputs.updated == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="schedule-latest"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/poznan_schedule.db.gz dist/raptor_graphs.bundle.gz dist/version.json --clobber
+            gh release upload "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json --clobber
           else
-            gh release create "$TAG" dist/poznan_schedule.db.gz dist/raptor_graphs.bundle.gz dist/version.json \
-              --title "ZTM Poznań Prebuilt Schedule (Auto-updated)" \
-              --notes "Автоматически обновляемая SQLite-база расписания и предсобранный граф RAPTOR ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
+            gh release create "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json \
+              --title "ZTM Poznań Hybrid Schedule (RAPTOR CSR + UI Meta)" \
+              --notes "Автоматически обновляемый бинарный граф RAPTOR (raptor_engine.bin.gz) и лёгкая БД UI (ui_meta.db.gz) ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
           fi
 
       - name: Commit updated version.json to repository

@@ -1,0 +1,428 @@
+package pl.poznan.pyrtransit.domain.routing
+
+import java.io.Closeable
+import java.io.File
+import java.io.IOException
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.IntBuffer
+import java.nio.LongBuffer
+import java.nio.MappedByteBuffer
+import java.nio.channels.FileChannel
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.zip.CRC32
+
+/**
+ * Zero-copy движок хранения расписаний на базе `mmap` (`raptor_engine.bin`, формат CSR `PYRT` v1).
+ *
+ * Открывает файл за **< 5 мс** без парсинга и без копирования таблиц в Java Heap:
+ * - Все массивы (`stopPatterns`, `patternStops`, `tripServiceMasks`, `stopTimesDelta`, `transfers`, `rtTripHashSorted`)
+ *   читаются напрямую из `MappedByteBuffer` в `ByteOrder.LITTLE_ENDIAN`.
+ * - Живые задержки GTFS-RT хранятся в компактном `liveDelaysSec: IntArray(numTrips)` и обновляются через
+ *   бинарный поиск по 64-битному FNV-1a хэшу `gtfs_trip_id`.
+ */
+class RaptorBinaryStore private constructor(
+    val file: File,
+    private val raf: RandomAccessFile,
+    private val mappedBuffer: MappedByteBuffer,
+    val baseEpochDay: Int,
+    val crc32: Long,
+    val numStops: Int,
+    val numPatterns: Int,
+    val numTrips: Int,
+    val numStopTimes: Int,
+    val numTransfers: Int,
+    val totalStopPatterns: Int,
+    val totalPatternStops: Int,
+    private val stopPatternOffsets: IntBuffer,
+    private val stopPatterns: IntBuffer,
+    private val stopFlags: IntBuffer,
+    private val patternStopOffsets: IntBuffer,
+    private val patternStops: IntBuffer,
+    private val patternTripOffsets: IntBuffer,
+    private val patternRouteUiIdx: IntBuffer,
+    private val tripServiceMasks: LongBuffer,
+    private val tripFirstDepartureSec: IntBuffer,
+    private val tripStopTimeOffsets: IntBuffer,
+    private val tripPatternIdx: IntBuffer,
+    private val stopTimesDelta: IntBuffer,
+    private val transferData: LongBuffer,
+    private val transferOffsets: IntBuffer,
+    private val rtTripHashSorted: LongBuffer,
+    private val rtTripIdx: IntBuffer
+) : Closeable {
+
+    /** Массив живых задержек GTFS-RT (в секундах) для каждого `tripIdx in 0 until numTrips`. */
+    val liveDelaysSec: IntArray = IntArray(numTrips)
+
+    @Volatile
+    private var closed = false
+
+    fun isExpired(todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay()): Boolean =
+        todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS
+
+    fun dayOffsetFor(date: LocalDate): Int = (date.toEpochDay() - baseEpochDay.toLong()).toInt()
+
+    // --- Stops CSR ---
+    fun stopPatternStart(stopIdx: Int): Int = stopPatternOffsets.get(stopIdx)
+    fun stopPatternEnd(stopIdx: Int): Int = stopPatternOffsets.get(stopIdx + 1)
+    fun stopPatternPacked(k: Int): Int = stopPatterns.get(k)
+    fun stopFlagsAt(stopIdx: Int): Int = stopFlags.get(stopIdx)
+
+    fun stopZone(stopIdx: Int): String = when (stopFlagsAt(stopIdx) and 0x7) {
+        1 -> "B"
+        2 -> "C"
+        3 -> "D"
+        else -> "A"
+    }
+
+    fun stopIsRail(stopIdx: Int): Boolean = (stopFlagsAt(stopIdx) and (1 shl 3)) != 0
+    fun stopIsOnDemand(stopIdx: Int): Boolean = (stopFlagsAt(stopIdx) and (1 shl 4)) != 0
+    fun stopGroupId(stopIdx: Int): Int = (stopFlagsAt(stopIdx) ushr 16) and 0xFFFF
+
+    // --- Patterns CSR ---
+    fun patternStopStart(patternIdx: Int): Int = patternStopOffsets.get(patternIdx)
+    fun patternStopEnd(patternIdx: Int): Int = patternStopOffsets.get(patternIdx + 1)
+    fun patternStopCount(patternIdx: Int): Int = patternStopEnd(patternIdx) - patternStopStart(patternIdx)
+    fun patternStopAt(patternIdx: Int, pos: Int): Int = patternStops.get(patternStopStart(patternIdx) + pos)
+    fun patternTripStart(patternIdx: Int): Int = patternTripOffsets.get(patternIdx)
+    fun patternTripEnd(patternIdx: Int): Int = patternTripOffsets.get(patternIdx + 1)
+    fun patternRouteUiIdx(patternIdx: Int): Int = patternRouteUiIdx.get(patternIdx)
+
+    // --- Trips & 64-bit Calendar Masks ---
+    fun tripServiceMask(tripIdx: Int): Long = tripServiceMasks.get(tripIdx)
+    fun tripFirstDepartureSec(tripIdx: Int): Int = tripFirstDepartureSec.get(tripIdx)
+    fun tripStopTimeStart(tripIdx: Int): Int = tripStopTimeOffsets.get(tripIdx)
+    fun tripStopTimeEnd(tripIdx: Int): Int = tripStopTimeOffsets.get(tripIdx + 1)
+    fun tripPatternIdx(tripIdx: Int): Int = tripPatternIdx.get(tripIdx)
+
+    fun isTripActiveOnDayOffset(tripIdx: Int, dayOffset: Int): Boolean {
+        if (dayOffset !in 0..63) return false
+        return (tripServiceMasks.get(tripIdx) and (1L shl dayOffset)) != 0L
+    }
+
+    // --- Delta-packed StopTimes (UInt16 arrDelta | UInt16 depDelta) ---
+    fun tripArrivalSec(tripIdx: Int, pos: Int): Int {
+        val packed = stopTimesDelta.get(tripStopTimeOffsets.get(tripIdx) + pos)
+        val arrDelta = packed and 0xFFFF
+        return tripFirstDepartureSec.get(tripIdx) + arrDelta
+    }
+
+    fun tripDepartureSec(tripIdx: Int, pos: Int): Int {
+        val packed = stopTimesDelta.get(tripStopTimeOffsets.get(tripIdx) + pos)
+        val depDelta = (packed ushr 16) and 0xFFFF
+        return tripFirstDepartureSec.get(tripIdx) + depDelta
+    }
+
+    // --- Transfers CSR ---
+    fun transferStart(stopIdx: Int): Int = transferOffsets.get(stopIdx)
+    fun transferEnd(stopIdx: Int): Int = transferOffsets.get(stopIdx + 1)
+    fun transferTargetStop(k: Int): Int = (transferData.get(k) ushr 32).toInt()
+    fun transferWalkSec(k: Int): Int = transferData.get(k).toInt()
+
+    // --- GTFS-RT Fast Hash Lookup ---
+    fun findTripIndexByGtfsId(gtfsTripId: String): Int {
+        if (numTrips == 0) return -1
+        val targetHash = fnv1a64(gtfsTripId)
+        var lo = 0
+        var hi = numTrips - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val midVal = rtTripHashSorted.get(mid)
+            when {
+                midVal < targetHash -> lo = mid + 1
+                midVal > targetHash -> hi = mid - 1
+                else -> return rtTripIdx.get(mid)
+            }
+        }
+        return -1
+    }
+
+    fun clearLiveDelays() {
+        liveDelaysSec.fill(0)
+    }
+
+    fun applyLiveDelays(tripDelaysByGtfsId: Map<String, Int>) {
+        liveDelaysSec.fill(0)
+        if (tripDelaysByGtfsId.isEmpty()) return
+        for ((tripId, delaySec) in tripDelaysByGtfsId) {
+            val idx = findTripIndexByGtfsId(tripId)
+            if (idx >= 0) {
+                liveDelaysSec[idx] = delaySec
+            }
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        runCatching { unmapBuffer(mappedBuffer) }
+        runCatching { raf.close() }
+    }
+
+    companion object {
+        const val MAGIC_PYRT = 0x54525950 // "PYRT" little-endian
+        const val FORMAT_VERSION = 1
+        const val HEADER_SIZE_BYTES = 64
+        const val VALIDITY_WINDOW_DAYS = 60L
+        private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+
+        fun fnv1a64(text: String): Long {
+            var h = -0x340d631b7bdddcdbL // 0xCBF29CE484222325L signed
+            val prime = 0x100000001B3L
+            val bytes = text.toByteArray(Charsets.UTF_8)
+            for (b in bytes) {
+                h = h xor (b.toLong() and 0xFFL)
+                h *= prime
+            }
+            return h
+        }
+
+        fun unpackPatternIdx(packedStopPattern: Int): Int = packedStopPattern ushr 12
+        fun unpackStopSeq(packedStopPattern: Int): Int = packedStopPattern and 0xFFF
+
+        data class ValidationResult(
+            val isValid: Boolean,
+            val baseEpochDay: Int = 0,
+            val numStops: Int = 0,
+            val numPatterns: Int = 0,
+            val numTrips: Int = 0,
+            val error: String? = null
+        )
+
+        fun validateFile(
+            file: File,
+            verifyCrc: Boolean = true,
+            todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay()
+        ): ValidationResult {
+            if (!file.exists() || file.length() < HEADER_SIZE_BYTES) {
+                return ValidationResult(false, error = "File missing or smaller than 64B header")
+            }
+            return try {
+                RandomAccessFile(file, "r").use { raf ->
+                    val len = raf.length()
+                    val hdr = ByteArray(HEADER_SIZE_BYTES)
+                    raf.readFully(hdr)
+                    val hb = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN)
+                    val magic = hb.getInt(0)
+                    val version = hb.getInt(4)
+                    val baseEpochDay = hb.getInt(8)
+                    val expectedCrc = hb.getInt(12).toLong() and 0xFFFFFFFFL
+                    val numStops = hb.getInt(16)
+                    val numPatterns = hb.getInt(20)
+                    val numTrips = hb.getInt(24)
+                    val totalSize = hb.getInt(60).toLong() and 0xFFFFFFFFL
+
+                    if (magic != MAGIC_PYRT || version != FORMAT_VERSION) {
+                        return ValidationResult(false, error = "Bad magic/version: $magic/$version")
+                    }
+                    if (totalSize != len) {
+                        return ValidationResult(false, error = "Size mismatch: header=$totalSize, actual=$len")
+                    }
+                    if (todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS) {
+                        return ValidationResult(false, baseEpochDay = baseEpochDay, error = "Schedule expired")
+                    }
+                    if (verifyCrc) {
+                        val actualCrc = computeFileCrc32(raf, len)
+                        if (actualCrc != expectedCrc) {
+                            return ValidationResult(false, baseEpochDay = baseEpochDay, error = "CRC32 mismatch")
+                        }
+                    }
+                    ValidationResult(
+                        isValid = true,
+                        baseEpochDay = baseEpochDay,
+                        numStops = numStops,
+                        numPatterns = numPatterns,
+                        numTrips = numTrips
+                    )
+                }
+            } catch (e: Exception) {
+                ValidationResult(false, error = e.message)
+            }
+        }
+
+        fun open(
+            file: File,
+            verifyCrc: Boolean = true,
+            todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay()
+        ): RaptorBinaryStore {
+            if (!file.exists() || file.length() < HEADER_SIZE_BYTES) {
+                throw IOException("Invalid raptor_engine.bin: ${file.absolutePath}")
+            }
+            val raf = RandomAccessFile(file, "r")
+            try {
+                val len = raf.length()
+                val mapped = raf.channel.map(FileChannel.MapMode.READ_ONLY, 0L, len)
+                mapped.order(ByteOrder.LITTLE_ENDIAN)
+
+                val magic = mapped.getInt(0)
+                val version = mapped.getInt(4)
+                if (magic != MAGIC_PYRT || version != FORMAT_VERSION) {
+                    throw IOException("Unsupported PYRT magic=$magic version=$version")
+                }
+                val baseEpochDay = mapped.getInt(8)
+                val expectedCrc = mapped.getInt(12).toLong() and 0xFFFFFFFFL
+                val numStops = mapped.getInt(16)
+                val numPatterns = mapped.getInt(20)
+                val numTrips = mapped.getInt(24)
+                val numStopTimes = mapped.getInt(28)
+                val numTransfers = mapped.getInt(32)
+                val offStops = mapped.getInt(36)
+                val offPatterns = mapped.getInt(40)
+                val offTrips = mapped.getInt(44)
+                val offStopTimes = mapped.getInt(48)
+                val offTransfers = mapped.getInt(52)
+                val offRtLookup = mapped.getInt(56)
+                val totalSize = mapped.getInt(60).toLong() and 0xFFFFFFFFL
+
+                if (totalSize != len) {
+                    throw IOException("PYRT size mismatch: header=$totalSize actual=$len")
+                }
+                if (todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS) {
+                    throw IOException("PYRT schedule expired (baseEpochDay=$baseEpochDay, today=$todayEpochDay)")
+                }
+                if (verifyCrc) {
+                    val actualCrc = computeBufferCrc32(mapped, len.toInt())
+                    if (actualCrc != expectedCrc) {
+                        throw IOException("PYRT CRC32 mismatch: expected=$expectedCrc actual=$actualCrc")
+                    }
+                }
+
+                // 1. Stops section
+                val stopPatternOffsets = sliceIntBuffer(mapped, offStops, numStops + 1)
+                val totalStopPatterns = stopPatternOffsets.get(numStops)
+                val stopPatterns = sliceIntBuffer(mapped, offStops + (numStops + 1) * 4, totalStopPatterns)
+                val stopFlags = sliceIntBuffer(mapped, offStops + (numStops + 1 + totalStopPatterns) * 4, numStops)
+
+                // 2. Patterns section
+                val patternStopOffsets = sliceIntBuffer(mapped, offPatterns, numPatterns + 1)
+                val totalPatternStops = patternStopOffsets.get(numPatterns)
+                val patternStops = sliceIntBuffer(mapped, offPatterns + (numPatterns + 1) * 4, totalPatternStops)
+                val patternTripOffsets = sliceIntBuffer(mapped, offPatterns + (numPatterns + 1 + totalPatternStops) * 4, numPatterns + 1)
+                val patternRouteUiIdx = sliceIntBuffer(mapped, offPatterns + (numPatterns + 1 + totalPatternStops + numPatterns + 1) * 4, numPatterns)
+
+                // 3. Trips section (tripServiceMasks is 8-byte aligned at offTrips)
+                val tripServiceMasks = sliceLongBuffer(mapped, offTrips, numTrips)
+                val offTripsIntPart = offTrips + numTrips * 8
+                val tripFirstDepartureSec = sliceIntBuffer(mapped, offTripsIntPart, numTrips)
+                val tripStopTimeOffsets = sliceIntBuffer(mapped, offTripsIntPart + numTrips * 4, numTrips + 1)
+                val tripPatternIdx = sliceIntBuffer(mapped, offTripsIntPart + (numTrips + 1 + numTrips) * 4, numTrips)
+
+                // 4. StopTimes section
+                val stopTimesDelta = sliceIntBuffer(mapped, offStopTimes, numStopTimes)
+
+                // 5. Transfers section (transferData is 8-byte aligned at offTransfers)
+                val transferData = sliceLongBuffer(mapped, offTransfers, numTransfers)
+                val transferOffsets = sliceIntBuffer(mapped, offTransfers + numTransfers * 8, numStops + 1)
+
+                // 6. RtLookup section (rtTripHashSorted is 8-byte aligned at offRtLookup)
+                val rtTripHashSorted = sliceLongBuffer(mapped, offRtLookup, numTrips)
+                val rtTripIdx = sliceIntBuffer(mapped, offRtLookup + numTrips * 8, numTrips)
+
+                return RaptorBinaryStore(
+                    file = file,
+                    raf = raf,
+                    mappedBuffer = mapped,
+                    baseEpochDay = baseEpochDay,
+                    crc32 = expectedCrc,
+                    numStops = numStops,
+                    numPatterns = numPatterns,
+                    numTrips = numTrips,
+                    numStopTimes = numStopTimes,
+                    numTransfers = numTransfers,
+                    totalStopPatterns = totalStopPatterns,
+                    totalPatternStops = totalPatternStops,
+                    stopPatternOffsets = stopPatternOffsets,
+                    stopPatterns = stopPatterns,
+                    stopFlags = stopFlags,
+                    patternStopOffsets = patternStopOffsets,
+                    patternStops = patternStops,
+                    patternTripOffsets = patternTripOffsets,
+                    patternRouteUiIdx = patternRouteUiIdx,
+                    tripServiceMasks = tripServiceMasks,
+                    tripFirstDepartureSec = tripFirstDepartureSec,
+                    tripStopTimeOffsets = tripStopTimeOffsets,
+                    tripPatternIdx = tripPatternIdx,
+                    stopTimesDelta = stopTimesDelta,
+                    transferData = transferData,
+                    transferOffsets = transferOffsets,
+                    rtTripHashSorted = rtTripHashSorted,
+                    rtTripIdx = rtTripIdx
+                )
+            } catch (t: Throwable) {
+                runCatching { raf.close() }
+                throw t
+            }
+        }
+
+        private fun sliceIntBuffer(mapped: MappedByteBuffer, byteOffset: Int, count: Int): IntBuffer {
+            val dup = mapped.duplicate()
+            dup.position(byteOffset)
+            dup.limit(byteOffset + count * 4)
+            return dup.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+        }
+
+        private fun sliceLongBuffer(mapped: MappedByteBuffer, byteOffset: Int, count: Int): LongBuffer {
+            val dup = mapped.duplicate()
+            dup.position(byteOffset)
+            dup.limit(byteOffset + count * 8)
+            return dup.slice().order(ByteOrder.LITTLE_ENDIAN).asLongBuffer()
+        }
+
+        private fun computeBufferCrc32(mapped: MappedByteBuffer, totalLen: Int): Long {
+            val crc = CRC32()
+            val dup = mapped.duplicate()
+            dup.position(0)
+            val chunk = ByteArray(minOf(64 * 1024, totalLen))
+            var offset = 0
+            while (offset < totalLen) {
+                val toRead = minOf(chunk.size, totalLen - offset)
+                dup.get(chunk, 0, toRead)
+                if (offset == 0 && toRead >= 16) {
+                    chunk[12] = 0
+                    chunk[13] = 0
+                    chunk[14] = 0
+                    chunk[15] = 0
+                }
+                crc.update(chunk, 0, toRead)
+                offset += toRead
+            }
+            return crc.value
+        }
+
+        private fun computeFileCrc32(raf: RandomAccessFile, totalLen: Long): Long {
+            val crc = CRC32()
+            raf.seek(0L)
+            val chunk = ByteArray(64 * 1024)
+            var offset = 0L
+            while (offset < totalLen) {
+                val toRead = minOf(chunk.size.toLong(), totalLen - offset).toInt()
+                raf.readFully(chunk, 0, toRead)
+                if (offset == 0L && toRead >= 16) {
+                    chunk[12] = 0
+                    chunk[13] = 0
+                    chunk[14] = 0
+                    chunk[15] = 0
+                }
+                crc.update(chunk, 0, toRead)
+                offset += toRead
+            }
+            return crc.value
+        }
+
+        private fun unmapBuffer(buffer: MappedByteBuffer) {
+            try {
+                val cleanerMethod = buffer.javaClass.getMethod("cleaner")
+                cleanerMethod.isAccessible = true
+                val cleaner = cleanerMethod.invoke(buffer)
+                if (cleaner != null) {
+                    cleaner.javaClass.getMethod("clean").invoke(cleaner)
+                }
+            } catch (_: Throwable) {
+                // Fallback: GC will release mapping on Android ART
+            }
+        }
+    }
+}

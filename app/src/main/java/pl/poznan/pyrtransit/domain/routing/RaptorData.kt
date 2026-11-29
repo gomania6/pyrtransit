@@ -5,32 +5,32 @@ package pl.poznan.pyrtransit.domain.routing
  * Обеспечивает работу алгоритма RAPTOR без единого SQL-запроса во время поиска (< 50 мс).
  */
 class RaptorData(
-    val serviceDateYyyymmdd: Int,
+    override val serviceDateYyyymmdd: Int,
 
     // --- Остановки (индексы 0 until stopCount) ---
-    val stopCount: Int,
-    val stopIds: Array<String>,
-    val stopNames: Array<String>,
-    val stopLats: DoubleArray,
-    val stopLons: DoubleArray,
-    val stopZones: Array<String>,
-    val stopPlatforms: Array<String>,
-    val stopIdToIndex: Map<String, Int>,
+    override val stopCount: Int,
+    override val stopIds: Array<String>,
+    override val stopNames: Array<String>,
+    override val stopLats: DoubleArray,
+    override val stopLons: DoubleArray,
+    override val stopZones: Array<String>,
+    override val stopPlatforms: Array<String>,
+    override val stopIdToIndex: Map<String, Int>,
 
     // --- Паттерны маршрутов (уникальная последовательность остановок для route_id) ---
-    val patternCount: Int,
+    override val patternCount: Int,
     /** Длина = patternCount + 1; остановки паттерна p лежат в patternStops[patternStopOffsets[p] until patternStopOffsets[p+1]] */
     val patternStopOffsets: IntArray,
     val patternStops: IntArray,
     /** Длина = patternCount + 1; рейсы паттерна p лежат в [patternTripOffsets[p] until patternTripOffsets[p+1]], отсортированы по времени отправления */
     val patternTripOffsets: IntArray,
-    val patternRouteShortName: Array<String>,
-    val patternRouteType: IntArray,
-    val patternRouteColor: Array<String?>,
-    val patternHeadsign: Array<String>,
+    override val patternRouteShortName: Array<String>,
+    override val patternRouteType: IntArray,
+    override val patternRouteColor: Array<String?>,
+    override val patternHeadsign: Array<String>,
 
     // --- Рейсы (индексы 0 until tripCount) ---
-    val tripCount: Int,
+    override val tripCount: Int,
     val tripIds: Array<String>,
     val tripShapeIds: Array<String>,
     val tripPatternIndex: IntArray,
@@ -56,20 +56,36 @@ class RaptorData(
     val footpathToStop: IntArray,
     val footpathWalkSec: IntArray,
     val footpathDistanceMeters: IntArray
-) {
-    fun patternStopCount(patternIdx: Int): Int =
+) : RaptorSchedule {
+    override fun patternShapeId(patternIdx: Int): String {
+        val tStart = patternTripOffsets[patternIdx]
+        val tEnd = patternTripOffsets[patternIdx + 1]
+        return if (tStart < tEnd) tripShapeIds[tStart] else ""
+    }
+
+    override fun patternStopCount(patternIdx: Int): Int =
         patternStopOffsets[patternIdx + 1] - patternStopOffsets[patternIdx]
 
-    fun patternStopAt(patternIdx: Int, pos: Int): Int =
+    override fun patternStopAt(patternIdx: Int, pos: Int): Int =
         patternStops[patternStopOffsets[patternIdx] + pos]
 
-    fun tripArrivalAt(tripIdx: Int, pos: Int): Int =
+    override fun patternTripStart(patternIdx: Int): Int = patternTripOffsets[patternIdx]
+    override fun patternTripEnd(patternIdx: Int): Int = patternTripOffsets[patternIdx + 1]
+
+    override fun tripId(tripIdx: Int): String = tripIds[tripIdx]
+    override fun tripShapeId(tripIdx: Int): String = tripShapeIds[tripIdx]
+    override fun tripPatternIndex(tripIdx: Int): Int = tripPatternIndex[tripIdx]
+    override fun tripWheelchairAccessible(tripIdx: Int): Int = tripWheelchairAccessible[tripIdx]
+    override fun tripFirstDepartureSec(tripIdx: Int): Int =
+        departureTimesSec[tripStopTimeOffsets[tripIdx]]
+
+    override fun tripArrivalAt(tripIdx: Int, pos: Int): Int =
         arrivalTimesSec[tripStopTimeOffsets[tripIdx] + pos]
 
-    fun tripDepartureAt(tripIdx: Int, pos: Int): Int =
+    override fun tripDepartureAt(tripIdx: Int, pos: Int): Int =
         departureTimesSec[tripStopTimeOffsets[tripIdx] + pos]
 
-    fun tripIsOnDemandAt(tripIdx: Int, pos: Int): Boolean {
+    override fun tripIsOnDemandAt(tripIdx: Int, pos: Int): Boolean {
         val idx = tripStopTimeOffsets[tripIdx] + pos
         if (idx in stopTimeOnDemand.indices && (stopTimeOnDemand[idx].toInt() and STOP_TIME_FLAG_ON_DEMAND) != 0) {
             return true
@@ -81,26 +97,41 @@ class RaptorData(
     }
 
     /** Проверяет GTFS `pickup_type != 1` (разрешена ли посадка на данной остановке рейса). */
-    fun tripCanBoardAt(tripIdx: Int, pos: Int): Boolean {
+    override fun tripCanBoardAt(tripIdx: Int, pos: Int): Boolean {
         val idx = tripStopTimeOffsets[tripIdx] + pos
         return idx !in stopTimeOnDemand.indices ||
             (stopTimeOnDemand[idx].toInt() and STOP_TIME_FLAG_NO_PICKUP) == 0
     }
 
     /** Проверяет GTFS `drop_off_type != 1` (разрешена ли высадка на данной остановке рейса). */
-    fun tripCanAlightAt(tripIdx: Int, pos: Int): Boolean {
+    override fun tripCanAlightAt(tripIdx: Int, pos: Int): Boolean {
         val idx = tripStopTimeOffsets[tripIdx] + pos
         return idx !in stopTimeOnDemand.indices ||
             (stopTimeOnDemand[idx].toInt() and STOP_TIME_FLAG_NO_DROP_OFF) == 0
     }
 
+    override fun isTripActiveOnTargetDay(tripIdx: Int): Boolean = true
+    override fun isTripActiveOnPrevDay(tripIdx: Int): Boolean = false
+
+    override fun stopPatternStart(stopIdx: Int): Int = stopToPatternOffsets[stopIdx]
+    override fun stopPatternEnd(stopIdx: Int): Int = stopToPatternOffsets[stopIdx + 1]
+    override fun stopPatternAt(k: Int): Int = stopToPatterns[k]
+    override fun stopPatternPosAt(k: Int): Int = stopToPatternPos[k]
+
+    override fun footpathStart(stopIdx: Int): Int = footpathOffsets[stopIdx]
+    override fun footpathEnd(stopIdx: Int): Int = footpathOffsets[stopIdx + 1]
+    override fun footpathToStopAt(k: Int): Int = footpathToStop[k]
+    override fun footpathWalkSecAt(k: Int): Int = footpathWalkSec[k]
+    override fun footpathDistanceMetersAt(k: Int): Int = footpathDistanceMeters[k]
+    override fun footpathHubMinTransferSecAt(k: Int): Int = footpathHubMinTransferSec[k]
+
     /** Есть ли в графе ночные рейсы вчерашних суток (`>= 24:00:00`, с префиксом `prev_`). */
-    val hasOvernightTrips: Boolean by lazy {
+    override val hasOvernightTrips: Boolean by lazy {
         tripIds.any { it.startsWith(TransitGraphBuilder.OVERNIGHT_TRIP_PREFIX) }
     }
 
     /** Кэш принадлежности каждой остановки к ж/д станции (по имени/ID или наличию ж/д паттерна) для O(1) проверки в RAPTOR. */
-    val stopIsRail: BooleanArray by lazy {
+    override val stopIsRail: BooleanArray by lazy {
         BooleanArray(stopCount) { i ->
             if (PoznanHubTransferMatrix.isRailStationStop(stopIds[i], stopNames[i])) {
                 true
@@ -123,7 +154,7 @@ class RaptorData(
     }
 
     /** Кэш минимального времени межмодальной пересадки внутри одного узла (трамвай <-> автобус/ж/д). */
-    val stopSameHubCrossModalMinTransferSec: IntArray by lazy {
+    override val stopSameHubCrossModalMinTransferSec: IntArray by lazy {
         IntArray(stopCount) { i ->
             PoznanHubTransferMatrix.minTransferSeconds(
                 fromStopId = stopIds[i],
@@ -176,7 +207,7 @@ class RaptorData(
     /** Кэш радиусного поиска соседних остановок (убирает повторное сканирование координат). */
     private val nearbyStopsCache = java.util.concurrent.ConcurrentHashMap<String, List<Pair<Int, Double>>>()
 
-    fun findStopsWithinRadiusCached(lat: Double, lon: Double, maxMeters: Double): List<Pair<Int, Double>> {
+    override fun findStopsWithinRadiusCached(lat: Double, lon: Double, maxMeters: Double): List<Pair<Int, Double>> {
         val key = "${Math.round(lat * 100_000.0)}|${Math.round(lon * 100_000.0)}|${maxMeters.toInt()}"
         nearbyStopsCache[key]?.let { return it }
 
@@ -215,7 +246,7 @@ class RaptorData(
      * Группировка всех платформ с одинаковым названием (например, все перроны "Rondo Kaponiera")
      * в один массив индексов для бесшовного поиска Пункт А -> Пункт Б.
      */
-    val stopIndicesByNormalizedName: Map<String, IntArray> by lazy {
+    override val stopIndicesByNormalizedName: Map<String, IntArray> by lazy {
         val grouped = LinkedHashMap<String, MutableList<Int>>(stopCount / 2 + 1)
         for (i in 0 until stopCount) {
             val key = normalizeStopName(stopNames[i])
@@ -229,7 +260,7 @@ class RaptorData(
      * все платформы одного узла (например, все перроны "Rondo Kaponiera") получают один и тот же ID.
      * Используется в RAPTOR за O(1), чтобы запретить абсурдную поездку между платформами одной остановки.
      */
-    val stopGroupIds: IntArray by lazy {
+    override val stopGroupIds: IntArray by lazy {
         val ids = IntArray(stopCount)
         var groupId = 0
         for (indices in stopIndicesByNormalizedName.values) {
@@ -250,10 +281,22 @@ class RaptorData(
         }
     }
 
+    override fun findTripIndex(tripId: String): Int = tripIdToIndex[tripId] ?: -1
+
+    override fun resolveTripDelayArray(tripDelays: Map<String, Int>): IntArray? {
+        if (tripDelays.isEmpty()) return null
+        val arr = IntArray(tripCount)
+        for ((id, delay) in tripDelays) {
+            val idx = tripIdToIndex[id] ?: continue
+            arr[idx] = delay
+        }
+        return arr
+    }
+
     /**
      * Возвращает все индексы платформ, имеющих то же название, что и [stopId].
      */
-    fun findSiblingStopIndices(stopId: String): IntArray {
+    override fun findSiblingStopIndices(stopId: String): IntArray {
         val idx = stopIdToIndex[stopId] ?: return IntArray(0)
         val key = normalizeStopName(stopNames[idx])
         return stopIndicesByNormalizedName[key] ?: intArrayOf(idx)
