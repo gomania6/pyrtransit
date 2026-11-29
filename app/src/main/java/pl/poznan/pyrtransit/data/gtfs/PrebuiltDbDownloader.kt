@@ -12,10 +12,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
-import pl.poznan.pyrtransit.data.local.GtfsDatabase
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
-import pl.poznan.pyrtransit.domain.routing.RaptorDataCache
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -40,36 +38,62 @@ data class PrebuiltScheduleVersion(
     @SerialName("ui_meta_filename") val uiMetaFilename: String? = null,
     @SerialName("ui_meta_sha256") val uiMetaSha256: String? = null,
     @SerialName("ui_meta_size_bytes") val uiMetaSizeBytes: Long = 0L,
-    @SerialName("sha256") val sha256: String = "",
-    @SerialName("db_filename") val dbFilename: String = "poznan_schedule.db.gz",
-    @SerialName("size_bytes") val sizeBytes: Long = 0L,
-    @SerialName("compressed_size_bytes") val compressedSizeBytes: Long = 0L,
     @SerialName("stops_count") val stopsCount: Int = 0,
     @SerialName("trips_count") val tripsCount: Int = 0,
     @SerialName("rail_stops_count") val railStopsCount: Int = 0,
     @SerialName("rail_trips_count") val railTripsCount: Int = 0,
-    @SerialName("room_version") val roomVersion: Int = 1,
-    @SerialName("feed_version") val feedVersion: String? = null,
-    @SerialName("raptor_bundle_filename") val raptorBundleFilename: String? = null,
-    @SerialName("raptor_bundle_size_bytes") val raptorBundleSizeBytes: Long = 0L
+    @SerialName("feed_version") val feedVersion: String? = null
 )
 
 /**
- * Быстрое обновление расписания из GitHub Releases:
- * - Гибридный режим (`format_version >= 2`): скачивает `raptor_engine.bin.gz` + `ui_meta.db.gz`
- *   во временные `.tmp`-файлы, проверяет SHA-256, `PYRT` и `CRC32`, закрывает старый `MappedByteBuffer`
- *   и атомарно подменяет файлы.
- * - Legacy fallback (`format_version == 1`): скачивает `poznan_schedule.db.gz`.
+ * Быстрое обновление расписания из GitHub Releases (гибридный режим `format_version >= 2`):
+ * скачивает `raptor_engine.bin.gz` + `ui_meta.db.gz` во временные `.tmp`-файлы,
+ * проверяет SHA-256, `PYRT` и `CRC32`, закрывает старый `MappedByteBuffer`
+ * и атомарно подменяет файлы.
  */
 class PrebuiltDbDownloader(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
     private val databaseHolder: DatabaseHolder,
     private val preferencesRepository: PreferencesRepository,
-    private val transitGraphRepository: TransitGraphRepository? = null,
-    private val unusedPlaceholder: Any? = null
+    private val transitGraphRepository: TransitGraphRepository? = null
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+
+    init {
+        cleanupLegacyFiles()
+    }
+
+    /**
+     * Удаляет устаревшие файлы от legacy-схемы (`poznan_schedule.db*`, `raptor_graphs.bundle*`
+     * и их `-wal`/`-shm`/`-journal` журналы) в `filesDir`, `databases` и `cacheDir`,
+     * сохраняя актуальные `raptor_engine.bin`, `ui_meta.db`, `pedestrian_graph.bin`, `poznan_addresses.db` и `.pmtiles`.
+     */
+    fun cleanupLegacyFiles() {
+        runCatching {
+            val databasesDir = context.getDatabasePath(AppConfig.DATABASE_NAME).parentFile
+            val dirs = listOfNotNull(context.filesDir, databasesDir, context.cacheDir).distinctBy { it.absolutePath }
+            for (dir in dirs) {
+                if (!dir.exists() || !dir.isDirectory) continue
+                dir.listFiles()?.forEach { file ->
+                    val name = file.name
+                    val isPreserved = name == AppConfig.LOCAL_RAPTOR_BIN_FILENAME ||
+                        name == AppConfig.LOCAL_UI_META_FILENAME ||
+                        name == AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME ||
+                        name.startsWith(AppConfig.LOCAL_ADDRESSES_DB_FILENAME) ||
+                        name.endsWith(".pmtiles", ignoreCase = true)
+                    if (isPreserved) return@forEach
+
+                    val isLegacy = name.startsWith("poznan_schedule.db") ||
+                        name.startsWith("poznan_schedule_download") ||
+                        name.startsWith("raptor_graphs.bundle")
+                    if (isLegacy) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+        }
+    }
 
     fun fetchRemoteVersion(
         url: String = AppConfig.SCHEDULE_VERSION_URL
@@ -99,80 +123,11 @@ class PrebuiltDbDownloader(
             !remote.raptorBinSha256.isNullOrBlank() &&
             !remote.uiMetaSha256.isNullOrBlank()
 
-        if (isHybrid) {
-            syncHybridSchedule(remote, forceDownload).collect { emit(it) }
-            return@flow
+        if (!isHybrid) {
+            throw IOException("Удалённый version.json не содержит метаданных гибридного графа (format_version >= 2)")
         }
 
-        // Legacy SQLite v1 fallback
-        if (remote.roomVersion > GtfsDatabase.SCHEMA_VERSION) {
-            throw IOException(
-                "База расписания на сервере (v${remote.roomVersion}) требует обновления приложения (поддерживается v${GtfsDatabase.SCHEMA_VERSION})"
-            )
-        }
-
-        val localHash = preferencesRepository.getSyncMetadata().prebuiltDbSha256
-        val dbHasData = databaseHolder.dao.getStopCount() > 0
-        val localHasRail = databaseHolder.dao.getRailTripCount() > 0 && databaseHolder.dao.getRailRouteCount() > 0
-        val needsRailRepair = remote.railTripsCount > 0 && !localHasRail
-
-        if (!forceDownload && dbHasData && !needsRailRepair && localHash != null && localHash.equals(remote.sha256, ignoreCase = true)) {
-            emit(GtfsImportProgress("База расписания уже актуальна (${remote.buildDate.take(10)})", 1f, isFinished = true))
-            return@flow
-        }
-
-        emit(GtfsImportProgress("Скачивание готовой базы poznan_schedule.db.gz…", 0.20f))
-
-        val tmpFile = File(context.cacheDir, "poznan_schedule_download.db.tmp")
-        try {
-            downloadGunzipAndVerifySha256(
-                url = AppConfig.SCHEDULE_DB_GZ_URL,
-                destTmp = tmpFile,
-                expectedSha256 = remote.sha256,
-                expectedSizeBytes = remote.sizeBytes
-            ) { ratio ->
-                emit(
-                    GtfsImportProgress(
-                        stage = "Распаковка готовой базы…",
-                        progress = 0.20f + ratio * 0.65f,
-                        rowsImported = remote.tripsCount
-                    )
-                )
-            }
-
-            emit(GtfsImportProgress("Подмена локальной базы SQLite…", 0.86f, rowsImported = remote.tripsCount))
-            databaseHolder.replaceDatabaseFile(tmpFile)
-
-            val bundleName = remote.raptorBundleFilename
-            val prebuiltGraphsInstalled = if (!bundleName.isNullOrBlank()) {
-                emit(GtfsImportProgress("Загрузка предсобранного графа RAPTOR…", 0.92f, rowsImported = remote.tripsCount))
-                downloadAndInstallRaptorBundle(bundleName)
-            } else {
-                0
-            }
-
-            preferencesRepository.updatePrebuiltDbMetadata(
-                sha256 = remote.sha256,
-                buildDate = remote.buildDate,
-                feedVersion = remote.feedVersion
-            )
-            val readyMsg = if (prebuiltGraphsInstalled > 0) {
-                "Готовая база и кэш на $prebuiltGraphsInstalled дн. загружены (${remote.stopsCount} остановок)"
-            } else {
-                "Готовая база обновлена (${remote.stopsCount} остановок)"
-            }
-            emit(
-                GtfsImportProgress(
-                    stage = readyMsg,
-                    progress = 1f,
-                    rowsImported = remote.tripsCount,
-                    isFinished = true
-                )
-            )
-        } catch (e: Exception) {
-            if (tmpFile.exists()) tmpFile.delete()
-            throw e
-        }
+        syncHybridSchedule(remote, forceDownload).collect { emit(it) }
     }.flowOn(Dispatchers.IO)
 
     private fun syncHybridSchedule(
@@ -333,24 +288,4 @@ class PrebuiltDbDownloader(
             }
         }
     }
-
-    private fun downloadAndInstallRaptorBundle(bundleFilename: String): Int = runCatching {
-        val baseDir = AppConfig.SCHEDULE_DB_GZ_URL.substringBeforeLast('/')
-        val bundleUrl = if (bundleFilename.startsWith("http://") || bundleFilename.startsWith("https://")) {
-            bundleFilename
-        } else {
-            "$baseDir/$bundleFilename"
-        }
-        val req = Request.Builder().url(bundleUrl).build()
-        okHttpClient.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@runCatching 0
-            val stream = resp.body?.byteStream() ?: return@runCatching 0
-            val fingerprint = databaseHolder.getDatabaseFingerprint()
-            RaptorDataCache.installPrebuiltBundle(
-                gzipStream = stream,
-                cacheDir = context.cacheDir,
-                dbFingerprint = fingerprint
-            )
-        }
-    }.getOrDefault(0)
 }

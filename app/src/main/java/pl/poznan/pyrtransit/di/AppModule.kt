@@ -49,13 +49,27 @@ val appModule = module {
     single { WalkingRouteProvider(get()) }
     single { PedestrianRouter(androidContext(), get()) }
     single { MapDownloader(androidContext(), get(), get()) }
-    single { PrebuiltDbDownloader(androidContext(), get(), get(), get(), get(), get()) }
+    single {
+        PrebuiltDbDownloader(
+            context = androidContext(),
+            okHttpClient = get<OkHttpClient>(),
+            databaseHolder = get<DatabaseHolder>(),
+            preferencesRepository = get<PreferencesRepository>(),
+            transitGraphRepository = get<TransitGraphRepository>()
+        )
+    }
     single { GtfsImporter(get(), get(), get()) }
     single { GtfsRtClient(get()) }
-    single { RealtimeRepository(get()) }
+    single { RealtimeRepository(get<GtfsRtClient>()) }
     single { ZtmAlertsRepository(androidContext(), get(), get()) }
     single { RaptorEngine(get()) }
-    single { TransitGraphRepository(get(), get(), get()) }
+    single {
+        TransitGraphRepository(
+            databaseHolder = get<DatabaseHolder>(),
+            uiMetaDatabase = get<UiMetaDatabase>(),
+            realtimeRepository = get<RealtimeRepository>()
+        )
+    }
 
     viewModel { OnboardingViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }

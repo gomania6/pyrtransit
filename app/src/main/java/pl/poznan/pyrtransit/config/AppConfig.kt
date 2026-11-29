@@ -71,7 +71,7 @@ object AppConfig {
     const val LOCAL_ADDRESSES_DB_FILENAME = "poznan_addresses.db"
 
     // -------------------------------------------------------------------------
-    // 4. «Бесплатный сервер» через GitHub Actions (готовая SQLite-база)
+    // 4. «Бесплатный сервер» через GitHub Actions (гибридный граф RAPTOR CSR + UI Meta DB)
     // -------------------------------------------------------------------------
     /** Метаданные ночной сборки расписания (~100 байт). */
     const val SCHEDULE_VERSION_URL =
@@ -91,15 +91,7 @@ object AppConfig {
     /** Локальное имя лёгкой UI SQLite-базы в `context.filesDir`. */
     const val LOCAL_UI_META_FILENAME = "ui_meta.db"
 
-    /** Сжатая готовая SQLite-база расписаний (legacy fallback). */
-    const val SCHEDULE_DB_GZ_URL =
-        "https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/poznan_schedule.db.gz"
-
-    /** Предсобранный бинарный бандл готовых графов RAPTOR (legacy fallback). */
-    const val SCHEDULE_RAPTOR_BUNDLE_URL =
-        "https://github.com/gomania6/pyrtransit/releases/download/schedule-latest/raptor_graphs.bundle.gz"
-
-    /** Имя локального файла базы Room (legacy) */
+    /** Имя локального файла базы Room (для прямого GTFS ZIP fallback) */
     const val DATABASE_NAME = "ztm_poznan_gtfs.db"
 
     /** Проверяет, подставил ли пользователь свой репозиторий вместо плейсхолдера USER/REPO */

@@ -278,10 +278,12 @@ class MainActivity : ComponentActivity() {
                     if (remote != null) {
                         val hasRail = transitGraphRepository.hasRailData()
                         val needsRailRepair = remote.railTripsCount > 0 && !hasRail
+                        val remoteBinSha = remote.raptorBinSha256
                         val isSame = hasData &&
                             !needsRailRepair &&
+                            !remoteBinSha.isNullOrBlank() &&
                             localMeta.prebuiltDbSha256 != null &&
-                            localMeta.prebuiltDbSha256.equals(remote.sha256, ignoreCase = true)
+                            localMeta.prebuiltDbSha256.equals(remoteBinSha, ignoreCase = true)
                         if (!isSame) {
                             prebuiltDbDownloader.syncFromGitHubReleases(forceDownload = needsRailRepair).collect()
                             transitGraphRepository.reloadForToday(preferDiskCache = true)

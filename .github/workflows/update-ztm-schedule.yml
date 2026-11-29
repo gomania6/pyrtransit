@@ -60,6 +60,8 @@ jobs:
           TAG="schedule-latest"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json --clobber
+            gh release delete-asset "$TAG" poznan_schedule.db.gz -y || true
+            gh release delete-asset "$TAG" raptor_graphs.bundle.gz -y || true
           else
             gh release create "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json \
               --title "ZTM Poznań Hybrid Schedule (RAPTOR CSR + UI Meta)" \
