@@ -69,6 +69,7 @@ data class HomeUiState(
     val userLocation: UserLocation? = null,
     val isRefreshing: Boolean = false,
     val graphReady: Boolean = false,
+    val scheduleCheckCompleted: Boolean = false,
 
     val editingSlot: QuickDestinationSlot? = null,
     val slotSearchQuery: String = "",
@@ -134,6 +135,10 @@ class HomeViewModel(
     private var slotSearchJob: Job? = null
 
     init {
+        val initialReady = transitGraphRepository.graph.value != null ||
+            transitGraphRepository.hasNonEmptyDatabaseFileSync()
+        _uiState.update { it.copy(graphReady = initialReady) }
+
         // Восстанавливаем последний активный маршрут (чтобы при возврате с результатов можно было сразу его изменить)
         transitGraphRepository.activeSearchRequest.value?.let { req ->
             _uiState.update {
@@ -144,6 +149,36 @@ class HomeViewModel(
                     toQuery = req.to.displayName,
                     plannedTime = req.plannedTime
                 )
+            }
+        }
+        viewModelScope.launch {
+            transitGraphRepository.localScheduleStatus.collect { status ->
+                if (status != null) {
+                    _uiState.update {
+                        it.copy(
+                            graphReady = status.isReady,
+                            scheduleCheckCompleted = true
+                        )
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            transitGraphRepository.graph.collect { graph ->
+                if (graph != null) {
+                    val status = transitGraphRepository.verifyLocalScheduleStatus()
+                    if (status.isReady) {
+                        preferencesRepository.syncLocalSchedulePresenceIfNeeded(
+                            dbLastModifiedMs = transitGraphRepository.getDatabaseLastModifiedMs()
+                        )
+                    }
+                    _uiState.update {
+                        it.copy(
+                            graphReady = status.isReady,
+                            scheduleCheckCompleted = true
+                        )
+                    }
+                }
             }
         }
         refreshDashboard()
@@ -165,13 +200,27 @@ class HomeViewModel(
     fun refreshDashboard() {
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshing = true) }
+            // Проверяем фактическое наличие локальной базы GTFS на диске и её календарный диапазон (end_date >= today)
+            val status = transitGraphRepository.verifyLocalScheduleStatus()
             val graph = transitGraphRepository.ensureLoadedForToday()
+            val ready = status.isReady || (graph != null && status.isCalendarCurrent)
+            if (ready) {
+                preferencesRepository.syncLocalSchedulePresenceIfNeeded(
+                    dbLastModifiedMs = transitGraphRepository.getDatabaseLastModifiedMs()
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    graphReady = ready,
+                    scheduleCheckCompleted = true
+                )
+            }
+
             val loc = (locationProvider.getStrictCurrentLocation() as? StrictLocationResult.Success)?.location
             realtimeRepository.refreshOnce()
             _uiState.update {
                 it.copy(
                     userLocation = loc,
-                    graphReady = graph != null,
                     isRefreshing = false
                 )
             }
@@ -852,6 +901,6 @@ class HomeViewModel(
             maxStops = 3,
             departuresPerStop = 4
         )
-        _uiState.update { it.copy(nearbyBoards = boards, graphReady = true) }
+        _uiState.update { it.copy(nearbyBoards = boards) }
     }
 }

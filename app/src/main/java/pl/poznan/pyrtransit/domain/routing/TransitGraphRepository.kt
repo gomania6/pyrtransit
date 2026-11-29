@@ -41,6 +41,9 @@ class TransitGraphRepository(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _localScheduleStatus = MutableStateFlow<LocalScheduleStatus?>(null)
+    val localScheduleStatus: StateFlow<LocalScheduleStatus?> = _localScheduleStatus.asStateFlow()
+
     /** Кэш последнего выбранного маршрута для мгновенного перехода на экран деталей и карты */
     private val _selectedJourney = MutableStateFlow<TransitJourney?>(null)
     val selectedJourney: StateFlow<TransitJourney?> = _selectedJourney.asStateFlow()
@@ -89,7 +92,49 @@ class TransitGraphRepository(
     }
 
     suspend fun hasDatabaseData(): Boolean = withContext(Dispatchers.IO) {
-        dao.getStopCount() > 0 && dao.getTripCount() > 0
+        databaseHolder.hasNonEmptyDatabaseFile() && dao.getStopCount() > 0 && dao.getTripCount() > 0
+    }
+
+    fun hasNonEmptyDatabaseFileSync(): Boolean = databaseHolder.hasNonEmptyDatabaseFile()
+
+    fun getDatabaseLastModifiedMs(): Long {
+        val f = databaseHolder.getDatabaseFile()
+        return if (f.exists()) f.lastModified() else 0L
+    }
+
+    /**
+     * Проверяет фактическое наличие непустого файла GTFS на диске (`File.exists()` и размер > 0),
+     * наличие остановок/рейсов и актуальность календарного диапазона (`end_date >= today`).
+     */
+    suspend fun verifyLocalScheduleStatus(
+        today: LocalDate = LocalDate.now(WARSAW_ZONE)
+    ): LocalScheduleStatus = withContext(Dispatchers.IO) {
+        val dbFile = databaseHolder.getDatabaseFile()
+        val exists = dbFile.exists()
+        val sizeBytes = if (exists) dbFile.length() else 0L
+        if (!exists || sizeBytes <= 0L) {
+            return@withContext evaluateScheduleValidity(
+                fileExists = exists,
+                fileSizeBytes = sizeBytes,
+                stopsCount = 0,
+                tripsCount = 0,
+                maxCalendarEndDateYyyymmdd = null,
+                todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
+            ).also { _localScheduleStatus.value = it }
+        }
+        val stopsCount = runCatching { dao.getStopCount() }.getOrDefault(0)
+        val tripsCount = runCatching { dao.getTripCount() }.getOrDefault(0)
+        val maxCalEnd = runCatching { dao.getMaxCalendarEndDate() }.getOrNull()
+        val maxCalDate = runCatching { dao.getMaxCalendarDate() }.getOrNull()
+        val maxEnd = listOfNotNull(maxCalEnd, maxCalDate).maxOrNull()
+        evaluateScheduleValidity(
+            fileExists = true,
+            fileSizeBytes = sizeBytes,
+            stopsCount = stopsCount,
+            tripsCount = tripsCount,
+            maxCalendarEndDateYyyymmdd = maxEnd,
+            todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
+        ).also { _localScheduleStatus.value = it }
     }
 
     suspend fun hasRailData(): Boolean = withContext(Dispatchers.IO) {
@@ -146,16 +191,24 @@ class TransitGraphRepository(
                 }
             }
 
-            // 2. Быстрая сборка из Room SQLite (с раздельным fallback ZTM + ж/д и прямым чтением курсора)
+            // 2. Быстрая сборка из Room SQLite (с раздельным fallback ZTM + ж/д, ночными 24:00+ вчерашних суток и прямым чтением курсора)
             val stops = dao.getAllStops()
             if (stops.isEmpty()) return@withContext null
             val serviceIdsToLoad = resolveActiveServicesForDate(date)
+            val yesterdayServiceIds = resolveActiveServicesForDate(date.minusDays(1))
             val routes = dao.getAllRoutes()
             val transfers = dao.getAllTransfers()
-            val trips = serviceIdsToLoad.chunked(500).flatMap { chunk ->
+            val todayTrips = serviceIdsToLoad.chunked(500).flatMap { chunk ->
                 dao.getTripsForServices(chunk)
             }
-            val stopTimes = loadStopTimesForServicesFast(serviceIdsToLoad)
+            val todayStopTimes = loadStopTimesForServicesFast(serviceIdsToLoad)
+            val (yestTrips, yestStopTimes) = loadOvernightTripsAndStopTimesForServices(yesterdayServiceIds)
+            val (trips, stopTimes) = TransitGraphBuilder.mergeYesterdayOvernightTrips(
+                todayTrips = todayTrips,
+                todayStopTimes = todayStopTimes,
+                yesterdayTrips = yestTrips,
+                yesterdayStopTimes = yestStopTimes
+            )
             val built = TransitGraphBuilder.build(
                 serviceDateYyyymmdd = dateInt,
                 stops = stops,
@@ -209,7 +262,7 @@ class TransitGraphRepository(
                     }
                 }
 
-                // 2. Быстрая сборка из Room SQLite (с раздельным fallback ZTM + ж/д и асинхронным сохранением кэша)
+                // 2. Быстрая сборка из Room SQLite (с раздельным fallback ZTM + ж/д, ночными 24:00+ вчерашних суток и асинхронным сохранением кэша)
                 val stops = dao.getAllStops()
                 if (stops.isEmpty()) {
                     cachedStopGroups = null
@@ -217,14 +270,22 @@ class TransitGraphRepository(
                     return@withContext null
                 }
                 val serviceIdsToLoad = resolveActiveServicesForDate(date)
+                val yesterdayServiceIds = resolveActiveServicesForDate(date.minusDays(1))
                 val routes = dao.getAllRoutes()
                 val transfers = dao.getAllTransfers()
 
                 // SQLite имеет лимит на кол-во bind-параметров (999) -> грузим чанками по 500
-                val trips = serviceIdsToLoad.chunked(500).flatMap { chunk ->
+                val todayTrips = serviceIdsToLoad.chunked(500).flatMap { chunk ->
                     dao.getTripsForServices(chunk)
                 }
-                val stopTimes = loadStopTimesForServicesFast(serviceIdsToLoad)
+                val todayStopTimes = loadStopTimesForServicesFast(serviceIdsToLoad)
+                val (yestTrips, yestStopTimes) = loadOvernightTripsAndStopTimesForServices(yesterdayServiceIds)
+                val (trips, stopTimes) = TransitGraphBuilder.mergeYesterdayOvernightTrips(
+                    todayTrips = todayTrips,
+                    todayStopTimes = todayStopTimes,
+                    yesterdayTrips = yestTrips,
+                    yesterdayStopTimes = yestStopTimes
+                )
 
                 val built = TransitGraphBuilder.build(
                     serviceDateYyyymmdd = dateInt,
@@ -313,10 +374,20 @@ class TransitGraphRepository(
 
     suspend fun searchStops(query: String, limit: Int = 25): List<StopEntity> =
         withContext(Dispatchers.IO) {
-            if (query.isBlank()) {
-                dao.getAllStops().take(limit)
+            val allStops = dao.getAllStops()
+            val trimmed = query.trim()
+            if (trimmed.isEmpty()) {
+                allStops.take(limit)
             } else {
-                dao.searchStops(query.trim(), limit)
+                allStops.asSequence()
+                    .mapNotNull { stop ->
+                        val score = TextSearchUtils.matchScore(trimmed, stop.stopName, stop.stopCode)
+                        if (score > 0) stop to score else null
+                    }
+                    .sortedWith(compareByDescending<Pair<StopEntity, Int>> { it.second }.thenBy { it.first.stopName })
+                    .take(limit)
+                    .map { it.first }
+                    .toList()
             }
         }
 
@@ -362,6 +433,28 @@ class TransitGraphRepository(
     companion object {
         private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
         private const val RAIL_SERVICE_PREFIX = "rail_"
+        private const val SKA_SERVICE_PREFIX = "ska_"
+
+        fun evaluateScheduleValidity(
+            fileExists: Boolean,
+            fileSizeBytes: Long,
+            stopsCount: Int,
+            tripsCount: Int,
+            maxCalendarEndDateYyyymmdd: Int?,
+            todayYyyymmdd: Int
+        ): LocalScheduleStatus {
+            val hasRows = stopsCount > 0 && tripsCount > 0
+            val isCurrent = maxCalendarEndDateYyyymmdd != null && maxCalendarEndDateYyyymmdd >= todayYyyymmdd
+            val isReady = fileExists && fileSizeBytes > 0L && hasRows && isCurrent
+            return LocalScheduleStatus(
+                dbFileExists = fileExists,
+                dbFileSizeBytes = fileSizeBytes,
+                hasRows = hasRows,
+                maxValidDateYyyymmdd = maxCalendarEndDateYyyymmdd,
+                isCalendarCurrent = isCurrent,
+                isReady = isReady
+            )
+        }
 
         fun groupStopsByName(stops: List<StopEntity>): List<StopGroup> {
             val grouped = LinkedHashMap<String, MutableList<StopEntity>>()
@@ -487,6 +580,37 @@ class TransitGraphRepository(
         }
 
     /**
+     * Загружает из вчерашних активных `service_id` все ночные рейсы, имеющие остановки `>= 24:00:00` (`>= 86400 сек`).
+     */
+    private suspend fun loadOvernightTripsAndStopTimesForServices(
+        yesterdayServiceIds: List<String>
+    ): Pair<List<pl.poznan.pyrtransit.data.local.entity.TripEntity>, List<StopTimeEntity>> =
+        withContext(Dispatchers.IO) {
+            if (yesterdayServiceIds.isEmpty()) return@withContext emptyList<pl.poznan.pyrtransit.data.local.entity.TripEntity>() to emptyList()
+            val db = databaseHolder.database.openHelper.readableDatabase
+            val overnightTripIds = ArrayList<String>(256)
+            for (chunk in yesterdayServiceIds.chunked(500)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                val sql = "SELECT DISTINCT t.trip_id " +
+                    "FROM trips t " +
+                    "INNER JOIN stop_times st ON st.trip_id = t.trip_id " +
+                    "WHERE t.service_id IN ($placeholders) " +
+                    "AND (st.departure_time_sec >= 86400 OR st.arrival_time_sec >= 86400)"
+                db.query(sql, chunk.toTypedArray()).use { c ->
+                    while (c.moveToNext()) {
+                        overnightTripIds.add(c.getString(0))
+                    }
+                }
+            }
+            if (overnightTripIds.isEmpty()) {
+                return@withContext emptyList<pl.poznan.pyrtransit.data.local.entity.TripEntity>() to emptyList()
+            }
+            val trips = overnightTripIds.chunked(500).flatMap { dao.getTripsByIds(it) }
+            val stopTimes = overnightTripIds.chunked(500).flatMap { dao.getStopTimesForTrips(it) }
+            trips to stopTimes
+        }
+
+    /**
      * Разрешает активные `service_id` на дату [date] НЕЗАВИСИМО для ZTM (автобусы/трамваи)
      * и для электричек (`rail_*`). Если у одного из источников календарь начинается завтра
      * или устарел, его fallback срабатывает независимо и не глушится вторым источником!
@@ -504,11 +628,16 @@ class TransitGraphRepository(
             calendarDatesForDate = calendarDates
         )
 
-        val ztmActive = exactActive.filterNot { it.startsWith(RAIL_SERVICE_PREFIX) }.toMutableSet()
+        val ztmActive = exactActive.filterNot {
+            it.startsWith(RAIL_SERVICE_PREFIX) || it.startsWith(SKA_SERVICE_PREFIX)
+        }.toMutableSet()
         val railActive = exactActive.filter { it.startsWith(RAIL_SERVICE_PREFIX) }.toMutableSet()
+        val skaActive = exactActive.filter { it.startsWith(SKA_SERVICE_PREFIX) }.toMutableSet()
 
         if (ztmActive.isEmpty()) {
-            val ztmCalendars = calendars.filterNot { it.serviceId.startsWith(RAIL_SERVICE_PREFIX) }
+            val ztmCalendars = calendars.filterNot {
+                it.serviceId.startsWith(RAIL_SERVICE_PREFIX) || it.serviceId.startsWith(SKA_SERVICE_PREFIX)
+            }
             val byDay = ztmCalendars.filter { cal ->
                 when (dayTypeOverride) {
                     TimetableDayType.WEEKDAY -> cal.monday || cal.tuesday || cal.wednesday || cal.thursday || cal.friday
@@ -518,6 +647,21 @@ class TransitGraphRepository(
                 }
             }.map { it.serviceId }
             ztmActive.addAll(byDay.ifEmpty { ztmCalendars.map { it.serviceId } })
+        }
+
+        if (skaActive.isEmpty()) {
+            val skaCalendars = calendars.filter { it.serviceId.startsWith(SKA_SERVICE_PREFIX) }
+            if (skaCalendars.isNotEmpty()) {
+                val byDay = skaCalendars.filter { cal ->
+                    when (dayTypeOverride) {
+                        TimetableDayType.WEEKDAY -> cal.monday || cal.tuesday || cal.wednesday || cal.thursday || cal.friday
+                        TimetableDayType.SATURDAY -> cal.saturday
+                        TimetableDayType.SUNDAY -> cal.sunday
+                        else -> matchesDayOfWeek(cal, date.dayOfWeek)
+                    }
+                }.map { it.serviceId }
+                skaActive.addAll(byDay.ifEmpty { skaCalendars.map { it.serviceId } })
+            }
         }
 
         if (railActive.isEmpty()) {
@@ -577,7 +721,7 @@ class TransitGraphRepository(
             }
         }
 
-        return (ztmActive + railActive).toList()
+        return (ztmActive + railActive + skaActive).toList()
     }
 
     /**
@@ -609,7 +753,32 @@ class TransitGraphRepository(
             allRoutes
         }
 
-        filtered.sortedWith(
+        val deduped = LinkedHashMap<String, RouteEntity>(filtered.size)
+        val orderedCandidates = filtered.sortedWith(
+            compareBy<RouteEntity>(
+                { if (it.routeId.startsWith(SKA_SERVICE_PREFIX)) 1 else 0 },
+                { it.routeType },
+                { it.shortName.toIntOrNull() ?: Int.MAX_VALUE },
+                { it.shortName }
+            )
+        )
+        for (route in orderedCandidates) {
+            val isRail = route.routeType == 2 ||
+                route.routeType == 100 ||
+                route.routeType == 109 ||
+                route.routeId.startsWith(RAIL_SERVICE_PREFIX)
+            val categoryKey = when {
+                route.routeType == 0 || route.routeType == 900 -> "TRAM"
+                isRail -> "RAIL"
+                else -> "BUS"
+            }
+            val key = "$categoryKey|${route.shortName.trim().uppercase()}"
+            if (key !in deduped) {
+                deduped[key] = route
+            }
+        }
+
+        deduped.values.sortedWith(
             compareBy<RouteEntity>(
                 { it.routeType },
                 { it.shortName.toIntOrNull() ?: Int.MAX_VALUE },
@@ -1046,6 +1215,15 @@ data class StaticDirectionTimetable(
     val directionId: Int,
     val headsign: String,
     val stops: List<StaticStopTimetable>
+)
+
+data class LocalScheduleStatus(
+    val dbFileExists: Boolean,
+    val dbFileSizeBytes: Long,
+    val hasRows: Boolean,
+    val maxValidDateYyyymmdd: Int?,
+    val isCalendarCurrent: Boolean,
+    val isReady: Boolean
 )
 
 data class CachedRouteResults(

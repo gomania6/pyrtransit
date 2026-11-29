@@ -487,7 +487,7 @@ class PreferencesRepository(private val context: Context) {
                 allowRiskyTransfers = prefs[Keys.ALLOW_RISKY_TRANSFERS] ?: false,
                 isUlgowyTicket = prefs[Keys.IS_ULGOWY_TICKET] ?: false,
                 walkingPace = WalkingPace.fromKey(prefs[Keys.WALKING_PACE]),
-                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 600).coerceIn(300, 1000),
+                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 650).coerceIn(300, 1000),
                 considerRushHourTraffic = prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] ?: true
             ),
             tripNotifications = TripNotificationSettings(
@@ -691,7 +691,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.MIN_TRANSFER_MINUTES] = 3
             prefs[Keys.ALLOW_RISKY_TRANSFERS] = false
             prefs[Keys.WALKING_PACE] = WalkingPace.NORMAL.key
-            prefs[Keys.MAX_ORIGIN_WALK_METERS] = 600
+            prefs[Keys.MAX_ORIGIN_WALK_METERS] = 650
             prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] = true
         }
     }
@@ -700,6 +700,31 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setOnboardingCompleted(completed: Boolean) {
         context.dataStore.edit { it[Keys.ONBOARDING_COMPLETED] = completed }
+    }
+
+    /**
+     * Синхронизирует флаги готовности базы расписаний в DataStore с фактическим наличием
+     * валидного файла GTFS на диске, чтобы статус на главном экране и в настройках всегда совпадал.
+     */
+    suspend fun syncLocalSchedulePresenceIfNeeded(
+        dbLastModifiedMs: Long,
+        fallbackSyncEpochMs: Long = System.currentTimeMillis()
+    ) {
+        context.dataStore.edit { prefs ->
+            if (prefs[Keys.ONBOARDING_COMPLETED] != true) {
+                prefs[Keys.ONBOARDING_COMPLETED] = true
+            }
+            if ((prefs[Keys.LAST_GTFS_SYNC_MS] ?: 0L) <= 0L) {
+                prefs[Keys.LAST_GTFS_SYNC_MS] = if (dbLastModifiedMs > 0L) dbLastModifiedMs else fallbackSyncEpochMs
+            }
+            if (prefs[Keys.LAST_PREBUILT_BUILD_DATE].isNullOrBlank() && dbLastModifiedMs > 0L) {
+                val dateStr = java.time.Instant.ofEpochMilli(dbLastModifiedMs)
+                    .atZone(ZoneId.of("Europe/Warsaw"))
+                    .toLocalDate()
+                    .toString()
+                prefs[Keys.LAST_PREBUILT_BUILD_DATE] = dateStr
+            }
+        }
     }
 
     suspend fun updateSyncMetadata(

@@ -127,6 +127,12 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            val status = transitGraphRepository.verifyLocalScheduleStatus()
+            if (status.isReady) {
+                preferencesRepository.syncLocalSchedulePresenceIfNeeded(
+                    dbLastModifiedMs = transitGraphRepository.getDatabaseLastModifiedMs()
+                )
+            }
             transitGraphRepository.ensureLoadedForToday()
             transitGraphRepository.searchStopGroups("", limit = 1)
             val settings = preferencesRepository.getAppSettings()

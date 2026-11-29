@@ -13,6 +13,45 @@ object TextSearchUtils {
     private val DIACRITIC_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
     private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
 
+    private val POLISH_TOKEN_SYNONYMS: Map<String, List<String>> = mapOf(
+        "sw" to listOf("sw", "swiety", "swieta", "swietego", "swietej"),
+        "swiety" to listOf("swiety", "sw"),
+        "swieta" to listOf("swieta", "sw"),
+        "swietego" to listOf("swietego", "sw"),
+        "swietej" to listOf("swietej", "sw"),
+        "al" to listOf("al", "aleja", "aleje", "alej"),
+        "aleja" to listOf("aleja", "al"),
+        "aleje" to listOf("aleje", "al"),
+        "os" to listOf("os", "osiedle"),
+        "osiedle" to listOf("osiedle", "os"),
+        "pl" to listOf("pl", "plac"),
+        "plac" to listOf("plac", "pl"),
+        "ul" to listOf("ul", "ulica"),
+        "ulica" to listOf("ulica", "ul"),
+        "gen" to listOf("gen", "generala"),
+        "generala" to listOf("generala", "gen"),
+        "ks" to listOf("ks", "ksiedza"),
+        "ksiedza" to listOf("ksiedza", "ks"),
+        "marsz" to listOf("marsz", "marszalka"),
+        "marszalka" to listOf("marszalka", "marsz"),
+        "rtm" to listOf("rtm", "rotmistrza"),
+        "rotmistrza" to listOf("rotmistrza", "rtm"),
+        "abp" to listOf("abp", "arcybiskupa"),
+        "arcybiskupa" to listOf("arcybiskupa", "abp"),
+        "bp" to listOf("bp", "biskupa"),
+        "biskupa" to listOf("biskupa", "bp"),
+        "kard" to listOf("kard", "kardynala"),
+        "kardynala" to listOf("kardynala", "kard"),
+        "prof" to listOf("prof", "profesora"),
+        "profesora" to listOf("profesora", "prof")
+    )
+
+    fun expandTokenVariants(token: String): List<String> {
+        val folded = foldDiacritics(token)
+        if (folded.isEmpty()) return emptyList()
+        return POLISH_TOKEN_SYNONYMS[folded] ?: listOf(folded)
+    }
+
     fun foldDiacritics(input: String): String {
         if (input.isEmpty()) return ""
         val sb = StringBuilder(input.length)
@@ -75,17 +114,21 @@ object TextSearchUtils {
 
         var totalTokenScore = 0
         for (qTok in queryTokens) {
+            val qVariants = expandTokenVariants(qTok)
             var bestTokScore = 0
             for (nTok in nameTokens) {
-                val score = when {
-                    nTok == qTok -> 150
-                    nTok.startsWith(qTok) -> 125
-                    nTok.contains(qTok) -> 95
-                    qTok.length >= 4 && isWithinEditDistanceOne(qTok, nTok.take(qTok.length + 1)) -> 70
-                    qTok.length >= 4 && isWithinEditDistanceOne(qTok, nTok) -> 65
-                    else -> 0
+                for (qVar in qVariants) {
+                    val isAlias = qVar != qTok
+                    val score = when {
+                        nTok == qVar -> if (isAlias) 140 else 150
+                        nTok.startsWith(qVar) -> if (isAlias) 115 else 125
+                        nTok.contains(qVar) -> if (isAlias) 85 else 95
+                        !isAlias && qVar.length >= 4 && isWithinEditDistanceOne(qVar, nTok.take(qVar.length + 1)) -> 70
+                        !isAlias && qVar.length >= 4 && isWithinEditDistanceOne(qVar, nTok) -> 65
+                        else -> 0
+                    }
+                    if (score > bestTokScore) bestTokScore = score
                 }
-                if (score > bestTokScore) bestTokScore = score
             }
             if (bestTokScore == 0) return 0
             totalTokenScore += bestTokScore

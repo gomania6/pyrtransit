@@ -25,7 +25,7 @@ class OffDojadeApp : Application() {
             androidContext(this@OffDojadeApp)
             modules(appModule)
         }
-        // Планируем фоновую автосинхронизацию оффлайн-расписания каждые 12 часов
+        // Планируем фоновую автосинхронизацию оффлайн-расписания каждые 6 часов по Wi-Fi
         GtfsSyncWorker.scheduleBackgroundSync(this)
 
         // Заранее прогреваем граф RAPTOR (на сегодня и на завтра) и кэш остановок сразу при старте процесса,

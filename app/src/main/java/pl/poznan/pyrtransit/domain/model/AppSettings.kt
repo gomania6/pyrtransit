@@ -91,13 +91,13 @@ enum class TransportMode(val key: String, val gtfsRouteType: Int?) {
             entries.firstOrNull { it.key.equals(key, ignoreCase = true) }
 
         /**
-         * Определяет, является ли линия ночной (в ZTM Poznań это номера 201–259 или начинающиеся на N).
+         * Определяет, является ли линия ночной (в ZTM Poznań это номера 201–299 или начинающиеся на N).
          */
         fun isNightLine(shortName: String): Boolean {
             val trimmed = shortName.trim().uppercase()
             if (trimmed.startsWith("N") && trimmed.length >= 2 && trimmed[1].isDigit()) return true
             val num = trimmed.toIntOrNull()
-            return num != null && num in 201..259
+            return num != null && num in 201..299
         }
 
         fun matches(routeType: Int, shortName: String, enabled: Set<TransportMode>): Boolean {
@@ -129,7 +129,7 @@ data class TripSettings(
     val allowRiskyTransfers: Boolean = false,
     val isUlgowyTicket: Boolean = false,
     val walkingPace: WalkingPace = WalkingPace.NORMAL,
-    val maxOriginWalkMeters: Int = 600,
+    val maxOriginWalkMeters: Int = 650,
     val considerRushHourTraffic: Boolean = true
 ) {
     val effectiveMaxTransfers: Int
@@ -173,7 +173,7 @@ data class TripSettings(
             minTransferMinutes != 3 ||
             allowRiskyTransfers ||
             walkingPace != WalkingPace.NORMAL ||
-            maxOriginWalkMeters != 600
+            maxOriginWalkMeters != 650
 }
 
 data class TripNotificationSettings(

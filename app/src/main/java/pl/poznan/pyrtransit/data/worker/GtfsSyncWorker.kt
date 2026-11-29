@@ -104,9 +104,10 @@ class GtfsSyncWorker(
 
     companion object {
         private const val UNIQUE_WORK_NAME = "ztm_poznan_background_gtfs_sync"
+        const val SYNC_INTERVAL_HOURS = 6L
 
         /**
-         * Планирует периодическое фоновое обновление расписаний и офлайн-карты (раз в 12 часов)
+         * Планирует периодическое фоновое обновление расписаний и офлайн-карты (каждые 6 часов)
          * СТРОГО по Wi-Fi (`NetworkType.UNMETERED`) и при достаточном заряде батареи.
          */
         fun scheduleBackgroundSync(context: Context) {
@@ -115,7 +116,7 @@ class GtfsSyncWorker(
                 .setRequiresBatteryNotLow(true)
                 .build()
 
-            val request = PeriodicWorkRequestBuilder<GtfsSyncWorker>(12, TimeUnit.HOURS)
+            val request = PeriodicWorkRequestBuilder<GtfsSyncWorker>(SYNC_INTERVAL_HOURS, TimeUnit.HOURS)
                 .setConstraints(constraints)
                 .build()
 

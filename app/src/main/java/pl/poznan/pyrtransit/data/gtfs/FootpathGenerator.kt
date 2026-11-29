@@ -3,19 +3,21 @@ package pl.poznan.pyrtransit.data.gtfs
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import pl.poznan.pyrtransit.data.local.entity.TransferEntity
+import pl.poznan.pyrtransit.domain.routing.PoznanHubTransferMatrix
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
  * Генерирует пешие пересадки (footpaths) между всеми парами остановок,
- * находящихся на расстоянии менее [maxDistanceMeters] (по умолчанию 300 м),
- * используя пространственную сетку (spatial grid) для быстрого поиска O(N).
+ * находящихся на расстоянии менее [maxDistanceMeters] (по умолчанию 350 м, а для ж/д станций — до 450 м),
+ * с учётом реального времени пересадок [PoznanHubTransferMatrix].
  */
 object FootpathGenerator {
 
-    // ~0.0027 deg lat ≈ 300 m, ~0.0045 deg lon at 52.4°N (Poznań) ≈ 300 m
-    private const val CELL_LAT_DEG = 0.003
-    private const val CELL_LON_DEG = 0.005
+    // ~0.0045 deg lat ≈ 500 m, ~0.0075 deg lon at 52.4°N (Poznań) ≈ 500 m
+    private const val CELL_LAT_DEG = 0.0045
+    private const val CELL_LON_DEG = 0.0075
+    private const val RAIL_FOOTPATH_MAX_METERS = 450.0
 
     fun generateFootpaths(
         stops: List<StopEntity>,
@@ -34,6 +36,7 @@ object FootpathGenerator {
         val generated = ArrayList<TransferEntity>(stops.size * 4)
 
         for (from in stops) {
+            val fromIsRail = PoznanHubTransferMatrix.isRailStationStop(from.stopId, from.stopName)
             val baseLatCell = latCell(from.stopLat)
             val baseLonCell = lonCell(from.stopLon)
 
@@ -44,19 +47,35 @@ object FootpathGenerator {
                         if (from.stopId == to.stopId) continue
                         if (existingPairs.contains(from.stopId to to.stopId)) continue
 
+                        val toIsRail = PoznanHubTransferMatrix.isRailStationStop(to.stopId, to.stopName)
+                        val limitMeters = if (fromIsRail || toIsRail) {
+                            maxOf(maxDistanceMeters, RAIL_FOOTPATH_MAX_METERS)
+                        } else {
+                            maxDistanceMeters
+                        }
+
                         val distance = GeoUtils.haversineMeters(
                             from.stopLat, from.stopLon,
                             to.stopLat, to.stopLon
                         )
-                        if (distance <= maxDistanceMeters) {
-                            val walkSec = GeoUtils.walkingTimeSeconds(distance, walkingSpeedMps)
+                        if (distance <= limitMeters) {
+                            val distInt = distance.roundToInt()
+                            val rawWalkSec = GeoUtils.walkingTimeSeconds(distance, walkingSpeedMps)
+                            val hubMinSec = PoznanHubTransferMatrix.minTransferSeconds(
+                                fromStopId = from.stopId,
+                                fromStopName = from.stopName,
+                                toStopId = to.stopId,
+                                toStopName = to.stopName,
+                                distanceMeters = distInt
+                            )
+                            val walkSec = if (hubMinSec != null) maxOf(rawWalkSec, hubMinSec) else rawWalkSec
                             generated.add(
                                 TransferEntity(
                                     fromStopId = from.stopId,
                                     toStopId = to.stopId,
                                     transferType = 2,
                                     minTransferTimeSec = walkSec,
-                                    distanceMeters = distance.roundToInt()
+                                    distanceMeters = distInt
                                 )
                             )
                         }

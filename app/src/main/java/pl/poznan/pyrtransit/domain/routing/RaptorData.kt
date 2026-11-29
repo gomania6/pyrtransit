@@ -138,7 +138,13 @@ class RaptorData(
     }
 
     companion object {
-        fun normalizeStopName(name: String): String =
-            name.trim().lowercase(java.util.Locale.ROOT)
+        private val ON_DEMAND_SUFFIX_REGEX = Regex("\\s*(?:\\(n/?[zż]\\)|n/[zż]|na\\s+żądanie|na\\s+zadanie)\\s*$")
+
+        fun normalizeStopName(name: String): String {
+            val folded = TextSearchUtils.foldDiacritics(name)
+            return ON_DEMAND_SUFFIX_REGEX.replace(folded, "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+        }
     }
 }

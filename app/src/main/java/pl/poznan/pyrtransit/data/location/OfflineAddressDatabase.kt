@@ -139,8 +139,15 @@ class OfflineAddressDatabase(private val dbFileProvider: () -> File?) {
         limit: Int
     ): List<ScoredAddressHit> {
         val matchExpr = tokens.joinToString(" ") { tok ->
-            val safe = tok.replace("\"", "")
-            "\"$safe\"*"
+            val variants = TextSearchUtils.expandTokenVariants(tok)
+                .map { it.replace("\"", "") }
+                .filter { it.isNotEmpty() }
+                .distinct()
+            when {
+                variants.isEmpty() -> "\"${tok.replace("\"", "")}\"*"
+                variants.size == 1 -> "\"${variants[0]}\"*"
+                else -> variants.joinToString(" OR ", prefix = "(", postfix = ")") { "\"$it\"*" }
+            }
         }
         val sql = """
             SELECT a.id, a.street, a.housenumber, a.place, a.city, a.poi_name, a.display_name, a.lat, a.lon, a.kind
@@ -166,10 +173,20 @@ class OfflineAddressDatabase(private val dbFileProvider: () -> File?) {
         tokens: List<String>,
         limit: Int
     ): List<ScoredAddressHit> {
-        val whereClauses = tokens.joinToString(" AND ") { "search_folded LIKE ?" }
-        val args = Array(tokens.size + 1) { idx ->
-            if (idx < tokens.size) "%${tokens[idx]}%" else limit.toString()
+        val clauseArgs = ArrayList<String>(tokens.size * 2 + 1)
+        val whereClauses = tokens.joinToString(" AND ") { tok ->
+            val variants = TextSearchUtils.expandTokenVariants(tok).ifEmpty { listOf(tok) }
+            if (variants.size == 1) {
+                clauseArgs.add("%${variants[0]}%")
+                "search_folded LIKE ?"
+            } else {
+                variants.joinToString(" OR ", prefix = "(", postfix = ")") { v ->
+                    clauseArgs.add("%$v%")
+                    "search_folded LIKE ?"
+                }
+            }
         }
+        clauseArgs.add(limit.toString())
         val sql = """
             SELECT id, street, housenumber, place, city, poi_name, display_name, lat, lon, kind
             FROM addresses
@@ -179,7 +196,7 @@ class OfflineAddressDatabase(private val dbFileProvider: () -> File?) {
         """.trimIndent()
 
         return runCatching {
-            database.rawQuery(sql, args).use { cursor ->
+            database.rawQuery(sql, clauseArgs.toTypedArray()).use { cursor ->
                 readCursorHits(cursor, tokens)
             }
         }.getOrDefault(emptyList())

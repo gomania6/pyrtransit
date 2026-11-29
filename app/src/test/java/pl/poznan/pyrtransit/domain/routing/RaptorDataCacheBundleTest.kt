@@ -224,4 +224,150 @@ class RaptorDataCacheBundleTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun pythonBuilder_mergesSkaDeduplicated_includesYesterdayOvernight24Plus_andSkipsUnchanged() {
+        val scriptFile = listOf(
+            File("scripts/build_gtfs_db.py"),
+            File("../scripts/build_gtfs_db.py")
+        ).firstOrNull { it.exists() }
+        assumeTrue("build_gtfs_db.py not found", scriptFile != null)
+
+        val tempDir = Files.createTempDirectory("py_ska_overnight").toFile()
+        try {
+            val ztmZip = File(tempDir, "ztm.zip")
+            ZipOutputStream(ztmZip.outputStream()).use { zos ->
+                fun addCsv(name: String, content: String) {
+                    zos.putNextEntry(ZipEntry(name))
+                    zos.write(content.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+                addCsv("agency.txt", "agency_id,agency_name,agency_url,agency_timezone\n1,ZTM Poznań,https://ztm.poznan.pl,Europe/Warsaw\n")
+                // Линия 401 уже есть в ZTM, ночная 213 ходит по календарю вчерашнего/всех дней в 25:15:00
+                addCsv(
+                    "routes.txt",
+                    "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+                        "Z401,1,401,Rondo Śródka - Swarzędz,3\n" +
+                        "Z213,1,213,Rondo Kaponiera - Górczyn PKM,3\n"
+                )
+                addCsv(
+                    "stops.txt",
+                    "stop_id,stop_code,stop_name,stop_lat,stop_lon,zone_id,platform_code\n" +
+                        "RSR,RSR1,Rondo Śródka,52.4080,16.9550,A,1\n" +
+                        "SWZ_CENT,SWZ1,Swarzędz/Rynek,52.4112,17.0785,B,1\n"
+                )
+                addCsv(
+                    "calendar.txt",
+                    "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+                        "ALL,1,1,1,1,1,1,1,20260101,20271231\n"
+                )
+                addCsv(
+                    "trips.txt",
+                    "trip_id,route_id,service_id,trip_headsign,direction_id,shape_id\n" +
+                        "T_Z401,Z401,ALL,Swarzędz,0,\n" +
+                        "T_Z213,Z213,ALL,Swarzędz,0,\n"
+                )
+                addCsv(
+                    "stop_times.txt",
+                    "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+                        "T_Z401,08:00:00,08:00:00,RSR,1\n" +
+                        "T_Z401,08:25:00,08:25:00,SWZ_CENT,2\n" +
+                        "T_Z213,25:15:00,25:15:00,RSR,1\n" +
+                        "T_Z213,25:35:00,25:35:00,SWZ_CENT,2\n"
+                )
+            }
+
+            val skaZip = File(tempDir, "ska.zip")
+            ZipOutputStream(skaZip.outputStream()).use { zos ->
+                fun addCsv(name: String, content: String) {
+                    zos.putNextEntry(ZipEntry(name))
+                    zos.write(content.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+                addCsv("agency.txt", "agency_id,agency_name,agency_url,agency_timezone\nSKA,Swarzędzka Komunikacja Autobusowa,https://swarzedz.pl,Europe/Warsaw\n")
+                // 401 дублирует ZTM -> должен отброситься; 484 уникальный SKA -> должен добавиться!
+                addCsv(
+                    "routes.txt",
+                    "route_id,agency_id,route_short_name,route_long_name,route_type\n" +
+                        "S401,SKA,401,Duplikat ZTM,3\n" +
+                        "S484,SKA,484,Swarzędz - Garby,3\n"
+                )
+                addCsv(
+                    "stops.txt",
+                    "stop_id,stop_code,stop_name,stop_lat,stop_lon,zone_id,platform_code\n" +
+                        "SKA_SWZ,S1,Swarzędz/Rynek,52.41121,17.07851,B,1\n" +
+                        "SKA_GAR,S2,Garby,52.3620,17.0510,B,1\n"
+                )
+                addCsv(
+                    "calendar.txt",
+                    "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n" +
+                        "SKA_ALL,1,1,1,1,1,1,1,20260101,20271231\n"
+                )
+                addCsv(
+                    "trips.txt",
+                    "trip_id,route_id,service_id,trip_headsign,direction_id,shape_id\n" +
+                        "T_S401,S401,SKA_ALL,Duplikat,0,\n" +
+                        "T_S484,S484,SKA_ALL,Garby,0,\n"
+                )
+                addCsv(
+                    "stop_times.txt",
+                    "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n" +
+                        "T_S401,09:00:00,09:00:00,SKA_SWZ,1\n" +
+                        "T_S401,09:15:00,09:15:00,SKA_GAR,2\n" +
+                        "T_S484,10:00:00,10:00:00,SKA_SWZ,1\n" +
+                        "T_S484,10:15:00,10:15:00,SKA_GAR,2\n"
+                )
+            }
+
+            val outDir = File(tempDir, "out")
+            val proc = ProcessBuilder(
+                "python",
+                scriptFile!!.absolutePath,
+                "--zip", ztmZip.absolutePath,
+                "--ska-zip", skaZip.absolutePath,
+                "--no-rail",
+                "--output-dir", outDir.absolutePath
+            ).redirectErrorStream(true).start()
+            val exitCode = proc.waitFor()
+            val stdout = proc.inputStream.bufferedReader().readText()
+            assertEquals("Python builder failed:\n$stdout", 0, exitCode)
+
+            val versionFile = File(outDir, "version.json")
+            val versionJson = versionFile.readText()
+            assertTrue("Expected ska_routes_count = 1 (484 only, 401 deduplicated):\n$versionJson", versionJson.contains("\"ska_routes_count\": 1"))
+            assertTrue("Expected ska_trips_count = 1:\n$versionJson", versionJson.contains("\"ska_trips_count\": 1"))
+
+            // Проверяем, что в собранном графе присутствуют ночной рейс вчерашних суток prev_T_Z213 (01:15) и линия 484 (SKA)
+            val cacheDir = File(tempDir, "android_cache")
+            val bundleFile = File(outDir, "raptor_graphs.bundle.gz")
+            val fp = 555666777L
+            val installed = FileInputStream(bundleFile).use { RaptorDataCache.installPrebuiltBundle(it, cacheDir, fp) }
+            assertEquals(7, installed)
+
+            val firstBin = cacheDir.listFiles { f -> f.name.endsWith(".bin") }!!.sortedBy { it.name }.first()
+            val dInt = firstBin.name.removePrefix("raptor_graph_v1_").removeSuffix(".bin").toInt()
+            val loaded = RaptorDataCache.load(firstBin, dInt, fp)!!
+            assertTrue("Ожидалась линия 484 из SKA", loaded.patternRouteShortName.any { it == "484" })
+            assertEquals("Дубликат 401 должен быть исключён", 1, loaded.patternRouteShortName.count { it == "401" })
+            assertTrue("Ожидался вчерашний ночной рейс prev_T_Z213 в бандле", loaded.tripIds.any { it == "prev_T_Z213" })
+
+            // Проверка пропуска пересборки при неизменном архиве ZTM
+            val ghOut = File(tempDir, "gh_out.txt")
+            val skipProc = ProcessBuilder(
+                "python",
+                scriptFile.absolutePath,
+                "--zip", ztmZip.absolutePath,
+                "--no-rail",
+                "--no-ska",
+                "--existing-version-json", versionFile.absolutePath,
+                "--output-dir", outDir.absolutePath
+            ).apply {
+                environment()["GITHUB_OUTPUT"] = ghOut.absolutePath
+            }.redirectErrorStream(true).start()
+            assertEquals(0, skipProc.waitFor())
+            assertTrue("Expected updated=false when ZTM sha256 unchanged", ghOut.readText().contains("updated=false"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

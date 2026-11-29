@@ -106,6 +106,15 @@ interface GtfsDao {
     @Query("SELECT COUNT(*) FROM trips WHERE trip_id LIKE 'rail_%' OR route_id LIKE 'rail_%'")
     suspend fun getRailTripCount(): Int
 
+    @Query("SELECT MAX(end_date) FROM calendars")
+    suspend fun getMaxCalendarEndDate(): Int?
+
+    @Query("SELECT MAX(date) FROM calendar_dates WHERE exception_type = 1")
+    suspend fun getMaxCalendarDate(): Int?
+
+    @Query("SELECT * FROM trips WHERE trip_id IN (:tripIds)")
+    suspend fun getTripsByIds(tripIds: List<String>): List<TripEntity>
+
     @Query("SELECT * FROM stops")
     suspend fun getAllStops(): List<StopEntity>
 

@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.data.realtime
 
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
+import pl.poznan.pyrtransit.domain.routing.TransitGraphBuilder
 import kotlin.math.cos
 
 sealed interface DepartureStatus {
@@ -38,8 +39,9 @@ object DepartureStatusResolver {
         vehicles: List<LiveVehicle>
     ): LiveVehicle? {
         if (vehicles.isEmpty()) return null
-        vehicles.firstOrNull { it.tripId == leg.tripId }?.let { return it }
-        val core = leg.tripId.substringAfter('_', "")
+        val lookupId = TransitGraphBuilder.stripOvernightPrefix(leg.tripId)
+        vehicles.firstOrNull { it.tripId == lookupId || it.tripId == leg.tripId }?.let { return it }
+        val core = lookupId.substringAfter('_', "")
         if (core.isNotEmpty()) {
             vehicles.firstOrNull { it.tripId?.substringAfter('_', "") == core }?.let { return it }
         }

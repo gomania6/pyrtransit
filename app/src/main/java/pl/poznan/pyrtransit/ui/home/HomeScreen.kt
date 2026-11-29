@@ -677,7 +677,7 @@ fun HomeScreen(
             verticalArrangement = if (isSearchMode) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(16.dp)
         ) {
             // Если база пуста в режиме поиска
-            if (isSearchMode && !state.graphReady) {
+            if (isSearchMode && state.scheduleCheckCompleted && !state.graphReady) {
                 item(key = "schedule_empty_search") {
                     Column(
                         modifier = Modifier
@@ -1089,8 +1089,8 @@ fun HomeScreen(
                     }
                 }
 
-                // Если база расписаний ещё не загружена — показываем подсказку синхронизации
-                if (!state.graphReady) {
+                // Если база расписаний ещё не загружена или устарела — показываем подсказку синхронизации
+                if (state.scheduleCheckCompleted && !state.graphReady) {
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),

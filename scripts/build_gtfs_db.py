@@ -26,6 +26,7 @@ import shutil
 import sqlite3
 import struct
 import tempfile
+import urllib.error
 import urllib.request
 import zipfile
 from collections import defaultdict
@@ -39,8 +40,13 @@ except ImportError:  # pragma: no cover
 ZTM_GTFS_URL = "https://www.ztm.poznan.pl/pl/dla-deweloperow/getGTFSFile"
 POLISH_TRAINS_GTFS_URL = "https://mkuran.pl/gtfs/polish_trains.zip"
 KW_FALLBACK_GTFS_URL = "http://ws.kolejewlkp.pl:83/gtfs_kw.zip"
+SKA_GTFS_URLS = (
+    "https://mkuran.pl/gtfs/swarzedz.zip",
+    "https://otwartedane.metropoliapoznan.pl/gtfs/swarzedz.zip",
+)
 RAIL_AGENCIES = {"KW", "PR"}
 RAIL_ID_PREFIX = "rail_"
+SKA_ID_PREFIX = "ska_"
 
 # Границы Познаньской агломерации (Зоны A–D + ближайшие пригороды PKM)
 POZNAN_MIN_LAT = 52.15
@@ -288,7 +294,7 @@ def read_zip_csv(zf: zipfile.ZipFile, target_name: str):
             yield {k.strip(): (v.strip() if v is not None else "") for k, v in row.items() if k}
 
 
-def download_gtfs_zip(url: str, dest: Path) -> None:
+def download_gtfs_zip(url: str, dest: Path) -> tuple[str | None, str | None]:
     req = urllib.request.Request(
         url,
         headers={
@@ -298,6 +304,55 @@ def download_gtfs_zip(url: str, dest: Path) -> None:
     )
     with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
         shutil.copyfileobj(resp, out, length=64 * 1024)
+        etag = resp.headers.get("ETag")
+        last_mod = resp.headers.get("Last-Modified")
+    return etag, last_mod
+
+
+def fetch_remote_headers(url: str) -> tuple[str | None, str | None]:
+    req = urllib.request.Request(
+        url,
+        method="HEAD",
+        headers={
+            "Accept": "application/octet-stream",
+            "User-Agent": "PyrTransit-ScheduleBuilder/1.0",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.headers.get("ETag"), resp.headers.get("Last-Modified")
+    except Exception:
+        return None, None
+
+
+def download_gtfs_zip_conditional(
+    url: str,
+    dest: Path,
+    existing_etag: str | None = None,
+    existing_last_modified: str | None = None,
+) -> tuple[bool, str | None, str | None]:
+    """
+    Скачивает GTFS ZIP с проверкой `ETag` (`If-None-Match`) и `Last-Modified` (`If-Modified-Since`).
+    Возвращает `(not_modified, new_etag, new_last_modified)`.
+    """
+    headers = {
+        "Accept": "application/octet-stream",
+        "User-Agent": "PyrTransit-ScheduleBuilder/1.0",
+    }
+    if existing_etag:
+        headers["If-None-Match"] = existing_etag
+    if existing_last_modified:
+        headers["If-Modified-Since"] = existing_last_modified
+
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=120) as resp, dest.open("wb") as out:
+            shutil.copyfileobj(resp, out, length=64 * 1024)
+            return False, resp.headers.get("ETag"), resp.headers.get("Last-Modified")
+    except urllib.error.HTTPError as err:
+        if err.code == 304:
+            return True, existing_etag, existing_last_modified
+        raise
 
 
 class PtwgPedestrianGraph:
@@ -389,10 +444,95 @@ class PtwgPedestrianGraph:
         return None
 
 
+POLISH_FOLD_TRANS = str.maketrans(
+    {
+        "ą": "a", "Ą": "a",
+        "ć": "c", "Ć": "c",
+        "ę": "e", "Ę": "e",
+        "ł": "l", "Ł": "l",
+        "ń": "n", "Ń": "n",
+        "ó": "o", "Ó": "o",
+        "ś": "s", "Ś": "s",
+        "ź": "z", "Ź": "z",
+        "ż": "z", "Ż": "z",
+    }
+)
+
+
+def fold_stop_name(name: str) -> str:
+    return " ".join(name.strip().translate(POLISH_FOLD_TRANS).lower().split())
+
+
+RAIL_STATION_NAMES_FOLDED = {
+    "poznan glowny", "poznan gorczyn", "poznan garbary", "poznan wschod",
+    "poznan staroleka", "poznan junikowo", "poznan debiec", "poznan debina",
+    "poznan antoninek", "poznan strzeszyn", "poznan podolany", "poznan wola",
+    "poznan franowo", "poznan karolin", "poznan krzesiny", "swarzedz",
+    "lubon k. poznania", "lubon k poznania", "lubon",
+}
+KAPONIERA_ADJACENT_SURFACES = {"roosevelta", "zwierzyniecka", "sw. marcin", "sw marcin", "swiety marcin"}
+GLOWNY_CLUSTER_STOPS = {"poznan glowny", "dworzec glowny", "dworzec zachodni", "most dworcowy", "matyi", "poznan glowny pkm"}
+
+
+def is_rail_station_stop(stop_id: str, stop_name: str) -> bool:
+    if stop_id.startswith(RAIL_ID_PREFIX):
+        return True
+    return fold_stop_name(stop_name) in RAIL_STATION_NAMES_FOLDED
+
+
+def poznan_hub_min_transfer_sec(
+    from_id: str,
+    from_name: str,
+    to_id: str,
+    to_name: str,
+    dist_m: int,
+) -> int | None:
+    fn = fold_stop_name(from_name)
+    tn = fold_stop_name(to_name)
+    f_rail = is_rail_station_stop(from_id, from_name)
+    t_rail = is_rail_station_stop(to_id, to_name)
+
+    if fn == "rondo kaponiera" and tn == "rondo kaponiera":
+        if from_id == to_id:
+            return None
+        return 300 if dist_m >= 110 else 240
+    if (fn == "rondo kaponiera" and tn in KAPONIERA_ADJACENT_SURFACES) or (tn == "rondo kaponiera" and fn in KAPONIERA_ADJACENT_SURFACES):
+        return 300
+
+    if fn in GLOWNY_CLUSTER_STOPS and tn in GLOWNY_CLUSTER_STOPS:
+        if from_id == to_id:
+            return None
+        return 360 if ((f_rail != t_rail and dist_m >= 180) or dist_m >= 220) else 300
+    if (fn in ("poznan glowny", "dworzec zachodni") and (f_rail != t_rail or tn in GLOWNY_CLUSTER_STOPS)) or (
+        tn in ("poznan glowny", "dworzec zachodni") and (f_rail != t_rail or fn in GLOWNY_CLUSTER_STOPS)
+    ):
+        return 360 if dist_m >= 200 else 300
+
+    if fn == "rondo rataje" and tn == "rondo rataje":
+        return None if from_id == to_id else 240
+    if (fn == "rondo rataje" and tn.startswith("rondo rataje")) or (tn == "rondo rataje" and fn.startswith("rondo rataje")):
+        return 240
+
+    gorczyn_set = {"gorczyn pkm", "gorczyn tramwaj", "poznan gorczyn", "gorczyn"}
+    if fn in gorczyn_set and tn in gorczyn_set:
+        if from_id == to_id:
+            return None
+        return 240 if (f_rail != t_rail or dist_m >= 120) else 180
+
+    med_hubs = {"rondo srodka", "glogowska/hetmanska", "glogowska / hetmanska", "hetmanska/glogowska", "most teatralny", "ogrody"}
+    if (fn in med_hubs and tn == fn) or ("glogowska" in fn and "hetmanska" in fn and "glogowska" in tn and "hetmanska" in tn):
+        return None if from_id == to_id else (240 if dist_m >= 120 else 180)
+
+    if f_rail != t_rail:
+        return 240 if dist_m >= 180 else 180
+    return None
+
+
 def generate_footpaths(
     stops: list[tuple[str, float, float]],
     existing: set[tuple[str, str]],
     pedestrian_graph: PtwgPedestrianGraph | None = None,
+    stop_names_by_id: dict[str, str] | None = None,
 ) -> list[tuple[str, str, int, int, int]]:
     grid: dict[tuple[int, int], list[tuple[str, float, float]]] = defaultdict(list)
     stop_snaps: dict[str, tuple[int, float] | None] = {}
@@ -401,10 +541,12 @@ def generate_footpaths(
         if pedestrian_graph is not None:
             stop_snaps[stop_id] = pedestrian_graph.find_nearest_node(lat, lon)
 
+    names = stop_names_by_id or {}
     generated: list[tuple[str, str, int, int, int]] = []
     osm_routed_count = 0
     for s_id, s_lat, s_lon in stops:
-        s_is_rail = s_id.startswith(RAIL_ID_PREFIX)
+        s_name = names.get(s_id, "")
+        s_is_rail = is_rail_station_stop(s_id, s_name)
         c_lat = math.floor(s_lat / CELL_LAT_DEG)
         c_lon = math.floor(s_lon / CELL_LON_DEG)
         s_snap = stop_snaps.get(s_id) if pedestrian_graph is not None else None
@@ -413,7 +555,9 @@ def generate_footpaths(
                 for t_id, t_lat, t_lon in grid.get((c_lat + d_lat, c_lon + d_lon), ()):
                     if s_id == t_id or (s_id, t_id) in existing:
                         continue
-                    max_dist = RAIL_FOOTPATH_MAX_METERS if (s_is_rail or t_id.startswith(RAIL_ID_PREFIX)) else FOOTPATH_MAX_METERS
+                    t_name = names.get(t_id, "")
+                    t_is_rail = is_rail_station_stop(t_id, t_name)
+                    max_dist = RAIL_FOOTPATH_MAX_METERS if (s_is_rail or t_is_rail) else FOOTPATH_MAX_METERS
                     straight = haversine_meters(s_lat, s_lon, t_lat, t_lon)
                     if straight <= max_dist:
                         real_dist: float = straight
@@ -426,8 +570,12 @@ def generate_footpaths(
                                     osm_routed_count += 1
                         elif straight > 35.0:
                             real_dist = straight * 1.18
+                        dist_int = round(real_dist)
                         walk_sec = max(15, math.ceil(real_dist / WALKING_SPEED_MPS))
-                        generated.append((s_id, t_id, 2, walk_sec, round(real_dist)))
+                        hub_min = poznan_hub_min_transfer_sec(s_id, s_name, t_id, t_name, dist_int)
+                        if hub_min is not None:
+                            walk_sec = max(walk_sec, hub_min)
+                        generated.append((s_id, t_id, 2, walk_sec, dist_int))
     if pedestrian_graph is not None:
         print(f"Precalculated {len(generated)} footpaths ({osm_routed_count} routed via OSM sidewalks A*).")
     return generated
@@ -717,6 +865,285 @@ def merge_rail_gtfs(
         return len(stops_rows), len(trips_rows)
 
 
+def _is_ska_bus_line(short_name: str, route_type: int) -> bool:
+    if route_type not in (3, 700):
+        return False
+    clean = short_name.strip().upper()
+    if not clean:
+        return False
+    digits = "".join(ch for ch in clean if ch.isdigit())
+    if digits and len(digits) == 3:
+        num = int(digits)
+        return 400 <= num <= 499
+    return False
+
+
+def _infer_ska_zone(stop_name: str, lat: float, lon: float) -> str:
+    lower = fold_stop_name(stop_name)
+    if lower.startswith("poznan "):
+        return "A"
+    dist_km = haversine_meters(POZNAN_CENTER_LAT, POZNAN_CENTER_LON, lat, lon) / 1000.0
+    return "B" if dist_km <= 20.0 else "C"
+
+
+def merge_ska_gtfs(
+    cur: sqlite3.Cursor,
+    ska_zip_path: Path,
+    ztm_route_short_names: set[str],
+    ztm_stops: list[tuple[str, str, float, float]],
+    stops_coords: list[tuple[str, float, float]],
+    stop_names_by_id: dict[str, str],
+) -> tuple[int, int, int]:
+    """
+    Добавляет в SQLite-базу автобусные линии Swarzędzka Komunikacja Autobusowa (SKA, серия 400–499).
+    Выполняет жёсткую дедупликацию по короткому номеру линии относительно основного фида ZTM Poznań
+    и переиспользует общие остановки ZTM в радиусе <= 25 м с тем же названием.
+    Возвращает `(ska_stops_count, ska_routes_count, ska_trips_count)`.
+    """
+    with zipfile.ZipFile(ska_zip_path, "r") as zf:
+        agencies = {}
+        for r in read_zip_csv(zf, "agency.txt"):
+            aid = r.get("agency_id") or "ska"
+            agencies[aid] = r
+        if not agencies:
+            agencies["ska"] = {"agency_id": "ska", "agency_name": "Swarzędzka Komunikacja Autobusowa", "agency_url": "", "agency_timezone": "Europe/Warsaw"}
+
+        allowed_routes: dict[str, dict] = {}
+        for r in read_zip_csv(zf, "routes.txt"):
+            rid = r.get("route_id", "")
+            if not rid:
+                continue
+            short = (r.get("route_short_name") or rid).strip()
+            rtype = int(r.get("route_type") or 3)
+            if not _is_ska_bus_line(short, rtype):
+                continue
+            # Дедупликация с основным фидом ZTM Poznań (например, общие линии 400, 401, 405, 406, 407, 412, 425)
+            if short.upper() in ztm_route_short_names:
+                continue
+            allowed_routes[rid] = r
+
+        if not allowed_routes:
+            return 0, 0, 0
+
+        raw_stops: dict[str, dict] = {}
+        for r in read_zip_csv(zf, "stops.txt"):
+            sid = r.get("stop_id", "")
+            if not sid:
+                continue
+            try:
+                lat = float(r.get("stop_lat", ""))
+                lon = float(r.get("stop_lon", ""))
+            except ValueError:
+                continue
+            if POZNAN_MIN_LAT <= lat <= POZNAN_MAX_LAT and POZNAN_MIN_LON <= lon <= POZNAN_MAX_LON:
+                raw_stops[sid] = r
+
+        raw_trips: dict[str, dict] = {}
+        for r in read_zip_csv(zf, "trips.txt"):
+            tid = r.get("trip_id", "")
+            rid = r.get("route_id", "")
+            sid = r.get("service_id", "")
+            if tid and sid and rid in allowed_routes:
+                raw_trips[tid] = r
+
+        if not raw_trips:
+            return 0, 0, 0
+
+        trip_stop_times: dict[str, list[tuple[int, str, int, int, int]]] = defaultdict(list)
+        for r in read_zip_csv(zf, "stop_times.txt"):
+            tid = r.get("trip_id", "")
+            sid = r.get("stop_id", "")
+            if tid not in raw_trips or sid not in raw_stops:
+                continue
+            try:
+                seq = int(r["stop_sequence"])
+            except (KeyError, ValueError):
+                continue
+            arr = parse_gtfs_time_sec(r.get("arrival_time"))
+            dep = parse_gtfs_time_sec(r.get("departure_time"))
+            arr_sec = arr if arr is not None else dep
+            if arr_sec is None:
+                continue
+            dep_sec = dep if dep is not None else arr_sec
+            pickup_type = int(r.get("pickup_type") or 0)
+            drop_off_type = int(r.get("drop_off_type") or 0)
+            is_on_demand = 1 if (pickup_type == 3 or drop_off_type == 3) else 0
+            trip_stop_times[tid].append((seq, sid, arr_sec, dep_sec, is_on_demand))
+
+        valid_trip_ids = {tid for tid, sts in trip_stop_times.items() if len(sts) >= 2}
+        if not valid_trip_ids:
+            return 0, 0, 0
+
+        used_stop_ids: set[str] = set()
+        used_route_ids: set[str] = set()
+        used_service_ids: set[str] = set()
+        used_shape_ids: set[str] = set()
+
+        for tid in valid_trip_ids:
+            t = raw_trips[tid]
+            used_route_ids.add(t["route_id"])
+            used_service_ids.add(t["service_id"])
+            shid = t.get("shape_id", "")
+            if shid:
+                used_shape_ids.add(shid)
+            for _, sid, _, _, _ in trip_stop_times[tid]:
+                used_stop_ids.add(sid)
+
+        # Сопоставляем общие остановки SKA с существующими остановками ZTM (в радиусе <= 25 м с тем же названием)
+        ztm_by_folded: dict[str, list[tuple[str, float, float]]] = defaultdict(list)
+        for z_id, z_name, z_lat, z_lon in ztm_stops:
+            ztm_by_folded[fold_stop_name(z_name)].append((z_id, z_lat, z_lon))
+
+        stop_id_map: dict[str, str] = {}
+        new_stops_rows = []
+        for sid in used_stop_ids:
+            s = raw_stops[sid]
+            lat = float(s["stop_lat"])
+            lon = float(s["stop_lon"])
+            name = (s.get("stop_name") or sid).strip()
+            folded = fold_stop_name(name)
+            matched_ztm = None
+            for z_id, z_lat, z_lon in ztm_by_folded.get(folded, ()):
+                if haversine_meters(lat, lon, z_lat, z_lon) <= 25.0:
+                    matched_ztm = z_id
+                    break
+            if matched_ztm is not None:
+                stop_id_map[sid] = matched_ztm
+            else:
+                pref_sid = SKA_ID_PREFIX + sid
+                stop_id_map[sid] = pref_sid
+                zone = (s.get("zone_id") or "").strip() or _infer_ska_zone(name, lat, lon)
+                stops_coords.append((pref_sid, lat, lon))
+                stop_names_by_id[pref_sid] = name
+                new_stops_rows.append((
+                    pref_sid,
+                    s.get("stop_code", ""),
+                    name,
+                    lat,
+                    lon,
+                    zone,
+                    s.get("platform_code", ""),
+                ))
+
+        agencies_rows = [
+            (
+                SKA_ID_PREFIX + aid,
+                a.get("agency_name") or "Swarzędzka Komunikacja Autobusowa",
+                a.get("agency_url", ""),
+                a.get("agency_timezone") or "Europe/Warsaw",
+            )
+            for aid, a in agencies.items()
+        ]
+        cur.executemany("INSERT OR REPLACE INTO agencies VALUES (?, ?, ?, ?)", agencies_rows)
+
+        routes_rows = []
+        for rid in used_route_ids:
+            r = allowed_routes[rid]
+            aid = r.get("agency_id") or next(iter(agencies))
+            short = (r.get("route_short_name") or rid).strip()
+            routes_rows.append((
+                SKA_ID_PREFIX + rid,
+                SKA_ID_PREFIX + aid,
+                short,
+                r.get("route_long_name", ""),
+                3,
+                r.get("route_color") or "0B6E4F",
+                r.get("route_text_color") or "FFFFFF",
+            ))
+        cur.executemany("INSERT OR REPLACE INTO routes VALUES (?, ?, ?, ?, ?, ?, ?)", routes_rows)
+
+        if new_stops_rows:
+            cur.executemany("INSERT OR REPLACE INTO stops VALUES (?, ?, ?, ?, ?, ?, ?)", new_stops_rows)
+
+        calendars_rows = []
+        for r in read_zip_csv(zf, "calendar.txt"):
+            sid = r.get("service_id", "")
+            if sid not in used_service_ids:
+                continue
+            try:
+                start_d = int(r["start_date"])
+                end_d = int(r["end_date"])
+            except (KeyError, ValueError):
+                continue
+            calendars_rows.append((
+                SKA_ID_PREFIX + sid,
+                1 if r.get("monday") == "1" else 0,
+                1 if r.get("tuesday") == "1" else 0,
+                1 if r.get("wednesday") == "1" else 0,
+                1 if r.get("thursday") == "1" else 0,
+                1 if r.get("friday") == "1" else 0,
+                1 if r.get("saturday") == "1" else 0,
+                1 if r.get("sunday") == "1" else 0,
+                start_d,
+                end_d,
+            ))
+        if calendars_rows:
+            cur.executemany("INSERT OR REPLACE INTO calendars VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", calendars_rows)
+
+        cal_dates_rows = []
+        for r in read_zip_csv(zf, "calendar_dates.txt"):
+            sid = r.get("service_id", "")
+            if sid not in used_service_ids:
+                continue
+            try:
+                cal_dates_rows.append((SKA_ID_PREFIX + sid, int(r["date"]), int(r["exception_type"])))
+            except (KeyError, ValueError):
+                continue
+        if cal_dates_rows:
+            cur.executemany("INSERT OR REPLACE INTO calendar_dates VALUES (?, ?, ?)", cal_dates_rows)
+
+        trips_rows = []
+        st_rows = []
+        for tid in valid_trip_ids:
+            t = raw_trips[tid]
+            sts = sorted(trip_stop_times[tid], key=lambda x: x[0])
+            last_stop_name = (raw_stops[sts[-1][1]].get("stop_name") or "").strip()
+            headsign = (t.get("trip_headsign") or last_stop_name).strip()
+            shid = t.get("shape_id", "")
+            trips_rows.append((
+                SKA_ID_PREFIX + tid,
+                SKA_ID_PREFIX + t["route_id"],
+                SKA_ID_PREFIX + t["service_id"],
+                headsign,
+                int(t.get("direction_id") or 0),
+                (SKA_ID_PREFIX + shid) if shid else "",
+                int(t.get("wheelchair_accessible") or 1),
+            ))
+            for seq, sid, arr_sec, dep_sec, on_dem in sts:
+                st_rows.append((SKA_ID_PREFIX + tid, seq, stop_id_map[sid], arr_sec, dep_sec, on_dem))
+        cur.executemany("INSERT OR REPLACE INTO trips VALUES (?, ?, ?, ?, ?, ?, ?)", trips_rows)
+        for i in range(0, len(st_rows), 10_000):
+            cur.executemany("INSERT OR REPLACE INTO stop_times VALUES (?, ?, ?, ?, ?, ?)", st_rows[i:i + 10_000])
+
+        if used_shape_ids:
+            ska_shapes: dict[str, list[tuple[int, float, float]]] = defaultdict(list)
+            for r in read_zip_csv(zf, "shapes.txt"):
+                shid = r.get("shape_id", "")
+                if shid not in used_shape_ids:
+                    continue
+                try:
+                    lat = float(r["shape_pt_lat"])
+                    lon = float(r["shape_pt_lon"])
+                    seq = int(r["shape_pt_sequence"])
+                except (KeyError, ValueError):
+                    continue
+                ska_shapes[shid].append((seq, lat, lon))
+            shape_batch = []
+            for shid, pts in ska_shapes.items():
+                pts.sort(key=lambda x: x[0])
+                simplified = simplify_shape_dp(pts)
+                pref_shid = SKA_ID_PREFIX + shid
+                for seq, lat, lon in simplified:
+                    shape_batch.append((pref_shid, seq, round(lat, 5), round(lon, 5)))
+                if len(shape_batch) >= 10_000:
+                    cur.executemany("INSERT OR REPLACE INTO shapes VALUES (?, ?, ?, ?)", shape_batch)
+                    shape_batch.clear()
+            if shape_batch:
+                cur.executemany("INSERT OR REPLACE INTO shapes VALUES (?, ?, ?, ?)", shape_batch)
+
+        return len(new_stops_rows), len(routes_rows), len(trips_rows)
+
+
 def get_warsaw_today() -> dt.date:
     if ZoneInfo is not None:
         try:
@@ -806,13 +1233,20 @@ def _resolve_active_services_for_date(
         elif ex_type == 2:
             exact_active.discard(sid)
 
-    ztm_active = {s for s in exact_active if not s.startswith(RAIL_ID_PREFIX)}
+    ztm_active = {s for s in exact_active if not s.startswith(RAIL_ID_PREFIX) and not s.startswith(SKA_ID_PREFIX)}
     rail_active = {s for s in exact_active if s.startswith(RAIL_ID_PREFIX)}
+    ska_active = {s for s in exact_active if s.startswith(SKA_ID_PREFIX)}
 
     if not ztm_active:
-        ztm_cals = [c for c in calendars if not c[0].startswith(RAIL_ID_PREFIX)]
+        ztm_cals = [c for c in calendars if not c[0].startswith(RAIL_ID_PREFIX) and not c[0].startswith(SKA_ID_PREFIX)]
         by_dow = [c[0] for c in ztm_cals if c[1 + dow_idx] == 1]
         ztm_active.update(by_dow if by_dow else [c[0] for c in ztm_cals])
+
+    if not ska_active:
+        ska_cals = [c for c in calendars if c[0].startswith(SKA_ID_PREFIX)]
+        if ska_cals:
+            by_dow = [c[0] for c in ska_cals if c[1 + dow_idx] == 1]
+            ska_active.update(by_dow if by_dow else [c[0] for c in ska_cals])
 
     if not rail_active:
         rail_cals = [c for c in calendars if c[0].startswith(RAIL_ID_PREFIX)]
@@ -843,12 +1277,13 @@ def _resolve_active_services_for_date(
                     if sid.startswith(RAIL_ID_PREFIX) and ex_type == 1
                 )
 
-    return sorted(ztm_active | rail_active)
+    return sorted(ztm_active | rail_active | ska_active)
 
 
 def _serialize_raptor_graph_for_services(
     conn: sqlite3.Connection,
     service_ids: list[str],
+    yesterday_service_ids: list[str],
     stops: list[tuple],
     stop_id_to_index: dict[str, int],
     route_by_id: dict[str, tuple],
@@ -858,8 +1293,8 @@ def _serialize_raptor_graph_for_services(
     footpath_distance_meters: list[int],
 ) -> bytes:
     """
-    Строит граф RaptorData (100% эквивалент TransitGraphBuilder.kt) и сериализует его
-    в бинарный формат RaptorDataCache v1 (MAGIC=0x4F445243, FORMAT_VERSION=1).
+    Строит граф RaptorData (100% эквивалент TransitGraphBuilder.kt, включая ночные рейсы 24:00+ вчерашнего дня)
+    и сериализует его в бинарный формат RaptorDataCache v1 (MAGIC=0x4F445243, FORMAT_VERSION=1).
     Поля dbFingerprint (offset 8..15) и serviceDateYyyymmdd (offset 16..19) заполняются 0
     и патчатся на устройстве при распаковке бандла под актуальный fingerprint БД.
     """
@@ -892,6 +1327,52 @@ def _serialize_raptor_graph_for_services(
             if s_idx is None or tid not in trip_by_id:
                 continue
             stop_times_by_trip[tid].append((seq, s_idx, arr, dep, 1 if on_demand == 1 else 0))
+
+    # Добавляем ночные рейсы >= 24:00:00 из вчерашних активных service_id (сдвиг на -86400 сек и префикс prev_)
+    if yesterday_service_ids:
+        yest_overnight_ids: list[str] = []
+        for i in range(0, len(yesterday_service_ids), 500):
+            chunk = yesterday_service_ids[i:i + 500]
+            ph = ",".join("?" for _ in chunk)
+            cur.execute(
+                f"SELECT DISTINCT t.trip_id FROM trips t "
+                f"INNER JOIN stop_times st ON st.trip_id = t.trip_id "
+                f"WHERE t.service_id IN ({ph}) AND (st.departure_time_sec >= 86400 OR st.arrival_time_sec >= 86400)",
+                chunk,
+            )
+            yest_overnight_ids.extend(row[0] for row in cur.fetchall())
+
+        yest_trip_map: dict[str, str] = {}
+        for i in range(0, len(yest_overnight_ids), 500):
+            chunk = yest_overnight_ids[i:i + 500]
+            ph = ",".join("?" for _ in chunk)
+            cur.execute(
+                f"SELECT trip_id, route_id, trip_headsign, shape_id, wheelchair_accessible "
+                f"FROM trips WHERE trip_id IN ({ph})",
+                chunk,
+            )
+            for row in cur.fetchall():
+                pref_tid = "prev_" + row[0]
+                if pref_tid not in trip_by_id:
+                    trip_by_id[pref_tid] = (pref_tid, row[1], row[2], row[3], row[4])
+                    yest_trip_map[row[0]] = pref_tid
+
+        for i in range(0, len(yest_overnight_ids), 500):
+            chunk = yest_overnight_ids[i:i + 500]
+            ph = ",".join("?" for _ in chunk)
+            cur.execute(
+                f"SELECT trip_id, stop_sequence, stop_id, arrival_time_sec, departure_time_sec, is_on_demand "
+                f"FROM stop_times WHERE trip_id IN ({ph})",
+                chunk,
+            )
+            for orig_tid, seq, sid, arr, dep, on_demand in cur:
+                pref_tid = yest_trip_map.get(orig_tid)
+                s_idx = stop_id_to_index.get(sid)
+                if pref_tid is None or s_idx is None:
+                    continue
+                stop_times_by_trip[pref_tid].append(
+                    (seq, s_idx, arr - 86_400, dep - 86_400, 1 if on_demand == 1 else 0)
+                )
 
     # Группируем рейсы в паттерны с идентичной последовательностью остановок
     pattern_map: dict[tuple[str, tuple[int, ...]], list[tuple[tuple, list[tuple[int, int, int, int, int]]]]] = {}
@@ -1097,24 +1578,26 @@ def build_raptor_bundle(db_path: Path, output_dir: Path, num_days: int = RAPTOR_
 
     today = get_warsaw_today()
     date_entries: list[tuple[int, int]] = []  # (dateYyyymmdd, unique_graph_idx)
-    service_set_to_idx: dict[tuple[str, ...], int] = {}
-    unique_service_sets: list[list[str]] = []
+    service_set_to_idx: dict[tuple[tuple[str, ...], tuple[str, ...]], int] = {}
+    unique_service_sets: list[tuple[list[str], list[str]]] = []
 
     for offset in range(num_days):
         target_date = today + dt.timedelta(days=offset)
         date_int = int(target_date.strftime("%Y%m%d"))
         active = _resolve_active_services_for_date(target_date, calendars, cal_dates_by_date)
-        key = tuple(active)
+        yest_active = _resolve_active_services_for_date(target_date - dt.timedelta(days=1), calendars, cal_dates_by_date)
+        key = (tuple(active), tuple(yest_active))
         if key not in service_set_to_idx:
             service_set_to_idx[key] = len(unique_service_sets)
-            unique_service_sets.append(active)
+            unique_service_sets.append((active, yest_active))
         date_entries.append((date_int, service_set_to_idx[key]))
 
     unique_payloads: list[bytes] = []
-    for svc_ids in unique_service_sets:
+    for svc_ids, yest_svc_ids in unique_service_sets:
         payload = _serialize_raptor_graph_for_services(
             conn=conn,
             service_ids=svc_ids,
+            yesterday_service_ids=yest_svc_ids,
             stops=stops,
             stop_id_to_index=stop_id_to_index,
             route_by_id=route_by_id,
@@ -1215,7 +1698,10 @@ def build_database(
     zip_path: Path,
     output_dir: Path,
     rail_zip_path: Path | None = None,
+    ska_zip_path: Path | None = None,
     ztm_zip_sha256: str | None = None,
+    ztm_etag: str | None = None,
+    ztm_last_modified: str | None = None,
     feed_version: str | None = None,
     pedestrian_graph_path: Path | None = None,
 ) -> dict:
@@ -1230,6 +1716,9 @@ def build_database(
     cur = conn.cursor()
 
     stops_coords: list[tuple[str, float, float]] = []
+    ztm_stops_lookup: list[tuple[str, str, float, float]] = []
+    stop_names_by_id: dict[str, str] = {}
+    ztm_route_short_names: set[str] = set()
     existing_transfers: set[tuple[str, str]] = set()
     valid_trip_ids: set[str] = set()
     valid_stop_ids: set[str] = set()
@@ -1253,10 +1742,12 @@ def build_database(
             rid = r.get("route_id", "")
             if not rid:
                 continue
+            short = (r.get("route_short_name") or rid).strip()
+            ztm_route_short_names.add(short.upper())
             routes.append((
                 rid,
                 r.get("agency_id", ""),
-                r.get("route_short_name") or rid,
+                short,
                 r.get("route_long_name", ""),
                 int(r.get("route_type") or 3),
                 r.get("route_color") or None,
@@ -1275,11 +1766,14 @@ def build_database(
             except ValueError:
                 continue
             valid_stop_ids.add(sid)
+            sname = (r.get("stop_name") or sid).strip()
             stops_coords.append((sid, lat, lon))
+            ztm_stops_lookup.append((sid, sname, lat, lon))
+            stop_names_by_id[sid] = sname
             stops.append((
                 sid,
                 r.get("stop_code", ""),
-                r.get("stop_name") or sid,
+                sname,
                 lat,
                 lon,
                 r.get("zone_id") or "A",
@@ -1398,8 +1892,16 @@ def build_database(
             if f_id not in valid_stop_ids or t_id not in valid_stop_ids or f_id == t_id:
                 continue
             min_time = int(r.get("min_transfer_time") or 120)
+            dist_m = int(min_time * WALKING_SPEED_MPS)
+            hub_min = poznan_hub_min_transfer_sec(
+                f_id, stop_names_by_id.get(f_id, ""),
+                t_id, stop_names_by_id.get(t_id, ""),
+                dist_m,
+            )
+            if hub_min is not None:
+                min_time = max(min_time, hub_min)
             existing_transfers.add((f_id, t_id))
-            transfers.append((f_id, t_id, int(r.get("transfer_type") or 0), min_time, int(min_time * WALKING_SPEED_MPS)))
+            transfers.append((f_id, t_id, int(r.get("transfer_type") or 0), min_time, dist_m))
         cur.executemany("INSERT OR REPLACE INTO transfers VALUES (?, ?, ?, ?, ?)", transfers)
 
     rail_stops_count = 0
@@ -1407,7 +1909,25 @@ def build_database(
     if rail_zip_path is not None and rail_zip_path.exists():
         print(f"Merging regional rail GTFS (Koleje Wielkopolskie + Polregio) from {rail_zip_path}...")
         rail_stops_count, rail_trips_count = merge_rail_gtfs(cur, rail_zip_path, stops_coords)
+        cur.execute("SELECT stop_id, stop_name FROM stops WHERE stop_id LIKE 'rail_%'")
+        for sid, sname in cur.fetchall():
+            stop_names_by_id[sid] = sname
         print(f"Merged rail data: {rail_stops_count} stops, {rail_trips_count} trips.")
+
+    ska_stops_count = 0
+    ska_routes_count = 0
+    ska_trips_count = 0
+    if ska_zip_path is not None and ska_zip_path.exists():
+        print(f"Merging Swarzędz SKA GTFS (400-499, deduplicated vs ZTM) from {ska_zip_path}...")
+        ska_stops_count, ska_routes_count, ska_trips_count = merge_ska_gtfs(
+            cur=cur,
+            ska_zip_path=ska_zip_path,
+            ztm_route_short_names=ztm_route_short_names,
+            ztm_stops=ztm_stops_lookup,
+            stops_coords=stops_coords,
+            stop_names_by_id=stop_names_by_id,
+        )
+        print(f"Merged SKA data: {ska_stops_count} stops, {ska_routes_count} routes, {ska_trips_count} trips.")
 
     ped_graph = None
     if pedestrian_graph_path is not None and pedestrian_graph_path.exists():
@@ -1416,7 +1936,12 @@ def build_database(
             print(f"Loaded OSM pedestrian graph ({ped_graph.node_count} nodes) for footpath precomputation.")
         except Exception as exc:
             print(f"WARNING: Could not load pedestrian graph {pedestrian_graph_path}: {exc}")
-    footpaths = generate_footpaths(stops_coords, existing_transfers, pedestrian_graph=ped_graph)
+    footpaths = generate_footpaths(
+        stops_coords,
+        existing_transfers,
+        pedestrian_graph=ped_graph,
+        stop_names_by_id=stop_names_by_id,
+    )
     cur.executemany("INSERT OR IGNORE INTO transfers VALUES (?, ?, ?, ?, ?)", footpaths)
 
     create_room_indexes(conn)
@@ -1447,14 +1972,19 @@ def build_database(
         "build_date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "sha256": db_sha256,
         "ztm_zip_sha256": resolved_zip_sha256,
+        "ztm_etag": ztm_etag,
+        "ztm_last_modified": ztm_last_modified,
         "feed_version": resolved_feed_version,
         "db_filename": "poznan_schedule.db.gz",
         "size_bytes": db_size,
         "compressed_size_bytes": gz_size,
         "stops_count": len(stops_coords),
-        "trips_count": len(valid_trip_ids) + rail_trips_count,
+        "trips_count": len(valid_trip_ids) + rail_trips_count + ska_trips_count,
         "rail_stops_count": rail_stops_count,
         "rail_trips_count": rail_trips_count,
+        "ska_stops_count": ska_stops_count,
+        "ska_routes_count": ska_routes_count,
+        "ska_trips_count": ska_trips_count,
         "room_version": ROOM_DB_VERSION,
         **bundle_meta,
     }
@@ -1476,22 +2006,42 @@ def download_rail_gtfs_with_fallback(dest: Path) -> Path | None:
     return None
 
 
+def download_ska_gtfs_with_fallback(dest: Path, custom_url: str | None = None) -> Path | None:
+    candidates: list[tuple[str, str]] = []
+    if custom_url:
+        candidates.append(("Custom SKA Swarzędz", custom_url))
+    for idx, url in enumerate(SKA_GTFS_URLS):
+        candidates.append((f"Swarzędzka Komunikacja Autobusowa #{idx + 1}", url))
+    for label, url in candidates:
+        try:
+            print(f"Downloading {label} GTFS from {url}...")
+            download_gtfs_zip(url, dest)
+            if zipfile.is_zipfile(dest):
+                return dest
+        except Exception as exc:
+            print(f"WARNING: Failed to download {label} GTFS: {exc}")
+    return None
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build prebuilt Room SQLite DB for ZTM Poznań + KW/Polregio Rail")
+    parser = argparse.ArgumentParser(description="Build prebuilt Room SQLite DB for ZTM Poznań + KW/Polregio Rail + SKA Swarzędz")
     parser.add_argument("--zip", type=Path, default=None, help="Optional local ZTM GTFS ZIP path")
     parser.add_argument("--rail-zip", type=Path, default=None, help="Optional local Rail GTFS ZIP path")
     parser.add_argument("--no-rail", action="store_true", help="Skip Koleje Wielkopolskie / Polregio rail merge")
+    parser.add_argument("--ska-zip", type=Path, default=None, help="Optional local Swarzędz SKA GTFS ZIP path")
+    parser.add_argument("--ska-url", type=str, default=None, help="Optional custom Swarzędz SKA GTFS ZIP URL")
+    parser.add_argument("--no-ska", action="store_true", help="Skip Swarzędz SKA bus merge")
     parser.add_argument("--output-dir", type=Path, default=Path("dist"), help="Output directory")
     parser.add_argument(
         "--existing-version-json",
         type=Path,
         default=None,
-        help="Path to existing version.json to compare ztm_zip_sha256 and skip unchanged builds",
+        help="Path to existing version.json to compare ETag / Last-Modified / ztm_zip_sha256 and skip unchanged builds",
     )
     parser.add_argument(
         "--force-rebuild",
         action="store_true",
-        help="Ignore SHA-256 match and force full database & release rebuild",
+        help="Ignore ETag/Last-Modified/SHA-256 match and force full database & release rebuild",
     )
     parser.add_argument(
         "--summary-file",
@@ -1513,23 +2063,82 @@ def main() -> None:
     gh_output_env = os.environ.get("GITHUB_OUTPUT")
     gh_output_path = Path(gh_output_env) if gh_output_env else None
 
+    existing_zip_sha256 = None
+    existing_etag = None
+    existing_last_modified = None
+    existing_feed_version = "n/a"
+    if args.existing_version_json is not None and args.existing_version_json.exists():
+        try:
+            existing_meta = json.loads(args.existing_version_json.read_text(encoding="utf-8"))
+            existing_zip_sha256 = existing_meta.get("ztm_zip_sha256")
+            existing_etag = existing_meta.get("ztm_etag")
+            existing_last_modified = existing_meta.get("ztm_last_modified")
+            existing_feed_version = existing_meta.get("feed_version") or "n/a"
+        except Exception as exc:
+            print(f"WARNING: Could not parse existing version.json: {exc}")
+
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = args.zip
+        ztm_etag: str | None = None
+        ztm_last_modified: str | None = None
+
         if zip_path is None:
+            if not args.force_rebuild and (existing_etag or existing_last_modified):
+                head_etag, head_last_mod = fetch_remote_headers(ZTM_GTFS_URL)
+                if (head_etag and existing_etag and head_etag == existing_etag) or (
+                    head_last_mod and existing_last_modified and head_last_mod == existing_last_modified
+                ):
+                    print(
+                        f"ZTM GTFS headers unchanged (ETag={head_etag}, Last-Modified={head_last_mod}). Skipping rebuild."
+                    )
+                    write_job_summary(
+                        summary_path=summary_path,
+                        check_time_utc=check_time_utc,
+                        feed_version=existing_feed_version,
+                        ztm_zip_sha256=existing_zip_sha256 or "n/a",
+                        status_label="Без изменений (ETag / Last-Modified)",
+                        force_rebuild=False,
+                    )
+                    write_github_output(
+                        gh_output_path,
+                        {
+                            "updated": "false",
+                            "feed_version": existing_feed_version,
+                            "ztm_zip_sha256": existing_zip_sha256 or "",
+                        },
+                    )
+                    return
+
             zip_path = Path(tmp) / "ztm_poznan_gtfs.zip"
             print(f"Downloading ZTM Poznań GTFS from {ZTM_GTFS_URL}...")
-            download_gtfs_zip(ZTM_GTFS_URL, zip_path)
+            not_modified, ztm_etag, ztm_last_modified = download_gtfs_zip_conditional(
+                ZTM_GTFS_URL,
+                zip_path,
+                existing_etag=None if args.force_rebuild else existing_etag,
+                existing_last_modified=None if args.force_rebuild else existing_last_modified,
+            )
+            if not_modified and not args.force_rebuild:
+                print("ZTM server returned 304 Not Modified. Skipping rebuild.")
+                write_job_summary(
+                    summary_path=summary_path,
+                    check_time_utc=check_time_utc,
+                    feed_version=existing_feed_version,
+                    ztm_zip_sha256=existing_zip_sha256 or "n/a",
+                    status_label="Без изменений (304 Not Modified)",
+                    force_rebuild=False,
+                )
+                write_github_output(
+                    gh_output_path,
+                    {
+                        "updated": "false",
+                        "feed_version": existing_feed_version,
+                        "ztm_zip_sha256": existing_zip_sha256 or "",
+                    },
+                )
+                return
 
         ztm_zip_sha256 = sha256_file(zip_path)
         feed_version = extract_feed_version(zip_path)
-
-        existing_zip_sha256 = None
-        if args.existing_version_json is not None and args.existing_version_json.exists():
-            try:
-                existing_meta = json.loads(args.existing_version_json.read_text(encoding="utf-8"))
-                existing_zip_sha256 = existing_meta.get("ztm_zip_sha256")
-            except Exception as exc:
-                print(f"WARNING: Could not parse existing version.json: {exc}")
 
         if (
             not args.force_rebuild
@@ -1559,11 +2168,19 @@ def main() -> None:
         if rail_zip_path is None and not args.no_rail:
             rail_zip_path = download_rail_gtfs_with_fallback(Path(tmp) / "rail_gtfs.zip")
 
+        ska_zip_path: Path | None = args.ska_zip
+        if ska_zip_path is None and not args.no_ska:
+            custom_ska = args.ska_url or os.environ.get("SKA_GTFS_URL")
+            ska_zip_path = download_ska_gtfs_with_fallback(Path(tmp) / "ska_gtfs.zip", custom_url=custom_ska)
+
         meta = build_database(
             zip_path=zip_path,
             output_dir=args.output_dir,
             rail_zip_path=rail_zip_path,
+            ska_zip_path=ska_zip_path,
             ztm_zip_sha256=ztm_zip_sha256,
+            ztm_etag=ztm_etag,
+            ztm_last_modified=ztm_last_modified,
             feed_version=feed_version,
             pedestrian_graph_path=args.pedestrian_graph,
         )

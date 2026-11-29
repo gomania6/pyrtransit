@@ -45,16 +45,39 @@ class SettingsViewModel(
 
     init {
         refreshStorageInfo()
+        viewModelScope.launch {
+            transitGraphRepository.localScheduleStatus.collect { status ->
+                if (status != null) {
+                    refreshStorageInfo()
+                }
+            }
+        }
     }
 
     fun refreshStorageInfo() {
         viewModelScope.launch {
+            val status = runCatching { transitGraphRepository.verifyLocalScheduleStatus() }.getOrNull()
+            if (status?.isReady == true) {
+                runCatching {
+                    preferencesRepository.syncLocalSchedulePresenceIfNeeded(
+                        dbLastModifiedMs = transitGraphRepository.getDatabaseLastModifiedMs()
+                    )
+                }
+            }
             val (stops, trips) = runCatching { transitGraphRepository.getDatabaseCounts() }
                 .getOrDefault(0 to 0)
             val meta = runCatching { preferencesRepository.getSyncMetadata() }.getOrNull()
-            val buildDate = meta?.prebuiltBuildDate?.take(10)
-                ?: meta?.lastModified?.take(16)
-                ?: "—"
+            val dbModMs = transitGraphRepository.getDatabaseLastModifiedMs()
+            val buildDate = meta?.prebuiltBuildDate?.takeIf { it.isNotBlank() }?.take(10)
+                ?: meta?.lastModified?.takeIf { it.isNotBlank() }?.take(16)
+                ?: if (status?.dbFileExists == true && dbModMs > 0L) {
+                    java.time.Instant.ofEpochMilli(dbModMs)
+                        .atZone(java.time.ZoneId.of("Europe/Warsaw"))
+                        .toLocalDate()
+                        .toString()
+                } else {
+                    "—"
+                }
             val feedVersion = meta?.feedVersion.orEmpty()
             val mapFile = mapDownloader.getLocalMapFile()
             val mapMb = if (mapFile.exists() && mapFile.length() > 0L) {

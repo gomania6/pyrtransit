@@ -1,16 +1,81 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import pl.poznan.pyrtransit.data.local.entity.StopTimeEntity
 import pl.poznan.pyrtransit.data.local.entity.TransferEntity
 import pl.poznan.pyrtransit.data.local.entity.TripEntity
+import kotlin.math.roundToInt
 
 /**
  * Строит компактный In-Memory [RaptorData] на базе примитивных массивов (`IntArray`)
  * из данных Room для одного календарного дня.
  */
 object TransitGraphBuilder {
+
+    const val OVERNIGHT_TRIP_PREFIX = "prev_"
+    private const val SECONDS_PER_DAY = 86_400
+
+    fun stripOvernightPrefix(tripId: String): String =
+        tripId.removePrefix(OVERNIGHT_TRIP_PREFIX)
+
+    /**
+     * Объединяет рейсы текущего календарного дня с ночными рейсами вчерашнего календарного дня,
+     * у которых время отправления/прибытия >= 24:00:00 (например, `25:15:00` -> `01:15`, `29:00:00` -> `05:00`).
+     * Времена сдвигаются на `-86400` сек, а `tripId` получает префикс [OVERNIGHT_TRIP_PREFIX].
+     */
+    fun mergeYesterdayOvernightTrips(
+        todayTrips: List<TripEntity>,
+        todayStopTimes: List<StopTimeEntity>,
+        yesterdayTrips: List<TripEntity>,
+        yesterdayStopTimes: List<StopTimeEntity>
+    ): Pair<List<TripEntity>, List<StopTimeEntity>> {
+        if (yesterdayTrips.isEmpty() || yesterdayStopTimes.isEmpty()) {
+            return todayTrips to todayStopTimes
+        }
+
+        val yestByTrip = HashMap<String, MutableList<StopTimeEntity>>(yesterdayTrips.size * 2)
+        for (st in yesterdayStopTimes) {
+            yestByTrip.getOrPut(st.tripId) { ArrayList(12) }.add(st)
+        }
+
+        val existingTripIds = HashSet<String>(todayTrips.size * 2)
+        for (t in todayTrips) {
+            existingTripIds.add(t.tripId)
+        }
+
+        val extraTrips = ArrayList<TripEntity>()
+        val extraStopTimes = ArrayList<StopTimeEntity>()
+
+        for (trip in yesterdayTrips) {
+            val stList = yestByTrip[trip.tripId] ?: continue
+            if (stList.size < 2) continue
+            val hasAfterMidnight = stList.any {
+                it.departureTimeSec >= SECONDS_PER_DAY || it.arrivalTimeSec >= SECONDS_PER_DAY
+            }
+            if (!hasAfterMidnight) continue
+
+            val prefixedId = OVERNIGHT_TRIP_PREFIX + trip.tripId
+            if (!existingTripIds.add(prefixedId)) continue
+
+            extraTrips.add(trip.copy(tripId = prefixedId))
+            for (st in stList) {
+                extraStopTimes.add(
+                    st.copy(
+                        tripId = prefixedId,
+                        arrivalTimeSec = st.arrivalTimeSec - SECONDS_PER_DAY,
+                        departureTimeSec = st.departureTimeSec - SECONDS_PER_DAY
+                    )
+                )
+            }
+        }
+
+        if (extraTrips.isEmpty()) {
+            return todayTrips to todayStopTimes
+        }
+        return (todayTrips + extraTrips) to (todayStopTimes + extraStopTimes)
+    }
 
     private data class PatternKey(
         val routeId: String,
@@ -167,16 +232,78 @@ object TransitGraphBuilder {
             }
         }
 
-        // Строим CSR-массивы пеших пересадок (Footpaths)
+        // Строим CSR-массивы пеших пересадок (Footpaths) + связываем ж/д станции с узлами ZTM (350 м)
+        // и применяем матрицу реального времени пересадок Познани.
         val fpByStop = Array<MutableList<TransferEntity>?>(stopCount) { null }
+        val seenPairs = HashSet<Long>(transfers.size * 2 + 64)
         var totalFootpaths = 0
-        for (tr in transfers) {
-            val fromIdx = stopIdToIndex[tr.fromStopId] ?: continue
-            val toIdx = stopIdToIndex[tr.toStopId] ?: continue
-            if (fromIdx == toIdx) continue
+
+        fun edgePairKey(fromIdx: Int, toIdx: Int): Long =
+            (fromIdx.toLong() shl 32) or (toIdx.toLong() and 0xFFFF_FFFFL)
+
+        fun addFootpath(fromIdx: Int, toIdx: Int, tr: TransferEntity) {
+            if (fromIdx == toIdx) return
+            val key = edgePairKey(fromIdx, toIdx)
+            if (!seenPairs.add(key)) return
             val list = fpByStop[fromIdx] ?: ArrayList<TransferEntity>(4).also { fpByStop[fromIdx] = it }
             list.add(tr)
             totalFootpaths++
+        }
+
+        for (tr in transfers) {
+            val fromIdx = stopIdToIndex[tr.fromStopId] ?: continue
+            val toIdx = stopIdToIndex[tr.toStopId] ?: continue
+            addFootpath(fromIdx, toIdx, tr)
+        }
+
+        // Гарантируем двустороннее связывание ж/д станций (Poznań Główny, Górczyn, Garbary, Wschód, Starołęka и др.)
+        // со всеми остановками ZTM в радиусе 350 м, даже если эти рёбра отсутствовали в transfers.txt
+        val railIndices = ArrayList<Int>(64)
+        for (i in 0 until stopCount) {
+            if (PoznanHubTransferMatrix.isRailStationStop(stopIds[i], stopNames[i])) {
+                railIndices.add(i)
+            }
+        }
+        if (railIndices.isNotEmpty()) {
+            val radius = PoznanHubTransferMatrix.RAIL_LINK_RADIUS_METERS
+            val latDelta = radius / 111_132.0
+            val lonDelta = radius / 65_000.0
+            for (rIdx in railIndices) {
+                val rLat = stopLats[rIdx]
+                val rLon = stopLons[rIdx]
+                for (zIdx in 0 until stopCount) {
+                    if (zIdx == rIdx) continue
+                    if (kotlin.math.abs(stopLats[zIdx] - rLat) > latDelta) continue
+                    if (kotlin.math.abs(stopLons[zIdx] - rLon) > lonDelta) continue
+                    val dist = GeoUtils.haversineMeters(rLat, rLon, stopLats[zIdx], stopLons[zIdx])
+                    if (dist <= radius) {
+                        val distInt = dist.roundToInt().coerceAtLeast(10)
+                        val rawWalk = GeoUtils.walkingTimeSeconds(dist)
+                        addFootpath(
+                            rIdx,
+                            zIdx,
+                            TransferEntity(
+                                fromStopId = stopIds[rIdx],
+                                toStopId = stopIds[zIdx],
+                                transferType = 2,
+                                minTransferTimeSec = rawWalk,
+                                distanceMeters = distInt
+                            )
+                        )
+                        addFootpath(
+                            zIdx,
+                            rIdx,
+                            TransferEntity(
+                                fromStopId = stopIds[zIdx],
+                                toStopId = stopIds[rIdx],
+                                transferType = 2,
+                                minTransferTimeSec = rawWalk,
+                                distanceMeters = distInt
+                            )
+                        )
+                    }
+                }
+            }
         }
 
         val footpathOffsets = IntArray(stopCount + 1)
@@ -190,9 +317,22 @@ object TransitGraphBuilder {
             if (list != null) {
                 for (tr in list) {
                     val toIdx = stopIdToIndex[tr.toStopId] ?: continue
+                    val distInt = tr.distanceMeters.coerceAtLeast(10)
+                    val effectiveWalk = PoznanHubTransferMatrix.effectiveTransferWalkSeconds(
+                        fromStopId = stopIds[s],
+                        fromStopName = stopNames[s],
+                        fromLat = stopLats[s],
+                        fromLon = stopLons[s],
+                        toStopId = stopIds[toIdx],
+                        toStopName = stopNames[toIdx],
+                        toLat = stopLats[toIdx],
+                        toLon = stopLons[toIdx],
+                        baseWalkSeconds = tr.minTransferTimeSec,
+                        distanceMeters = distInt
+                    ).coerceAtLeast(30)
                     footpathToStop[fpCursor] = toIdx
-                    footpathWalkSec[fpCursor] = tr.minTransferTimeSec.coerceAtLeast(30)
-                    footpathDistanceMeters[fpCursor] = tr.distanceMeters.coerceAtLeast(10)
+                    footpathWalkSec[fpCursor] = effectiveWalk
+                    footpathDistanceMeters[fpCursor] = distInt
                     fpCursor++
                 }
             }

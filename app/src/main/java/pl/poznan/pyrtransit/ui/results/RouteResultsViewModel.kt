@@ -36,8 +36,10 @@ import pl.poznan.pyrtransit.domain.model.TimeQueryMode
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.routing.CachedRouteResults
+import pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.RaptorEngine
+import pl.poznan.pyrtransit.domain.routing.RealTimeTransferValidator
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 import java.time.LocalDate
@@ -150,6 +152,45 @@ class RouteResultsViewModel(
                     }
                 }
         }
+        viewModelScope.launch {
+            realtimeRepository.lastUpdatedTimestamp.collect { ts ->
+                if (ts > 0L) {
+                    revalidateCurrentJourneysWithRealtime()
+                }
+            }
+        }
+    }
+
+    private fun revalidateCurrentJourneysWithRealtime() {
+        val request = activeRequest ?: return
+        val currentState = _uiState.value
+        if (currentState.isLoading || currentState.journeys.isEmpty()) return
+        val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+        if (request.plannedTime.resolveDate(today) != today) return
+
+        val graph = activeDayGraph ?: transitGraphRepository.graph.value
+        val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+        val revalidated = currentState.journeys.mapNotNull { j ->
+            if (j.isFutureDay) {
+                j
+            } else {
+                RealTimeTransferValidator.validateOrRebook(
+                    journey = j,
+                    data = graph,
+                    delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                    tripSettings = currentTripSettings,
+                    referenceNowSec = nowSec
+                )
+            }
+        }
+        val filtered = if (request.plannedTime.isNow) {
+            GeneralizedCostRanker.filterDepartedInNowMode(revalidated, nowSec)
+        } else {
+            revalidated
+        }
+        if (filtered != currentState.journeys) {
+            _uiState.update { it.copy(journeys = filtered, referenceNowSec = nowSec) }
+        }
     }
 
     suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
@@ -227,7 +268,12 @@ class RouteResultsViewModel(
 
             if (!forceRefresh) {
                 val cached = transitGraphRepository.cachedRouteResults
-                if (cached != null && cached.request == request && cached.tripSettings == settings && cached.journeys.isNotEmpty()) {
+                val cachedValid = if (cached != null && request.plannedTime.isNow) {
+                    GeneralizedCostRanker.filterDepartedInNowMode(cached.journeys, nowSec)
+                } else {
+                    cached?.journeys.orEmpty()
+                }
+                if (cached != null && cached.request == request && cached.tripSettings == settings && cachedValid.isNotEmpty()) {
                     cachedOriginLat = cached.originLat
                     cachedOriginLon = cached.originLon
                     if (request.from == null) hasResolvedGpsOrigin = true
@@ -239,23 +285,38 @@ class RouteResultsViewModel(
                     } else {
                         transitGraphRepository.buildGraphForDate(today.plusDays(loadedDayOffset.toLong()))
                     }
-                    _uiState.update {
-                        it.copy(
-                            fromStopName = request.from?.displayName,
-                            targetStopName = request.to.displayName,
-                            isLoading = false,
-                            isLoadingEarlier = false,
-                            isLoadingLater = false,
-                            noMoreEarlier = cached.noMoreEarlier,
-                            noMoreLater = cached.noMoreLater,
-                            referenceNowSec = nowSec,
-                            journeys = cached.journeys,
-                            searchDurationMs = cached.searchDurationMs,
-                            error = null,
-                            hasActiveFilters = settings.hasActiveFilters
-                        )
+                    val realtimeValidated = cachedValid.mapNotNull { j ->
+                        if (j.isFutureDay) {
+                            j
+                        } else {
+                            RealTimeTransferValidator.validateOrRebook(
+                                journey = j,
+                                data = activeDayGraph,
+                                delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                                tripSettings = settings,
+                                referenceNowSec = nowSec
+                            )
+                        }
                     }
-                    return@launch
+                    if (realtimeValidated.isNotEmpty()) {
+                        _uiState.update {
+                            it.copy(
+                                fromStopName = request.from?.displayName,
+                                targetStopName = request.to.displayName,
+                                isLoading = false,
+                                isLoadingEarlier = false,
+                                isLoadingLater = false,
+                                noMoreEarlier = cached.noMoreEarlier,
+                                noMoreLater = cached.noMoreLater,
+                                referenceNowSec = nowSec,
+                                journeys = realtimeValidated,
+                                searchDurationMs = cached.searchDurationMs,
+                                error = null,
+                                hasActiveFilters = settings.hasActiveFilters
+                            )
+                        }
+                        return@launch
+                    }
                 }
             }
 
@@ -431,6 +492,25 @@ class RouteResultsViewModel(
             }
 
             results = reconcileJourneysWithPedestrianRouter(results, settings, queryTimeSec)
+            if (initialDayOffset == 0 && activeDelays.isNotEmpty()) {
+                val currentGraph = activeDayGraph
+                results = results.mapNotNull { j ->
+                    if (j.isFutureDay) {
+                        j
+                    } else {
+                        RealTimeTransferValidator.validateOrRebook(
+                            journey = j,
+                            data = currentGraph,
+                            delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                            tripSettings = settings,
+                            referenceNowSec = nowSec
+                        )
+                    }
+                }
+            }
+            if (planned.isNow) {
+                results = GeneralizedCostRanker.filterDepartedInNowMode(results, nowSec)
+            }
 
             val durationMs = results.firstOrNull()?.searchDurationMs ?: 0L
             val isTooClose = results.isEmpty() && directDistMeters <= WALK_ONLY_THRESHOLD_METERS

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.domain.routing.TransitGraphBuilder
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 import java.util.concurrent.ConcurrentHashMap
@@ -257,15 +258,17 @@ class RealtimeRepository(
         stopSequence: Int? = null
     ): Int? {
         if (tripId.isNullOrBlank()) return null
-        val update = tripUpdates[tripId] ?: run {
-            val core = tripId.substringAfter('_', "")
+        val lookupId = TransitGraphBuilder.stripOvernightPrefix(tripId)
+        val update = tripUpdates[lookupId] ?: tripUpdates[tripId] ?: run {
+            val core = lookupId.substringAfter('_', "")
             if (core.isNotEmpty()) coreTripUpdates[core] else null
         }
         if (update != null) {
             update.resolveDelayForStop(stopId = stopId, stopSequence = stopSequence)?.let { return it }
         }
+        tripDelaysSec[lookupId]?.let { return it }
         tripDelaysSec[tripId]?.let { return it }
-        val core = tripId.substringAfter('_', "")
+        val core = lookupId.substringAfter('_', "")
         if (core.isNotEmpty()) {
             tripDelaysSec.entries.firstOrNull { it.key.substringAfter('_', "") == core }?.let { return it.value }
         }
@@ -275,8 +278,13 @@ class RealtimeRepository(
     fun getDelaySeconds(tripId: String): Int = getDelayForStop(tripId) ?: 0
 
     fun isTripTracked(tripId: String): Boolean {
-        if (tripUpdates.containsKey(tripId) || tripDelaysSec.containsKey(tripId)) return true
-        val core = tripId.substringAfter('_', "")
+        val lookupId = TransitGraphBuilder.stripOvernightPrefix(tripId)
+        if (tripUpdates.containsKey(lookupId) || tripDelaysSec.containsKey(lookupId) ||
+            tripUpdates.containsKey(tripId) || tripDelaysSec.containsKey(tripId)
+        ) {
+            return true
+        }
+        val core = lookupId.substringAfter('_', "")
         return core.isNotEmpty() && coreTripUpdates.containsKey(core)
     }
 }

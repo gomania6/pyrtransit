@@ -2,8 +2,10 @@ name: Update ZTM Poznań Schedule DB
 
 on:
   schedule:
-    # Каждый день в 03:00 по времени Познани (02:00 UTC)
+    # 3 запуска в сутки (UTC): ночной срез (~03:00–04:00 Варшава), утреннее (10:30–11:30) и дневное (14:30–15:30) окна публикаций ZTM
     - cron: '0 2 * * *'
+    - cron: '30 9 * * *'
+    - cron: '30 13 * * *'
   workflow_dispatch:
     inputs:
       force_rebuild:
@@ -61,7 +63,7 @@ jobs:
           else
             gh release create "$TAG" dist/poznan_schedule.db.gz dist/raptor_graphs.bundle.gz dist/version.json \
               --title "ZTM Poznań Prebuilt Schedule (Auto-updated)" \
-              --notes "Ежедневно обновляемая SQLite-база расписания и предсобранный граф RAPTOR ZTM Poznań + KW/Polregio для PyrTransit."
+              --notes "Автоматически обновляемая SQLite-база расписания и предсобранный граф RAPTOR ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
           fi
 
       - name: Commit updated version.json to repository

@@ -224,6 +224,103 @@ class PedestrianGraph internal constructor(
         return PedestrianGraphRoute(points = points, distanceMeters = totalMeters)
     }
 
+    /**
+     * Одним проходом ограниченного Дейкстры от `(fromLat, fromLon)` вычисляет реальные
+     * расстояния по тротуарам/переходам OSM до всех целевых остановок [targets].
+     * Для недостижимых точек возвращает `-1`.
+     */
+    fun computeWalkDistancesToTargets(
+        fromLat: Double,
+        fromLon: Double,
+        targets: List<Pair<Double, Double>>,
+        maxGraphDistMeters: Double = 1_600.0,
+        maxSnapMeters: Double = 320.0,
+        maxExpandedNodes: Int = 32_000
+    ): IntArray {
+        val result = IntArray(targets.size) { -1 }
+        if (targets.isEmpty() || nodeCount == 0) return result
+
+        val straights = DoubleArray(targets.size) { idx ->
+            GeoUtils.haversineMeters(fromLat, fromLon, targets[idx].first, targets[idx].second)
+        }
+        val startSnap = findNearestNode(fromLat, fromLon, maxSnapMeters)
+        if (startSnap == null) {
+            for (idx in targets.indices) {
+                if (straights[idx] < 15.0) {
+                    result[idx] = straights[idx].roundToInt().coerceAtLeast(1)
+                }
+            }
+            return result
+        }
+
+        val startNode = startSnap.first
+        val targetSnaps = arrayOfNulls<Pair<Int, Double>>(targets.size)
+        val neededTargetNodes = HashSet<Int>(targets.size * 2)
+        for (idx in targets.indices) {
+            if (straights[idx] < 15.0) {
+                result[idx] = straights[idx].roundToInt().coerceAtLeast(1)
+                continue
+            }
+            if (straights[idx] > maxGraphDistMeters) continue
+            val snap = findNearestNode(targets[idx].first, targets[idx].second, maxSnapMeters)
+            if (snap != null) {
+                targetSnaps[idx] = snap
+                neededTargetNodes.add(snap.first)
+            }
+        }
+
+        if (neededTargetNodes.isEmpty()) return result
+
+        val gScore = PrimitiveIntFloatMap(initialCapacity = 1024)
+        val heap = PrimitiveMinHeap(initialCapacity = 1024)
+        gScore.put(startNode, 0f)
+        heap.push(startNode, 0f)
+
+        val settledTargets = HashSet<Int>(neededTargetNodes.size * 2)
+        var expanded = 0
+        val distLimit = maxGraphDistMeters.toFloat()
+
+        while (!heap.isEmpty() && expanded < maxExpandedNodes) {
+            val curr = heap.popNode()
+            val currD = heap.lastPoppedPriority
+            val currG = gScore.getOrDefault(curr, Float.POSITIVE_INFINITY)
+            if (!currG.isFinite() || currD > currG + 0.5f) continue
+
+            if (curr in neededTargetNodes && settledTargets.add(curr) && settledTargets.size >= neededTargetNodes.size) {
+                break
+            }
+            expanded++
+
+            val eStart = adjOffsets[curr]
+            val eEnd = adjOffsets[curr + 1]
+            for (e in eStart until eEnd) {
+                val next = edgeTo[e]
+                val w = (edgeDistMeters[e].toInt() and 0xFFFF).toFloat()
+                val tentativeG = currG + w
+                if (tentativeG > distLimit) continue
+                val prevG = gScore.getOrDefault(next, Float.POSITIVE_INFINITY)
+                if (tentativeG + 0.01f < prevG) {
+                    gScore.put(next, tentativeG)
+                    heap.push(next, tentativeG)
+                }
+            }
+        }
+
+        for (idx in targets.indices) {
+            if (result[idx] > 0) continue
+            val gSnap = targetSnaps[idx] ?: continue
+            val gDist = gScore.getOrDefault(gSnap.first, Float.POSITIVE_INFINITY)
+            if (!gDist.isFinite()) continue
+            val totalDist = (startSnap.second + gDist + gSnap.second)
+                .roundToInt()
+                .coerceAtLeast(straights[idx].roundToInt().coerceAtLeast(1))
+            if (totalDist <= (straights[idx] * 3.0 + 350.0)) {
+                result[idx] = totalDist
+            }
+        }
+        return result
+    }
+
     companion object {
         private const val MAGIC_P = 'P'.code.toByte()
         private const val MAGIC_T = 'T'.code.toByte()

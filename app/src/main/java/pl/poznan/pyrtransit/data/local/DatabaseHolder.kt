@@ -30,6 +30,13 @@ class DatabaseHolder(private val context: Context) {
     val graphCacheFile: File
         get() = File(context.cacheDir, "raptor_graph_v1.bin")
 
+    fun getDatabaseFile(): File = context.getDatabasePath(AppConfig.DATABASE_NAME)
+
+    fun hasNonEmptyDatabaseFile(): Boolean {
+        val dbFile = getDatabaseFile()
+        return dbFile.exists() && dbFile.length() > 0L
+    }
+
     fun graphCacheFileForDate(dateYyyymmdd: Int): File =
         File(context.cacheDir, "raptor_graph_v1_$dateYyyymmdd.bin")
 

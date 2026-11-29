@@ -158,6 +158,42 @@ class PedestrianRouter {
     }
 
     /**
+     * Вычисляет реальные пары `(distanceMeters, walkSeconds)` сразу до всех остановок [targets]
+     * одним проходом по офлайн-графу OSM `PedestrianGraph` (с детерминированным фолбэком для непокрытых узлов).
+     */
+    fun computeMultiSourceWalks(
+        fromLat: Double,
+        fromLon: Double,
+        targets: List<Pair<Double, Double>>,
+        walkingSpeedMps: Double = DEFAULT_WALKING_SPEED_MPS,
+        maxStraightMeters: Double = 650.0
+    ): List<Pair<Int, Int>> {
+        if (targets.isEmpty()) return emptyList()
+        val graph = getOrLoadGraph()
+        val graphDists = graph?.computeWalkDistancesToTargets(
+            fromLat = fromLat,
+            fromLon = fromLon,
+            targets = targets,
+            maxGraphDistMeters = maxOf(1_600.0, maxStraightMeters * 2.5)
+        )
+        return List(targets.size) { idx ->
+            val gd = graphDists?.getOrNull(idx) ?: -1
+            if (gd > 0) {
+                gd to walkingTimeSeconds(gd, walkingSpeedMps)
+            } else {
+                val (tLat, tLon) = targets[idx]
+                val straight = GeoUtils.haversineMeters(fromLat, fromLon, tLat, tLon)
+                val estMeters = if (straight < SHORT_DIRECT_THRESHOLD_METERS) {
+                    straight.roundToInt().coerceAtLeast(1)
+                } else {
+                    (straight * FALLBACK_STREET_DETOUR_FACTOR).roundToInt().coerceAtLeast(1)
+                }
+                estMeters to walkingTimeSeconds(estMeters, walkingSpeedMps)
+            }
+        }
+    }
+
+    /**
      * Полный асинхронный расчёт пешего маршрута с единым кэшированием между списком и деталями.
      * Если офлайн-граф `pedestrian_graph.bin` загружен — работает 100% офлайн за 1–5 мс.
      * Если граф ещё не скачан — аккуратно использует OSRM (с защитой от крюков) и сохраняет

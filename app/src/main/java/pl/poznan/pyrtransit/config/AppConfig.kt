@@ -99,10 +99,10 @@ object AppConfig {
     const val GTFS_RT_POLL_INTERVAL_MS = 20_000L
 
     /** Максимальный радиус пеших пересадок (footpaths) между остановками, в метрах */
-    const val FOOTPATH_MAX_DISTANCE_METERS = 300.0
+    const val FOOTPATH_MAX_DISTANCE_METERS = 350.0
 
     /** Максимальный радиус пешего подхода от GPS пользователя до начальной остановки, в метрах */
-    const val ORIGIN_WALK_MAX_DISTANCE_METERS = 600.0
+    const val ORIGIN_WALK_MAX_DISTANCE_METERS = 650.0
 
     /** Средняя скорость пешехода (~4.5 км/ч = 75 м/мин = 1.25 м/с) */
     const val WALKING_SPEED_MPS = 1.25
