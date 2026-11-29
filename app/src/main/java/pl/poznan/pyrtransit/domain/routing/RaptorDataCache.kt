@@ -259,7 +259,7 @@ object RaptorDataCache {
                     footpathToStop = footpathToStop,
                     footpathWalkSec = footpathWalkSec,
                     footpathDistanceMeters = footpathDistanceMeters
-                )
+                ).also { it.warmUpInMemoryIndexes() }
             }
         }.getOrNull()
     }

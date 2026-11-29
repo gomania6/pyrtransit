@@ -350,6 +350,7 @@ class RaptorDataCacheBundleTest {
             assertTrue("Ожидалась линия 484 из SKA", loaded.patternRouteShortName.any { it == "484" })
             assertEquals("Дубликат 401 должен быть исключён", 1, loaded.patternRouteShortName.count { it == "401" })
             assertTrue("Ожидался вчерашний ночной рейс prev_T_Z213 в бандле", loaded.tripIds.any { it == "prev_T_Z213" })
+            assertTrue("hasOvernightTrips должен быть true", loaded.hasOvernightTrips)
 
             // Проверка пропуска пересборки при неизменном архиве ZTM
             val ghOut = File(tempDir, "gh_out.txt")

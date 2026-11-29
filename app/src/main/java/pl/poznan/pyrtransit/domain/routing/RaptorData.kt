@@ -71,13 +71,135 @@ class RaptorData(
 
     fun tripIsOnDemandAt(tripIdx: Int, pos: Int): Boolean {
         val idx = tripStopTimeOffsets[tripIdx] + pos
-        if (idx in stopTimeOnDemand.indices && stopTimeOnDemand[idx] == 1.toByte()) {
+        if (idx in stopTimeOnDemand.indices && (stopTimeOnDemand[idx].toInt() and STOP_TIME_FLAG_ON_DEMAND) != 0) {
             return true
         }
         val pIdx = tripPatternIndex[tripIdx]
         val sIdx = patternStopAt(pIdx, pos)
         val name = stopNames[sIdx]
         return isOnDemandByName(name)
+    }
+
+    /** Проверяет GTFS `pickup_type != 1` (разрешена ли посадка на данной остановке рейса). */
+    fun tripCanBoardAt(tripIdx: Int, pos: Int): Boolean {
+        val idx = tripStopTimeOffsets[tripIdx] + pos
+        return idx !in stopTimeOnDemand.indices ||
+            (stopTimeOnDemand[idx].toInt() and STOP_TIME_FLAG_NO_PICKUP) == 0
+    }
+
+    /** Проверяет GTFS `drop_off_type != 1` (разрешена ли высадка на данной остановке рейса). */
+    fun tripCanAlightAt(tripIdx: Int, pos: Int): Boolean {
+        val idx = tripStopTimeOffsets[tripIdx] + pos
+        return idx !in stopTimeOnDemand.indices ||
+            (stopTimeOnDemand[idx].toInt() and STOP_TIME_FLAG_NO_DROP_OFF) == 0
+    }
+
+    /** Есть ли в графе ночные рейсы вчерашних суток (`>= 24:00:00`, с префиксом `prev_`). */
+    val hasOvernightTrips: Boolean by lazy {
+        tripIds.any { it.startsWith(TransitGraphBuilder.OVERNIGHT_TRIP_PREFIX) }
+    }
+
+    /** Кэш принадлежности каждой остановки к ж/д станции (по имени/ID или наличию ж/д паттерна) для O(1) проверки в RAPTOR. */
+    val stopIsRail: BooleanArray by lazy {
+        BooleanArray(stopCount) { i ->
+            if (PoznanHubTransferMatrix.isRailStationStop(stopIds[i], stopNames[i])) {
+                true
+            } else if (i + 1 < stopToPatternOffsets.size) {
+                var hasRailPattern = false
+                val pStart = stopToPatternOffsets[i]
+                val pEnd = stopToPatternOffsets[i + 1]
+                for (k in pStart until pEnd) {
+                    val rType = patternRouteType[stopToPatterns[k]]
+                    if (rType == 2 || rType == 100 || rType == 109) {
+                        hasRailPattern = true
+                        break
+                    }
+                }
+                hasRailPattern
+            } else {
+                false
+            }
+        }
+    }
+
+    /** Кэш минимального времени межмодальной пересадки внутри одного узла (трамвай <-> автобус/ж/д). */
+    val stopSameHubCrossModalMinTransferSec: IntArray by lazy {
+        IntArray(stopCount) { i ->
+            PoznanHubTransferMatrix.minTransferSeconds(
+                fromStopId = stopIds[i],
+                fromStopName = stopNames[i],
+                toStopId = stopIds[i],
+                toStopName = stopNames[i],
+                distanceMeters = 0,
+                fromRouteType = 0,
+                toRouteType = 3
+            ) ?: 0
+        }
+    }
+
+    /** Предвычисленная матрица Познаньских пересадочных узлов для всех рёбер `footpaths` за O(1). */
+    val footpathHubMinTransferSec: IntArray by lazy {
+        val arr = IntArray(footpathToStop.size)
+        for (s in 0 until stopCount) {
+            val fromId = stopIds[s]
+            val fromName = stopNames[s]
+            val fpStart = footpathOffsets[s]
+            val fpEnd = footpathOffsets[s + 1]
+            for (f in fpStart until fpEnd) {
+                val toStop = footpathToStop[f]
+                arr[f] = PoznanHubTransferMatrix.minTransferSeconds(
+                    fromStopId = fromId,
+                    fromStopName = fromName,
+                    toStopId = stopIds[toStop],
+                    toStopName = stopNames[toStop],
+                    distanceMeters = footpathDistanceMeters[f]
+                ) ?: 0
+            }
+        }
+        arr
+    }
+
+    /**
+     * Прогревает все предвычисленные индексы графа при загрузке, чтобы поисковый проход
+     * не тратил время на ленивую инициализацию на первом запросе.
+     */
+    fun warmUpInMemoryIndexes() {
+        stopIndicesByNormalizedName
+        stopGroupIds
+        tripIdToIndex
+        stopIsRail
+        stopSameHubCrossModalMinTransferSec
+        footpathHubMinTransferSec
+        hasOvernightTrips
+    }
+
+    /** Кэш радиусного поиска соседних остановок (убирает повторное сканирование координат). */
+    private val nearbyStopsCache = java.util.concurrent.ConcurrentHashMap<String, List<Pair<Int, Double>>>()
+
+    fun findStopsWithinRadiusCached(lat: Double, lon: Double, maxMeters: Double): List<Pair<Int, Double>> {
+        val key = "${Math.round(lat * 100_000.0)}|${Math.round(lon * 100_000.0)}|${maxMeters.toInt()}"
+        nearbyStopsCache[key]?.let { return it }
+
+        val latDelta = maxMeters / 111_000.0 + 0.0005
+        val lonDelta = maxMeters / 68_000.0 + 0.0005
+        val hits = ArrayList<Pair<Int, Double>>(24)
+        for (i in 0 until stopCount) {
+            val dLat = kotlin.math.abs(stopLats[i] - lat)
+            if (dLat > latDelta) continue
+            val dLon = kotlin.math.abs(stopLons[i] - lon)
+            if (dLon > lonDelta) continue
+            val straightDist = pl.poznan.pyrtransit.data.gtfs.GeoUtils.haversineMeters(
+                lat, lon, stopLats[i], stopLons[i]
+            )
+            if (straightDist <= maxMeters) {
+                hits.add(i to straightDist)
+            }
+        }
+        if (nearbyStopsCache.size > 256) {
+            nearbyStopsCache.clear()
+        }
+        nearbyStopsCache[key] = hits
+        return hits
     }
 
     private fun isOnDemandByName(name: String): Boolean {
@@ -138,6 +260,10 @@ class RaptorData(
     }
 
     companion object {
+        const val STOP_TIME_FLAG_ON_DEMAND = 0x01
+        const val STOP_TIME_FLAG_NO_PICKUP = 0x02
+        const val STOP_TIME_FLAG_NO_DROP_OFF = 0x04
+
         private val ON_DEMAND_SUFFIX_REGEX = Regex("\\s*(?:\\(n/?[zż]\\)|n/[zż]|na\\s+żądanie|na\\s+zadanie)\\s*$")
 
         fun normalizeStopName(name: String): String {

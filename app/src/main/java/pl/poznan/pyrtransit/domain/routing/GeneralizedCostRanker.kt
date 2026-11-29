@@ -108,11 +108,52 @@ object GeneralizedCostRanker {
     }
 
     /**
+     * Строгая безусловная временная Парето-отсечка по готовому списку результатов:
+     * 1. Если `B.departureTimeSec > A.departureTimeSec && B.arrivalTimeSec <= A.arrivalTimeSec` —
+     *    более ранний вариант `A` безусловно удаляется (`03:37 → 04:48` vs `04:07 → 04:48`).
+     * 2. Если `B` выезжает не раньше, приезжает не позже и имеет меньше пересадок
+     *    (`B.transferCount < A.transferCount`), вариант `A` с лишней промежуточной пересадкой
+     *    (`703 → 14 → 178 → 907` vs `703 → 14 → 907`) безусловно удаляется.
+     * 3. Если `A` и `B` приезжают на одном и том же финальном рейсе в то же время (`14:31`),
+     *    но `B` делает меньше пересадок — всегда остаётся `B`.
+     */
+    fun pruneStrictTemporalDominance(journeys: List<TransitJourney>): List<TransitJourney> {
+        if (journeys.size <= 1) return journeys
+        return journeys.filter { a ->
+            val aFirstTrip = a.transitLegs.firstOrNull()?.tripId
+            val aLastTrip = a.transitLegs.lastOrNull()?.tripId
+            val dominated = journeys.any { b ->
+                if (b === a || b.id == a.id) return@any false
+                if (b.departureTimeSec > a.departureTimeSec && b.arrivalTimeSec <= a.arrivalTimeSec) {
+                    return@any true
+                }
+                if (b.departureTimeSec >= a.departureTimeSec &&
+                    b.arrivalTimeSec <= a.arrivalTimeSec &&
+                    b.transferCount < a.transferCount
+                ) {
+                    return@any true
+                }
+                val bLastTrip = b.transitLegs.lastOrNull()?.tripId
+                if (aLastTrip != null &&
+                    aLastTrip == bLastTrip &&
+                    b.arrivalTimeSec <= a.arrivalTimeSec &&
+                    b.transferCount < a.transferCount &&
+                    (b.departureTimeSec >= a.departureTimeSec - 60 ||
+                        (aFirstTrip != null && aFirstTrip == b.transitLegs.firstOrNull()?.tripId))
+                ) {
+                    return@any true
+                }
+                false
+            }
+            !dominated
+        }
+    }
+
+    /**
      * Строгая Парето-отсечка:
-     * 1. Если два маршрута прибывают в одно и то же время (или второй раньше), а первый выезжает раньше
-     *    (например, `01:38 → 04:48` и `04:07 → 04:48`), более ранний вариант удаляется
-     *    (исключение: прямой рейс без пересадок в пределах 3 мин и с лучшим score).
-     * 2. Убираются строго доминируемые маршруты по `(departure, arrival, transfers, walk, score)`.
+     * 1. Безусловно удаляет более ранние варианты с тем же или худшим прибытием, а также цепочки
+     *    с лишней промежуточной пересадкой при том же финальном рейсе / времени прибытия.
+     * 2. Убирает строго доминируемые маршруты по `(departure, arrival, transfers, walk, score)`.
      */
     fun pruneStrictlyDominated(
         journeys: List<TransitJourney>,
@@ -121,19 +162,47 @@ object GeneralizedCostRanker {
         if (journeys.size <= 1) return journeys
         return journeys.filter { candidate ->
             val candidateScore = score(candidate, settings)
+            val candFirstTrip = candidate.transitLegs.firstOrNull()?.tripId
+            val candLastTrip = candidate.transitLegs.lastOrNull()?.tripId
             val isDominated = journeys.any { other ->
                 if (other === candidate || other.id == candidate.id) return@any false
                 val otherScore = score(other, settings)
 
-                // Строгое временное доминирование: выезжает позже, а приезжает не позже
-                // (пример: 01:38 -> 04:48 проигрывает 04:07 -> 04:48)
+                // Безусловное строгое временное доминирование: выезжает позже, а приезжает не позже
+                if (other.departureTimeSec > candidate.departureTimeSec &&
+                    other.arrivalTimeSec <= candidate.arrivalTimeSec
+                ) {
+                    return@any true
+                }
+
+                // Меньше пересадок при таком же или более позднем выезде и таком же или более раннем прибытии
+                if (other.departureTimeSec >= candidate.departureTimeSec &&
+                    other.arrivalTimeSec <= candidate.arrivalTimeSec &&
+                    other.transferCount < candidate.transferCount
+                ) {
+                    return@any true
+                }
+
+                // Одинаковый финальный рейс и время прибытия, но меньше промежуточных пересадок (14 -> 907 vs 14 -> 178 -> 907)
+                val otherLastTrip = other.transitLegs.lastOrNull()?.tripId
+                if (candLastTrip != null &&
+                    candLastTrip == otherLastTrip &&
+                    other.arrivalTimeSec <= candidate.arrivalTimeSec &&
+                    other.transferCount < candidate.transferCount &&
+                    (other.departureTimeSec >= candidate.departureTimeSec - 60 ||
+                        (candFirstTrip != null && candFirstTrip == other.transitLegs.firstOrNull()?.tripId))
+                ) {
+                    return@any true
+                }
+
                 val leavesStrictlyLater = other.transitDepartureTimeSec > candidate.transitDepartureTimeSec
                 val arrivesEarlierOrSame = other.arrivalTimeSec <= candidate.arrivalTimeSec
                 if (leavesStrictlyLater && arrivesEarlierOrSame) {
                     val directExceptions = candidate.transferCount == 0 &&
                         other.transferCount > 0 &&
                         (other.transitDepartureTimeSec - candidate.transitDepartureTimeSec) <= DIRECT_ADVANTAGE_THRESHOLD_SEC &&
-                        candidateScore < otherScore
+                        candidateScore < otherScore &&
+                        other.departureTimeSec <= candidate.departureTimeSec
                     if (!directExceptions) return@any true
                 }
 

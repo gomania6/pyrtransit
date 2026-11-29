@@ -336,6 +336,7 @@ object RealTimeTransferValidator {
             val tEnd = data.patternTripOffsets[p + 1]
             for (t in tStart until tEnd) {
                 if (lowFloorOnly && data.tripWheelchairAccessible[t] != 1) continue
+                if (!data.tripCanBoardAt(t, bPos) || !data.tripCanAlightAt(t, aPos)) continue
                 val tId = data.tripIds[t]
                 if (tId == originalLeg.tripId) continue
                 val boardDelay = delayLookup(tId, originalLeg.boardingStop.stopId) ?: 0

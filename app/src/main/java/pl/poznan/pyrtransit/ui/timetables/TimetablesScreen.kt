@@ -87,10 +87,13 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
@@ -100,6 +103,7 @@ import pl.poznan.pyrtransit.data.realtime.ZtmServiceAlert
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.routing.StaticDepartureEntry
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
+import pl.poznan.pyrtransit.domain.routing.StaticVariantKind
 import pl.poznan.pyrtransit.domain.routing.TimetableDayType
 import pl.poznan.pyrtransit.ui.components.LineBadge
 import pl.poznan.pyrtransit.ui.components.TimetableStopsMapView
@@ -601,11 +605,18 @@ private fun RouteStopsView(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(currentDir.stops, key = { it.stopId }) { stop ->
+                    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    val variantAccent = if (isDark) DelayAmber else Color(0xFF9A5B00)
                     Card(
                         onClick = { onSelectStop(stop) },
                         enabled = !stop.isTerminal,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
+                        border = if (stop.isOptionalDetour) {
+                            BorderStroke(1.dp, variantAccent.copy(alpha = 0.45f))
+                        } else {
+                            null
+                        },
                         colors = CardDefaults.cardColors(
                             containerColor = MaterialTheme.colorScheme.surface,
                             disabledContainerColor = MaterialTheme.colorScheme.surface,
@@ -619,12 +630,35 @@ private fun RouteStopsView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = stop.stopName,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = stop.stopName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                    if (stop.isOptionalDetour) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = DelayAmber.copy(alpha = if (isDark) 0.22f else 0.16f),
+                                            border = BorderStroke(0.6.dp, variantAccent.copy(alpha = 0.5f))
+                                        ) {
+                                            Text(
+                                                text = s.optionalDetourBadge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = variantAccent,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
                                 Text(
                                     text = "${s.zonePrefix} ${stop.zoneId}" +
                                         if (stop.platformCode.isNotBlank()) " • ${s.platformPrefix} ${stop.platformCode}" else "",
@@ -715,6 +749,27 @@ private fun StopTimetableGrid(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
         )
 
+        if (stop.isOptionalDetour) {
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            val variantAccent = if (isDark) DelayAmber else Color(0xFF9A5B00)
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = DelayAmber.copy(alpha = if (isDark) 0.18f else 0.13f),
+                border = BorderStroke(0.8.dp, variantAccent.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = s.optionalStopNotice,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = variantAccent,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+
         if (byHour.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
@@ -787,6 +842,40 @@ private fun StopTimetableGrid(
                     }
                 }
             }
+
+            if (stop.variantLegend.isNotEmpty()) {
+                item(key = "variant_legend") {
+                    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    val variantAccent = if (isDark) DelayAmber else Color(0xFF9A5B00)
+                    Card(
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        ),
+                        border = BorderStroke(0.8.dp, variantAccent.copy(alpha = 0.35f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            stop.variantLegend.forEach { note ->
+                                val legendText = when (note.kind) {
+                                    StaticVariantKind.DETOUR_VIA -> s.variantDetourLegend(note.code, note.targetLabel)
+                                    StaticVariantKind.VARIANT_DESTINATION -> s.variantDestinationLegend(note.code, note.targetLabel)
+                                }
+                                Text(
+                                    text = legendText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -797,13 +886,39 @@ private fun MinuteBadge(
     isNext: Boolean
 ) {
     val minute = (entry.departureTimeSec % 3600) / 60
-    val label = String.format(Locale.US, "%02d", minute)
+    val minuteText = String.format(Locale.US, "%02d", minute)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val codeColor = if (isNext) {
+        MaterialTheme.colorScheme.onPrimary
+    } else if (isDark) {
+        DelayAmber
+    } else {
+        Color(0xFF9A5B00)
+    }
+    val annotatedLabel = remember(minuteText, entry.variantCode, isNext, isDark) {
+        buildAnnotatedString {
+            append(minuteText)
+            val code = entry.variantCode
+            if (!code.isNullOrBlank()) {
+                withStyle(
+                    SpanStyle(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        baselineShift = BaselineShift.Superscript,
+                        color = codeColor
+                    )
+                ) {
+                    append(code)
+                }
+            }
+        }
+    }
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = if (isNext) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant
     ) {
         Text(
-            text = label,
+            text = annotatedLabel,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (isNext) FontWeight.ExtraBold else FontWeight.Medium,
             textDecoration = if (entry.isLowFloor) TextDecoration.Underline else TextDecoration.None,

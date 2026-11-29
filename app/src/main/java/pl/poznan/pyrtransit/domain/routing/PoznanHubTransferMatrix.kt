@@ -14,6 +14,7 @@ object PoznanHubTransferMatrix {
 
     const val STOP_CLUSTER_RADIUS_METERS = 350.0
     const val RAIL_LINK_RADIUS_METERS = 350.0
+    const val RAIL_ENDPOINT_CLUSTER_RADIUS_METERS = 700.0
 
     private val RAIL_STATION_NAMES = setOf(
         "poznan glowny",
@@ -208,8 +209,10 @@ object PoznanHubTransferMatrix {
 
     private fun isTramType(routeType: Int): Boolean = routeType == 0 || routeType == 900
 
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     private fun foldName(name: String): String =
         TextSearchUtils.foldDiacritics(name)
-            .replace(Regex("\\s+"), " ")
+            .replace(WHITESPACE_REGEX, " ")
             .trim()
 }

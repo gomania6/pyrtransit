@@ -186,8 +186,13 @@ class TransitGraphRepository(
                     expectedDbFingerprint = dbFingerprint
                 )
                 if (cached != null && cached.stopCount > 0) {
-                    cachedAlternateDayGraph = dateInt to cached
-                    return@withContext cached
+                    val staleWithoutOvernight = !cached.hasOvernightTrips && hasAnyOvernightStopTimeFast()
+                    if (!staleWithoutOvernight) {
+                        cached.warmUpInMemoryIndexes()
+                        cachedAlternateDayGraph = dateInt to cached
+                        return@withContext cached
+                    }
+                    runCatching { cacheFile.delete() }
                 }
             }
 
@@ -216,7 +221,7 @@ class TransitGraphRepository(
                 trips = trips,
                 stopTimes = stopTimes,
                 transfers = transfers
-            )
+            ).also { it.warmUpInMemoryIndexes() }
             cachedAlternateDayGraph = dateInt to built
             if (dbFingerprint != 0L && built.stopCount > 0) {
                 cacheIoScope.launch {
@@ -254,11 +259,16 @@ class TransitGraphRepository(
                         expectedDbFingerprint = dbFingerprint
                     )
                     if (cached != null && cached.stopCount > 0) {
-                        cachedStopGroups = groupStopsFromRaptorData(cached)
-                        cachedActiveTripIdsForDate = dateInt to cached.tripIdToIndex.keys
-                        _graph.value = cached
-                        databaseHolder.pruneOldGraphCaches(dateInt)
-                        return@withContext cached
+                        val staleWithoutOvernight = !cached.hasOvernightTrips && hasAnyOvernightStopTimeFast()
+                        if (!staleWithoutOvernight) {
+                            cached.warmUpInMemoryIndexes()
+                            cachedStopGroups = groupStopsFromRaptorData(cached)
+                            cachedActiveTripIdsForDate = dateInt to cached.tripIdToIndex.keys
+                            _graph.value = cached
+                            databaseHolder.pruneOldGraphCaches(dateInt)
+                            return@withContext cached
+                        }
+                        runCatching { cacheFile.delete() }
                     }
                 }
 
@@ -294,7 +304,7 @@ class TransitGraphRepository(
                     trips = trips,
                     stopTimes = stopTimes,
                     transfers = transfers
-                )
+                ).also { it.warmUpInMemoryIndexes() }
                 cachedStopGroups = groupStopsByName(stops)
                 cachedAlternateDayGraph = null
                 cachedActiveTripIdsForDate = dateInt to built.tripIdToIndex.keys
@@ -456,6 +466,188 @@ class TransitGraphRepository(
             )
         }
 
+        /**
+         * Строит расписание одного направления линии с полной поддержкой вариантных рейсов (*kursy wariantowe*):
+         * 1. Объединяет трассы всех рейсов направления, чтобы опциональные остановки не терялись.
+         * 2. Помечает опциональные остановки (`isOptionalDetour = true`), через которые проходят не все рейсы.
+         * 3. Маркирует отправления с заездом или нестандартным направлением буквенным индексом (`a`, `b`, ...)
+         *    и формирует легенду расшифровки для таблицы расписания остановки.
+         */
+        fun buildDirectionTimetable(
+            dirId: Int,
+            dirTrips: List<pl.poznan.pyrtransit.data.local.entity.TripEntity>,
+            stByTrip: Map<String, List<StopTimeEntity>>,
+            stopById: Map<String, StopEntity>
+        ): StaticDirectionTimetable? {
+            if (dirTrips.isEmpty()) return null
+
+            val validTripPairs = dirTrips.mapNotNull { trip ->
+                val ordered = stByTrip[trip.tripId]
+                    .orEmpty()
+                    .filter { it.stopId in stopById }
+                    .sortedBy { it.stopSequence }
+                if (ordered.size < 2) null else trip to ordered
+            }
+            if (validTripPairs.isEmpty()) return null
+
+            val seqFrequency = LinkedHashMap<List<String>, Int>()
+            val uniqueSequences = LinkedHashMap<List<String>, List<String>>()
+            val stopTripCount = HashMap<String, Int>()
+            for ((_, ordered) in validTripPairs) {
+                val ids = ordered.map { it.stopId }
+                seqFrequency[ids] = (seqFrequency[ids] ?: 0) + 1
+                uniqueSequences[ids] = ids
+                for (id in ids.distinct()) {
+                    stopTripCount[id] = (stopTripCount[id] ?: 0) + 1
+                }
+            }
+
+            // Основной маршрут направления — самая частая последовательность остановок
+            val mainStopIds = seqFrequency.entries
+                .maxWithOrNull(compareBy<Map.Entry<List<String>, Int>> { it.value }.thenBy { it.key.size })
+                ?.key
+                ?: return null
+            val mainStopSet = mainStopIds.toHashSet()
+            val mergedStopIds = mainStopIds.distinct().toMutableList()
+
+            // Встраиваем опциональные/вариантные остановки в топологически корректные позиции
+            for (variantSeq in uniqueSequences.keys) {
+                if (variantSeq == mainStopIds) continue
+                var lastAnchorIdx = -1
+                var offset = 0
+                while (offset < variantSeq.size) {
+                    val stopId = variantSeq[offset]
+                    val existingIdx = mergedStopIds.indexOf(stopId)
+                    if (existingIdx >= 0) {
+                        lastAnchorIdx = existingIdx
+                        offset++
+                        continue
+                    }
+                    val insertPos = if (lastAnchorIdx >= 0) {
+                        (lastAnchorIdx + 1).coerceAtMost(mergedStopIds.size)
+                    } else {
+                        var nextAnchorIdx = -1
+                        for (j in (offset + 1) until variantSeq.size) {
+                            val cand = mergedStopIds.indexOf(variantSeq[j])
+                            if (cand >= 0) {
+                                nextAnchorIdx = cand
+                                break
+                            }
+                        }
+                        if (nextAnchorIdx >= 0) nextAnchorIdx else mergedStopIds.size
+                    }
+                    mergedStopIds.add(insertPos, stopId)
+                    lastAnchorIdx = insertPos
+                    offset++
+                }
+            }
+
+            val totalTrips = validTripPairs.size
+            val mainFirstId = mainStopIds.firstOrNull()
+            val mainLastId = mainStopIds.lastOrNull()
+            val optionalStopIds = if (totalTrips >= 2) {
+                mergedStopIds.filter { sId ->
+                    val cnt = stopTripCount[sId] ?: 0
+                    cnt < totalTrips && (
+                        sId !in mainStopSet ||
+                            (cnt * 100 < totalTrips * 85 && sId != mainFirstId && sId != mainLastId)
+                        )
+                }.toHashSet()
+            } else {
+                emptySet()
+            }
+
+            val mainHeadsign = validTripPairs
+                .map { it.first.tripHeadsign.trim() }
+                .filter { it.isNotEmpty() }
+                .groupingBy { it }
+                .eachCount()
+                .maxByOrNull { it.value }
+                ?.key
+                ?: stopById[mainLastId]?.stopName.orEmpty()
+
+            val variantCodeByKey = LinkedHashMap<Pair<StaticVariantKind, String>, StaticTimetableVariantNote>()
+            fun resolveVariantCode(
+                kind: StaticVariantKind,
+                targetLabel: String
+            ): String {
+                val key = kind to targetLabel
+                variantCodeByKey[key]?.let { return it.code }
+                val idx = variantCodeByKey.size
+                val code = if (idx < 26) ('a' + idx).toString() else "v${idx + 1}"
+                variantCodeByKey[key] = StaticTimetableVariantNote(code = code, kind = kind, targetLabel = targetLabel)
+                return code
+            }
+
+            val departuresByStopId = HashMap<String, MutableList<StaticDepartureEntry>>()
+            for ((trip, tripStops) in validTripPairs) {
+                val effectiveHeadsign = trip.tripHeadsign.trim().ifEmpty {
+                    stopById[tripStops.last().stopId]?.stopName ?: mainHeadsign
+                }
+                val optStopNames = tripStops
+                    .mapNotNull { st ->
+                        if (st.stopId in optionalStopIds) stopById[st.stopId]?.stopName else null
+                    }
+                    .distinct()
+
+                val variantCode = when {
+                    optStopNames.isNotEmpty() -> resolveVariantCode(
+                        kind = StaticVariantKind.DETOUR_VIA,
+                        targetLabel = optStopNames.take(2).joinToString(", ")
+                    )
+                    effectiveHeadsign.isNotEmpty() && !effectiveHeadsign.equals(mainHeadsign, ignoreCase = true) ->
+                        resolveVariantCode(
+                            kind = StaticVariantKind.VARIANT_DESTINATION,
+                            targetLabel = effectiveHeadsign
+                        )
+                    else -> null
+                }
+
+                // Исключаем последнюю остановку рейса (только высадка)
+                for (i in 0 until tripStops.lastIndex) {
+                    val st = tripStops[i]
+                    departuresByStopId.getOrPut(st.stopId) { ArrayList() }.add(
+                        StaticDepartureEntry(
+                            departureTimeSec = st.departureTimeSec,
+                            isLowFloor = trip.wheelchairAccessible == 1,
+                            headsign = effectiveHeadsign,
+                            variantCode = variantCode
+                        )
+                    )
+                }
+            }
+
+            val allVariantNotes = variantCodeByKey.values.toList()
+            val stopTimetables = mergedStopIds.mapIndexedNotNull { index, stopId ->
+                val stop = stopById[stopId] ?: return@mapIndexedNotNull null
+                val deps = departuresByStopId[stopId]
+                    .orEmpty()
+                    .distinctBy { it.departureTimeSec }
+                    .sortedBy { it.departureTimeSec }
+                val usedCodes = deps.mapNotNullTo(HashSet()) { it.variantCode }
+                val legendForStop = allVariantNotes.filter { it.code in usedCodes }
+                StaticStopTimetable(
+                    stopId = stop.stopId,
+                    stopName = stop.stopName,
+                    zoneId = stop.zoneId.ifBlank { "A" },
+                    platformCode = stop.platformCode,
+                    isTerminal = index == mergedStopIds.lastIndex && deps.isEmpty(),
+                    departures = deps,
+                    latitude = stop.stopLat,
+                    longitude = stop.stopLon,
+                    isOptionalDetour = stopId in optionalStopIds,
+                    variantLegend = legendForStop
+                )
+            }
+            if (stopTimetables.isEmpty()) return null
+
+            return StaticDirectionTimetable(
+                directionId = dirId,
+                headsign = mainHeadsign,
+                stops = stopTimetables
+            )
+        }
+
         fun groupStopsByName(stops: List<StopEntity>): List<StopGroup> {
             val grouped = LinkedHashMap<String, MutableList<StopEntity>>()
             for (stop in stops) {
@@ -580,6 +772,26 @@ class TransitGraphRepository(
         }
 
     /**
+     * Быстро (< 1 мс) проверяет наличие ночных отправлений `>= 24:00:00` в локальной БД SQLite,
+     * чтобы автоматически отбросить устаревший бинарный кэш графа без `prev_`-рейсов.
+     */
+    private suspend fun hasAnyOvernightStopTimeFast(): Boolean = withContext(Dispatchers.IO) {
+        val db = databaseHolder.database.openHelper.readableDatabase
+        val nightSql = "SELECT 1 FROM routes r " +
+            "INNER JOIN trips t ON t.route_id = r.route_id " +
+            "INNER JOIN stop_times st ON st.trip_id = t.trip_id " +
+            "WHERE (r.short_name BETWEEN '200' AND '299') " +
+            "AND (st.departure_time_sec >= 86400 OR st.arrival_time_sec >= 86400) LIMIT 1"
+        db.query(nightSql).use { c ->
+            if (c.moveToFirst()) return@withContext true
+        }
+        val fallbackSql = "SELECT 1 FROM stop_times WHERE departure_time_sec >= 86400 OR arrival_time_sec >= 86400 LIMIT 1"
+        db.query(fallbackSql).use { c ->
+            c.moveToFirst()
+        }
+    }
+
+    /**
      * Загружает из вчерашних активных `service_id` все ночные рейсы, имеющие остановки `>= 24:00:00` (`>= 86400 сек`).
      */
     private suspend fun loadOvernightTripsAndStopTimesForServices(
@@ -606,7 +818,26 @@ class TransitGraphRepository(
                 return@withContext emptyList<pl.poznan.pyrtransit.data.local.entity.TripEntity>() to emptyList()
             }
             val trips = overnightTripIds.chunked(500).flatMap { dao.getTripsByIds(it) }
-            val stopTimes = overnightTripIds.chunked(500).flatMap { dao.getStopTimesForTrips(it) }
+            val stopTimes = ArrayList<StopTimeEntity>(overnightTripIds.size * 30)
+            for (chunk in overnightTripIds.chunked(500)) {
+                val placeholders = chunk.joinToString(",") { "?" }
+                val stSql = "SELECT trip_id, stop_sequence, stop_id, arrival_time_sec, departure_time_sec, is_on_demand " +
+                    "FROM stop_times WHERE trip_id IN ($placeholders)"
+                db.query(stSql, chunk.toTypedArray()).use { c ->
+                    while (c.moveToNext()) {
+                        stopTimes.add(
+                            StopTimeEntity(
+                                tripId = c.getString(0),
+                                stopSequence = c.getInt(1),
+                                stopId = c.getString(2),
+                                arrivalTimeSec = c.getInt(3),
+                                departureTimeSec = c.getInt(4),
+                                isOnDemand = c.getInt(5)
+                            )
+                        )
+                    }
+                }
+            }
             trips to stopTimes
         }
 
@@ -845,61 +1076,11 @@ class TransitGraphRepository(
             }
 
         groupedDirections.mapNotNull { (dirId, dirTrips) ->
-            // Находим самый длинный рейс направления для канонического списка остановок
-            val canonicalTrip = dirTrips.maxByOrNull { stByTrip[it.tripId]?.size ?: 0 } ?: return@mapNotNull null
-            val canonicalStops = stByTrip[canonicalTrip.tripId]
-                .orEmpty()
-                .sortedBy { it.stopSequence }
-                .mapNotNull { st -> stopById[st.stopId] }
-            if (canonicalStops.isEmpty()) return@mapNotNull null
-
-            val headsign = dirTrips
-                .map { it.tripHeadsign.trim() }
-                .filter { it.isNotEmpty() }
-                .groupingBy { it }
-                .eachCount()
-                .maxByOrNull { it.value }
-                ?.key
-                ?: canonicalStops.last().stopName
-
-            // Собираем отправления для каждой остановки (используем stopId, а также объединяем все отправления этого направления)
-            val departuresByStopId = HashMap<String, MutableList<StaticDepartureEntry>>()
-            for (trip in dirTrips) {
-                val tripStops = stByTrip[trip.tripId]?.sortedBy { it.stopSequence } ?: continue
-                // Исключаем последнюю остановку (высадка)
-                for (i in 0 until tripStops.lastIndex) {
-                    val st = tripStops[i]
-                    departuresByStopId.getOrPut(st.stopId) { ArrayList() }.add(
-                        StaticDepartureEntry(
-                            departureTimeSec = st.departureTimeSec,
-                            isLowFloor = trip.wheelchairAccessible == 1,
-                            headsign = trip.tripHeadsign.ifBlank { headsign }
-                        )
-                    )
-                }
-            }
-
-            val stopTimetables = canonicalStops.mapIndexed { index, stop ->
-                val deps = departuresByStopId[stop.stopId]
-                    .orEmpty()
-                    .distinctBy { it.departureTimeSec }
-                    .sortedBy { it.departureTimeSec }
-                StaticStopTimetable(
-                    stopId = stop.stopId,
-                    stopName = stop.stopName,
-                    zoneId = stop.zoneId.ifBlank { "A" },
-                    platformCode = stop.platformCode,
-                    isTerminal = index == canonicalStops.lastIndex,
-                    departures = deps,
-                    latitude = stop.stopLat,
-                    longitude = stop.stopLon
-                )
-            }
-
-            StaticDirectionTimetable(
-                directionId = dirId,
-                headsign = headsign,
-                stops = stopTimetables
+            buildDirectionTimetable(
+                dirId = dirId,
+                dirTrips = dirTrips,
+                stByTrip = stByTrip,
+                stopById = stopById
             )
         }
     }
@@ -1194,10 +1375,22 @@ enum class TimetableDayType {
     SUNDAY
 }
 
+enum class StaticVariantKind {
+    DETOUR_VIA,
+    VARIANT_DESTINATION
+}
+
+data class StaticTimetableVariantNote(
+    val code: String,
+    val kind: StaticVariantKind,
+    val targetLabel: String
+)
+
 data class StaticDepartureEntry(
     val departureTimeSec: Int,
     val isLowFloor: Boolean,
-    val headsign: String
+    val headsign: String,
+    val variantCode: String? = null
 )
 
 data class StaticStopTimetable(
@@ -1208,7 +1401,9 @@ data class StaticStopTimetable(
     val isTerminal: Boolean,
     val departures: List<StaticDepartureEntry>,
     val latitude: Double = 0.0,
-    val longitude: Double = 0.0
+    val longitude: Double = 0.0,
+    val isOptionalDetour: Boolean = false,
+    val variantLegend: List<StaticTimetableVariantNote> = emptyList()
 )
 
 data class StaticDirectionTimetable(

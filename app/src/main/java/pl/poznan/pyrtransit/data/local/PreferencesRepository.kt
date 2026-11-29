@@ -487,7 +487,7 @@ class PreferencesRepository(private val context: Context) {
                 allowRiskyTransfers = prefs[Keys.ALLOW_RISKY_TRANSFERS] ?: false,
                 isUlgowyTicket = prefs[Keys.IS_ULGOWY_TICKET] ?: false,
                 walkingPace = WalkingPace.fromKey(prefs[Keys.WALKING_PACE]),
-                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 650).coerceIn(300, 1000),
+                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 800).coerceIn(300, 1000),
                 considerRushHourTraffic = prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] ?: true
             ),
             tripNotifications = TripNotificationSettings(
@@ -691,7 +691,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.MIN_TRANSFER_MINUTES] = 3
             prefs[Keys.ALLOW_RISKY_TRANSFERS] = false
             prefs[Keys.WALKING_PACE] = WalkingPace.NORMAL.key
-            prefs[Keys.MAX_ORIGIN_WALK_METERS] = 650
+            prefs[Keys.MAX_ORIGIN_WALK_METERS] = 800
             prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] = true
         }
     }

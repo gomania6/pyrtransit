@@ -129,7 +129,7 @@ data class TripSettings(
     val allowRiskyTransfers: Boolean = false,
     val isUlgowyTicket: Boolean = false,
     val walkingPace: WalkingPace = WalkingPace.NORMAL,
-    val maxOriginWalkMeters: Int = 650,
+    val maxOriginWalkMeters: Int = 800,
     val considerRushHourTraffic: Boolean = true
 ) {
     val effectiveMaxTransfers: Int
@@ -173,7 +173,7 @@ data class TripSettings(
             minTransferMinutes != 3 ||
             allowRiskyTransfers ||
             walkingPace != WalkingPace.NORMAL ||
-            maxOriginWalkMeters != 650
+            maxOriginWalkMeters != 800
 }
 
 data class TripNotificationSettings(

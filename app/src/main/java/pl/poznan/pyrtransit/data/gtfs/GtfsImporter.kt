@@ -368,14 +368,16 @@ class GtfsImporter(
         val depSec = dep ?: arrSec
         val pickupType = h.col(c, "pickup_type").toIntOrNull() ?: 0
         val dropOffType = h.col(c, "drop_off_type").toIntOrNull() ?: 0
-        val onDemand = if (pickupType == 3 || dropOffType == 3) 1 else 0
+        val stopTimeFlags = (if (pickupType == 3 || dropOffType == 3) 1 else 0) or
+            (if (pickupType == 1) 2 else 0) or
+            (if (dropOffType == 1) 4 else 0)
         return StopTimeEntity(
             tripId = tripId,
             stopSequence = seq,
             stopId = stopId,
             arrivalTimeSec = arrSec,
             departureTimeSec = depSec,
-            isOnDemand = onDemand
+            isOnDemand = stopTimeFlags
         )
     }
 

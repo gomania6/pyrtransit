@@ -183,15 +183,19 @@ class RouteResultsViewModel(
                 )
             }
         }
-        val filtered = if (request.plannedTime.isNow) {
+        val cutoffFiltered = if (request.plannedTime.isNow) {
             GeneralizedCostRanker.filterDepartedInNowMode(revalidated, nowSec)
         } else {
             revalidated
         }
+        val filtered = applyFinalParetoCleanup(cutoffFiltered)
         if (filtered != currentState.journeys) {
             _uiState.update { it.copy(journeys = filtered, referenceNowSec = nowSec) }
         }
     }
+
+    private fun applyFinalParetoCleanup(journeys: List<TransitJourney>): List<TransitJourney> =
+        GeneralizedCostRanker.pruneStrictTemporalDominance(journeys.distinctBy { it.id })
 
     suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
 
@@ -298,7 +302,8 @@ class RouteResultsViewModel(
                             )
                         }
                     }
-                    if (realtimeValidated.isNotEmpty()) {
+                    val finalCached = applyFinalParetoCleanup(realtimeValidated)
+                    if (finalCached.isNotEmpty()) {
                         _uiState.update {
                             it.copy(
                                 fromStopName = request.from?.displayName,
@@ -309,7 +314,7 @@ class RouteResultsViewModel(
                                 noMoreEarlier = cached.noMoreEarlier,
                                 noMoreLater = cached.noMoreLater,
                                 referenceNowSec = nowSec,
-                                journeys = realtimeValidated,
+                                journeys = finalCached,
                                 searchDurationMs = cached.searchDurationMs,
                                 error = null,
                                 hasActiveFilters = settings.hasActiveFilters
@@ -511,6 +516,7 @@ class RouteResultsViewModel(
             if (planned.isNow) {
                 results = GeneralizedCostRanker.filterDepartedInNowMode(results, nowSec)
             }
+            results = applyFinalParetoCleanup(results)
 
             val durationMs = results.firstOrNull()?.searchDurationMs ?: 0L
             val isTooClose = results.isEmpty() && directDistMeters <= WALK_ONLY_THRESHOLD_METERS
@@ -594,7 +600,8 @@ class RouteResultsViewModel(
                     originName = originName,
                     targetLat = targetAddr?.latitude,
                     targetLon = targetAddr?.longitude,
-                    targetName = targetAddr?.displayName
+                    targetName = targetAddr?.displayName,
+                    existingJourneys = current.journeys.filter { (it.departureTimeSec / 86_400).coerceAtLeast(0) == earliestDayOffset }
                 ).map { shiftJourneyByDays(it, earliestDayOffset) }
             }
 
@@ -624,7 +631,8 @@ class RouteResultsViewModel(
                             originName = originName,
                             targetLat = targetAddr?.latitude,
                             targetLon = targetAddr?.longitude,
-                            targetName = targetAddr?.displayName
+                            targetName = targetAddr?.displayName,
+                            existingJourneys = emptyList()
                         ).map { shiftJourneyByDays(it, prevOffset) }
                     }
                 }
@@ -633,7 +641,7 @@ class RouteResultsViewModel(
             earlier = reconcileJourneysWithPedestrianRouter(earlier, currentTripSettings, current.referenceNowSec)
 
             _uiState.update { state ->
-                val merged = (earlier + state.journeys).distinctBy { it.id }
+                val merged = applyFinalParetoCleanup(earlier + state.journeys)
                 val noMore = earlier.isEmpty()
                 persistCache(
                     request = request,
@@ -729,7 +737,7 @@ class RouteResultsViewModel(
             later = reconcileJourneysWithPedestrianRouter(later, currentTripSettings, current.referenceNowSec)
 
             _uiState.update { state ->
-                val merged = (state.journeys + later).distinctBy { it.id }
+                val merged = applyFinalParetoCleanup(state.journeys + later)
                 val noMore = later.isEmpty() && loadedDayOffset >= maxDayOffset
                 persistCache(
                     request = request,

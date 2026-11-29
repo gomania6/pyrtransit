@@ -200,7 +200,7 @@ object TransitGraphBuilder {
                 for (st in twt.stopTimes) {
                     arrivalTimesSec[stCursor] = st.arrivalTimeSec
                     departureTimesSec[stCursor] = st.departureTimeSec
-                    stopTimeOnDemand[stCursor] = if (st.isOnDemand == 1) 1 else 0
+                    stopTimeOnDemand[stCursor] = (st.isOnDemand and 0x07).toByte()
                     stCursor++
                 }
                 tripCursor++

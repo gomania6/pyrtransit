@@ -967,7 +967,11 @@ def merge_ska_gtfs(
             dep_sec = dep if dep is not None else arr_sec
             pickup_type = int(r.get("pickup_type") or 0)
             drop_off_type = int(r.get("drop_off_type") or 0)
-            is_on_demand = 1 if (pickup_type == 3 or drop_off_type == 3) else 0
+            is_on_demand = (
+                (1 if (pickup_type == 3 or drop_off_type == 3) else 0)
+                | (2 if pickup_type == 1 else 0)
+                | (4 if drop_off_type == 1 else 0)
+            )
             trip_stop_times[tid].append((seq, sid, arr_sec, dep_sec, is_on_demand))
 
         valid_trip_ids = {tid for tid, sts in trip_stop_times.items() if len(sts) >= 2}
@@ -1326,7 +1330,7 @@ def _serialize_raptor_graph_for_services(
             s_idx = stop_id_to_index.get(sid)
             if s_idx is None or tid not in trip_by_id:
                 continue
-            stop_times_by_trip[tid].append((seq, s_idx, arr, dep, 1 if on_demand == 1 else 0))
+            stop_times_by_trip[tid].append((seq, s_idx, arr, dep, int(on_demand or 0) & 0x07))
 
     # Добавляем ночные рейсы >= 24:00:00 из вчерашних активных service_id (сдвиг на -86400 сек и префикс prev_)
     if yesterday_service_ids:
@@ -1371,7 +1375,7 @@ def _serialize_raptor_graph_for_services(
                 if pref_tid is None or s_idx is None:
                     continue
                 stop_times_by_trip[pref_tid].append(
-                    (seq, s_idx, arr - 86_400, dep - 86_400, 1 if on_demand == 1 else 0)
+                    (seq, s_idx, arr - 86_400, dep - 86_400, int(on_demand or 0) & 0x07)
                 )
 
     # Группируем рейсы в паттерны с идентичной последовательностью остановок
@@ -1857,7 +1861,11 @@ def build_database(
             dep_sec = dep if dep is not None else arr_sec
             pickup_type = int(r.get("pickup_type") or 0)
             drop_off_type = int(r.get("drop_off_type") or 0)
-            is_on_demand = 1 if (pickup_type == 3 or drop_off_type == 3) else 0
+            is_on_demand = (
+                (1 if (pickup_type == 3 or drop_off_type == 3) else 0)
+                | (2 if pickup_type == 1 else 0)
+                | (4 if drop_off_type == 1 else 0)
+            )
             batch.append((tid, seq, sid, arr_sec, dep_sec, is_on_demand))
             if len(batch) >= 10_000:
                 cur.executemany("INSERT OR REPLACE INTO stop_times VALUES (?, ?, ?, ?, ?, ?)", batch)

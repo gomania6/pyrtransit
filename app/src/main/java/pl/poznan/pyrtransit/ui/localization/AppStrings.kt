@@ -274,6 +274,10 @@ data class AppStrings(
     val noLinesFound: String,
     val hourColumn: String,
     val minutesColumn: String,
+    val optionalDetourBadge: String,
+    val optionalStopNotice: String,
+    val variantDetourLegend: (String, String) -> String,
+    val variantDestinationLegend: (String, String) -> String,
 
     // History
     val tripHistoryTitle: String,
@@ -662,6 +666,10 @@ private val RussianStrings = AppStrings(
     noLinesFound = "Линии не найдены",
     hourColumn = "Час",
     minutesColumn = "Минуты",
+    optionalDetourBadge = "опц. заезд",
+    optionalStopNotice = "Остановка с опциональным заездом — показаны только рейсы, которые на неё заезжают",
+    variantDetourLegend = { code, via -> "$code — рейс с заездом через $via" },
+    variantDestinationLegend = { code, dest -> "$code — рейс до $dest" },
 
     tripHistoryTitle = "История поездок",
     recentStopsTitle = "Недавние остановки",
@@ -997,6 +1005,10 @@ private val UkrainianStrings = AppStrings(
     noLinesFound = "Ліній не знайдено",
     hourColumn = "Год",
     minutesColumn = "Хвилини",
+    optionalDetourBadge = "опц. заїзд",
+    optionalStopNotice = "Зупинка з опціональним заїздом — показані лише рейси, що сюди заїжджають",
+    variantDetourLegend = { code, via -> "$code — рейс із заїздом через $via" },
+    variantDestinationLegend = { code, dest -> "$code — рейс до $dest" },
 
     tripHistoryTitle = "Історія поїздок",
     recentStopsTitle = "Нещодавні зупинки",
@@ -1332,6 +1344,10 @@ private val PolishStrings = AppStrings(
     noLinesFound = "Nie znaleziono linii",
     hourColumn = "Godz.",
     minutesColumn = "Minuty",
+    optionalDetourBadge = "kurs wariantowy",
+    optionalStopNotice = "Przystanek obsługiwany wybranymi kursami wariantowymi",
+    variantDetourLegend = { code, via -> "$code — kurs z wjazdem kieszeniowym przez $via" },
+    variantDestinationLegend = { code, dest -> "$code — kurs skrócony / kierunek $dest" },
 
     tripHistoryTitle = "Historia podróży",
     recentStopsTitle = "Ostatnie przystanki",
@@ -1660,6 +1676,10 @@ private val EnglishStrings = AppStrings(
     noLinesFound = "No lines found",
     hourColumn = "Hour",
     minutesColumn = "Minutes",
+    optionalDetourBadge = "variant stop",
+    optionalStopNotice = "Optional stop — only variant trips serving this stop are shown",
+    variantDetourLegend = { code, via -> "$code — trip via $via" },
+    variantDestinationLegend = { code, dest -> "$code — trip to $dest" },
 
     tripHistoryTitle = "Trip history",
     recentStopsTitle = "Recent stops",
@@ -1988,6 +2008,10 @@ private val GermanStrings = AppStrings(
     noLinesFound = "Keine Linien gefunden",
     hourColumn = "Std.",
     minutesColumn = "Minuten",
+    optionalDetourBadge = "Abstecherfahrt",
+    optionalStopNotice = "Bedarfshaltestelle — angezeigt werden nur Fahrten mit Bedienung dieses Halts",
+    variantDetourLegend = { code, via -> "$code — Fahrt über $via" },
+    variantDestinationLegend = { code, dest -> "$code — Fahrt bis $dest" },
 
     tripHistoryTitle = "Fahrtverlauf",
     recentStopsTitle = "Letzte Haltestellen",

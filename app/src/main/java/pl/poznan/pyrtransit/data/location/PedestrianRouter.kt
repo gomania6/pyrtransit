@@ -40,6 +40,7 @@ class PedestrianRouter {
     private var loadedGraphLastModified: Long = -1L
 
     private val routeCache = ConcurrentHashMap<String, CachedRawWalk>()
+    private val multiWalkCache = ConcurrentHashMap<String, IntArray>()
 
     private data class CachedRawWalk(
         val points: List<Pair<Double, Double>>,
@@ -71,6 +72,7 @@ class PedestrianRouter {
     fun reloadGraphIfPresent() {
         loadedGraphLastModified = -1L
         routeCache.clear()
+        multiWalkCache.clear()
         getOrLoadGraph()
     }
 
@@ -169,28 +171,52 @@ class PedestrianRouter {
         maxStraightMeters: Double = 650.0
     ): List<Pair<Int, Int>> {
         if (targets.isEmpty()) return emptyList()
-        val graph = getOrLoadGraph()
-        val graphDists = graph?.computeWalkDistancesToTargets(
-            fromLat = fromLat,
-            fromLon = fromLon,
-            targets = targets,
-            maxGraphDistMeters = maxOf(1_600.0, maxStraightMeters * 2.5)
-        )
-        return List(targets.size) { idx ->
-            val gd = graphDists?.getOrNull(idx) ?: -1
-            if (gd > 0) {
-                gd to walkingTimeSeconds(gd, walkingSpeedMps)
-            } else {
-                val (tLat, tLon) = targets[idx]
-                val straight = GeoUtils.haversineMeters(fromLat, fromLon, tLat, tLon)
-                val estMeters = if (straight < SHORT_DIRECT_THRESHOLD_METERS) {
-                    straight.roundToInt().coerceAtLeast(1)
+        val cacheKey = buildMultiWalkCacheKey(fromLat, fromLon, targets, maxStraightMeters)
+        val rawDists = multiWalkCache[cacheKey]?.takeIf { it.size == targets.size } ?: run {
+            val graph = getOrLoadGraph()
+            val maxGraphDist = (maxStraightMeters * 1.8 + 150.0).coerceIn(450.0, 1_800.0)
+            val graphDists = graph?.computeWalkDistancesToTargets(
+                fromLat = fromLat,
+                fromLon = fromLon,
+                targets = targets,
+                maxGraphDistMeters = maxGraphDist
+            )
+            IntArray(targets.size) { idx ->
+                val gd = graphDists?.getOrNull(idx) ?: -1
+                if (gd > 0) {
+                    gd
                 } else {
-                    (straight * FALLBACK_STREET_DETOUR_FACTOR).roundToInt().coerceAtLeast(1)
+                    val (tLat, tLon) = targets[idx]
+                    val straight = GeoUtils.haversineMeters(fromLat, fromLon, tLat, tLon)
+                    if (straight < SHORT_DIRECT_THRESHOLD_METERS) {
+                        straight.roundToInt().coerceAtLeast(1)
+                    } else {
+                        (straight * FALLBACK_STREET_DETOUR_FACTOR).roundToInt().coerceAtLeast(1)
+                    }
                 }
-                estMeters to walkingTimeSeconds(estMeters, walkingSpeedMps)
+            }.also { computed ->
+                if (multiWalkCache.size > 256) multiWalkCache.clear()
+                multiWalkCache[cacheKey] = computed
             }
         }
+        return List(rawDists.size) { idx ->
+            val distMeters = rawDists[idx]
+            distMeters to walkingTimeSeconds(distMeters, walkingSpeedMps)
+        }
+    }
+
+    private fun buildMultiWalkCacheKey(
+        fromLat: Double,
+        fromLon: Double,
+        targets: List<Pair<Double, Double>>,
+        maxStraightMeters: Double
+    ): String {
+        var targetsHash = 17
+        for ((lat, lon) in targets) {
+            targetsHash = 31 * targetsHash + Math.round(lat * 100_000.0).toInt()
+            targetsHash = 31 * targetsHash + Math.round(lon * 100_000.0).toInt()
+        }
+        return "${Math.round(fromLat * 100_000.0)}|${Math.round(fromLon * 100_000.0)}|${maxStraightMeters.toInt()}|${targets.size}|$targetsHash"
     }
 
     /**
