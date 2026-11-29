@@ -6,6 +6,7 @@ import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -595,6 +596,11 @@ class PedestrianGraph internal constructor(
         private const val MAGIC_W = 'W'.code.toByte()
         private const val MAGIC_G = 'G'.code.toByte()
         private const val FORMAT_VERSION = 1
+        private const val PREFERRED_EDGE_SNAP_METERS = 80.0
+        private const val MAX_SNAP_CANDIDATES = 3
+        private const val METERS_PER_DEG_LAT = 111_132.0
+        private const val METERS_PER_DEG_LON = 111_412.0
+        private val SNAP_PAIR_ORDER = listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1, 0 to 2, 2 to 0)
 
         /**
          * Загружает бинарный граф `pedestrian_graph.bin` (формат `PTWG` v1) через `MappedByteBuffer`.
