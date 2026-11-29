@@ -12,10 +12,12 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
+import pl.poznan.pyrtransit.data.local.UiMetaDatabase
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
 import pl.poznan.pyrtransit.data.local.entity.ShapePointEntity
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import pl.poznan.pyrtransit.data.local.entity.StopTimeEntity
+import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.RouteSearchRequest
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.model.TransitJourney
@@ -25,18 +27,27 @@ import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
 /**
- * Управляет In-Memory графом RAPTOR на текущий день.
- * Загружает расписание из Room один раз при старте приложения и после обновления базы.
+ * Управляет графом RAPTOR.
+ * Основной путь: zero-copy `mmap` (`raptor_engine.bin` + `ui_meta.db`) с холодным стартом **< 5 мс**.
+ * Fallback: Room SQLite + `RaptorDataCache` (при отсутствии бинарного файла).
  */
 class TransitGraphRepository(
-    private val databaseHolder: DatabaseHolder
+    private val databaseHolder: DatabaseHolder,
+    private val uiMetaDatabase: UiMetaDatabase? = null,
+    private val realtimeRepository: RealtimeRepository? = null
 ) {
     private val dao get() = databaseHolder.dao
     private val mutex = Mutex()
     private val cacheIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    private val _graph = MutableStateFlow<RaptorData?>(null)
-    val graph: StateFlow<RaptorData?> = _graph.asStateFlow()
+    private val _graph = MutableStateFlow<RaptorSchedule?>(null)
+    val graph: StateFlow<RaptorSchedule?> = _graph.asStateFlow()
+
+    @Volatile
+    private var binaryStore: RaptorBinaryStore? = null
+
+    @Volatile
+    private var uiCache: UiMetaCache? = null
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -56,7 +67,7 @@ class TransitGraphRepository(
     private var cachedStopGroups: List<StopGroup>? = null
 
     @Volatile
-    private var cachedAlternateDayGraph: Pair<Int, RaptorData>? = null
+    private var cachedAlternateDayGraph: Pair<Int, RaptorSchedule>? = null
 
     /** Кэш активных `trip_id` на текущие календарные сутки (пересчитывается один раз при старте и смене суток) */
     @Volatile
@@ -75,7 +86,7 @@ class TransitGraphRepository(
             if (cachedDate == todayInt && trips.isNotEmpty()) return trips
         }
         val graph = ensureLoadedForToday() ?: return emptySet()
-        val tripSet = graph.tripIdToIndex.keys
+        val tripSet = if (graph is RaptorData) graph.tripIdToIndex.keys else emptySet()
         cachedActiveTripIdsForDate = todayInt to tripSet
         return tripSet
     }
@@ -91,24 +102,99 @@ class TransitGraphRepository(
         _activeSearchRequest.value = request
     }
 
+    private fun isHybridFilesPresent(): Boolean {
+        val binFile = databaseHolder.getRaptorBinFile()
+        val uiFile = databaseHolder.getUiMetaDbFile()
+        return binFile.exists() && binFile.length() > RaptorBinaryStore.HEADER_SIZE_BYTES &&
+            uiFile.exists() && uiFile.length() > 0L
+    }
+
+    @Synchronized
+    fun closeBinaryStoreForAtomicReplace() {
+        realtimeRepository?.bindBinaryStore(null)
+        runCatching { binaryStore?.close() }
+        binaryStore = null
+        uiCache = null
+        uiMetaDatabase?.close()
+        cachedStopGroups = null
+        cachedAlternateDayGraph = null
+        cachedRouteResults = null
+    }
+
+    @Synchronized
+    private fun ensureBinaryStoreAndUiCache(): Pair<RaptorBinaryStore, UiMetaCache>? {
+        val existingStore = binaryStore
+        val existingUi = uiCache
+        if (existingStore != null && existingUi != null && !existingStore.isExpired()) {
+            return existingStore to existingUi
+        }
+        val binFile = databaseHolder.getRaptorBinFile()
+        val uiDb = uiMetaDatabase ?: return null
+        if (!binFile.exists() || binFile.length() <= RaptorBinaryStore.HEADER_SIZE_BYTES || !uiDb.isAvailable()) {
+            return null
+        }
+        return runCatching {
+            val store = RaptorBinaryStore.open(binFile, verifyCrc = true)
+            val cache = UiMetaCache(
+                stops = uiDb.getAllStops(),
+                routesUi = uiDb.getAllRoutesUi()
+            )
+            binaryStore = store
+            uiCache = cache
+            realtimeRepository?.bindBinaryStore(store)
+            store to cache
+        }.getOrNull()
+    }
+
     suspend fun hasDatabaseData(): Boolean = withContext(Dispatchers.IO) {
+        if (isHybridFilesPresent()) {
+            val v = RaptorBinaryStore.validateFile(databaseHolder.getRaptorBinFile(), verifyCrc = false)
+            if (v.isValid && v.numStops > 0 && v.numTrips > 0) return@withContext true
+        }
         databaseHolder.hasNonEmptyDatabaseFile() && dao.getStopCount() > 0 && dao.getTripCount() > 0
     }
 
-    fun hasNonEmptyDatabaseFileSync(): Boolean = databaseHolder.hasNonEmptyDatabaseFile()
+    fun hasNonEmptyDatabaseFileSync(): Boolean =
+        isHybridFilesPresent() || databaseHolder.hasNonEmptyDatabaseFile()
 
     fun getDatabaseLastModifiedMs(): Long {
+        val bin = databaseHolder.getRaptorBinFile()
+        if (bin.exists() && bin.length() > 0L) return bin.lastModified()
         val f = databaseHolder.getDatabaseFile()
         return if (f.exists()) f.lastModified() else 0L
     }
 
     /**
-     * Проверяет фактическое наличие непустого файла GTFS на диске (`File.exists()` и размер > 0),
-     * наличие остановок/рейсов и актуальность календарного диапазона (`end_date >= today`).
+     * Проверяет наличие валидного `raptor_engine.bin` (`PYRT` + `CRC32` + `today <= baseEpochDay + 60`)
+     * и `ui_meta.db` (с fallback на Room), немедленно скрывая баннер отсутствующего расписания.
      */
     suspend fun verifyLocalScheduleStatus(
         today: LocalDate = LocalDate.now(WARSAW_ZONE)
     ): LocalScheduleStatus = withContext(Dispatchers.IO) {
+        val binFile = databaseHolder.getRaptorBinFile()
+        val uiFile = databaseHolder.getUiMetaDbFile()
+        if (binFile.exists() && binFile.length() > RaptorBinaryStore.HEADER_SIZE_BYTES &&
+            uiFile.exists() && uiFile.length() > 0L
+        ) {
+            val validation = RaptorBinaryStore.validateFile(
+                file = binFile,
+                verifyCrc = true,
+                todayEpochDay = today.toEpochDay()
+            )
+            if (validation.isValid && validation.numStops > 0 && validation.numTrips > 0) {
+                val maxValidDate = LocalDate.ofEpochDay(validation.baseEpochDay.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
+                val maxYyyymmdd = ServiceCalendarResolver.toYyyymmdd(maxValidDate)
+                return@withContext evaluateScheduleValidity(
+                    fileExists = true,
+                    fileSizeBytes = binFile.length(),
+                    stopsCount = validation.numStops,
+                    tripsCount = validation.numTrips,
+                    maxCalendarEndDateYyyymmdd = maxYyyymmdd,
+                    todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
+                ).also { _localScheduleStatus.value = it }
+            }
+        }
+
         val dbFile = databaseHolder.getDatabaseFile()
         val exists = dbFile.exists()
         val sizeBytes = if (exists) dbFile.length() else 0L
@@ -138,10 +224,13 @@ class TransitGraphRepository(
     }
 
     suspend fun hasRailData(): Boolean = withContext(Dispatchers.IO) {
+        ensureBinaryStoreAndUiCache()?.let { (_, ui) ->
+            return@withContext ui.routesUi.any { it.routeType == 2 || it.routeType == 100 || it.routeType == 109 }
+        }
         dao.getRailRouteCount() > 0 && dao.getRailTripCount() > 0
     }
 
-    suspend fun ensureLoadedForToday(): RaptorData? {
+    suspend fun ensureLoadedForToday(): RaptorSchedule? {
         val today = LocalDate.now(WARSAW_ZONE)
         val todayInt = ServiceCalendarResolver.toYyyymmdd(today)
         val existing = _graph.value
@@ -151,7 +240,7 @@ class TransitGraphRepository(
         return loadOrRebuildForDate(date = today, forceRebuild = false)
     }
 
-    suspend fun reloadForToday(preferDiskCache: Boolean = false): RaptorData? {
+    suspend fun reloadForToday(preferDiskCache: Boolean = false): RaptorSchedule? {
         if (preferDiskCache) {
             cachedStopGroups = null
             cachedAlternateDayGraph = null
@@ -163,10 +252,9 @@ class TransitGraphRepository(
     }
 
     /**
-     * Строит (и кэширует) граф RAPTOR на произвольную дату (например, на завтра),
-     * не перезаписывая текущий граф сегодняшнего дня.
+     * Строит (или мгновенно оборачивает `mmap`-граф) RAPTOR на произвольную дату.
      */
-    suspend fun buildGraphForDate(date: LocalDate): RaptorData? = mutex.withLock {
+    suspend fun buildGraphForDate(date: LocalDate): RaptorSchedule? = mutex.withLock {
         val dateInt = ServiceCalendarResolver.toYyyymmdd(date)
         val todayGraph = _graph.value
         if (todayGraph != null && todayGraph.serviceDateYyyymmdd == dateInt) {
@@ -176,6 +264,14 @@ class TransitGraphRepository(
             if (cachedDate == dateInt) return@withLock cachedGraph
         }
         withContext(Dispatchers.Default) {
+            ensureBinaryStoreAndUiCache()?.let { (store, cache) ->
+                val dayOffset = store.dayOffsetFor(date)
+                if (dayOffset in 0..RaptorBinaryStore.VALIDITY_WINDOW_DAYS.toInt()) {
+                    val mmapSchedule = MmapRaptorSchedule(store, dayOffset, cache, dateInt)
+                    cachedAlternateDayGraph = dateInt to mmapSchedule
+                    return@withContext mmapSchedule
+                }
+            }
             // 1. Быстрая загрузка из бинарного кэша на диске (~50–120 мс)
             val dbFingerprint = databaseHolder.getDatabaseFingerprint()
             val cacheFile = databaseHolder.graphCacheFileForDate(dateInt)
@@ -232,10 +328,10 @@ class TransitGraphRepository(
         }
     }
 
-    suspend fun reloadForDate(date: LocalDate): RaptorData? =
+    suspend fun reloadForDate(date: LocalDate): RaptorSchedule? =
         loadOrRebuildForDate(date = date, forceRebuild = true)
 
-    private suspend fun loadOrRebuildForDate(date: LocalDate, forceRebuild: Boolean): RaptorData? = mutex.withLock {
+    private suspend fun loadOrRebuildForDate(date: LocalDate, forceRebuild: Boolean): RaptorSchedule? = mutex.withLock {
         val dateInt = ServiceCalendarResolver.toYyyymmdd(date)
         // Повторная проверка ВНУТРИ mutex: если другой поток (App / Activity / HomeVM) уже загрузил граф,
         // не пересобираем его повторно!
@@ -249,6 +345,22 @@ class TransitGraphRepository(
         withContext(Dispatchers.Default) {
             _isLoading.value = true
             try {
+                // 0. Мгновенный zero-copy старт через mmap (raptor_engine.bin + ui_meta.db, < 5 мс)
+                if (forceRebuild) {
+                    runCatching { binaryStore?.close() }
+                    binaryStore = null
+                    uiCache = null
+                    uiMetaDatabase?.reload()
+                }
+                ensureBinaryStoreAndUiCache()?.let { (store, cache) ->
+                    val dayOffset = store.dayOffsetFor(date)
+                    if (dayOffset in 0..RaptorBinaryStore.VALIDITY_WINDOW_DAYS.toInt()) {
+                        val mmapSchedule = MmapRaptorSchedule(store, dayOffset, cache, dateInt)
+                        cachedStopGroups = groupStopsFromRaptorData(mmapSchedule)
+                        _graph.value = mmapSchedule
+                        return@withContext mmapSchedule
+                    }
+                }
                 // 1. Сверхбыстрый путь: бинарный кэш графа на диске (~50–120 мс вместо 4–6 сек из SQLite)
                 val dbFingerprint = databaseHolder.getDatabaseFingerprint()
                 val cacheFile = databaseHolder.graphCacheFileForDate(dateInt)
@@ -324,7 +436,7 @@ class TransitGraphRepository(
         }
     }
 
-    private fun groupStopsFromRaptorData(data: RaptorData): List<StopGroup> {
+    private fun groupStopsFromRaptorData(data: RaptorSchedule): List<StopGroup> {
         val byName = LinkedHashMap<String, MutableList<Int>>(data.stopCount / 2 + 1)
         for (i in 0 until data.stopCount) {
             val key = RaptorData.normalizeStopName(data.stopNames[i])
@@ -346,18 +458,16 @@ class TransitGraphRepository(
                 if (z.isNotEmpty()) zones.add(z)
                 ids.add(data.stopIds[idx])
 
-                if (idx + 1 < data.stopToPatternOffsets.size) {
-                    val pStart = data.stopToPatternOffsets[idx]
-                    val pEnd = data.stopToPatternOffsets[idx + 1]
-                    for (k in pStart until pEnd) {
-                        val pIdx = data.stopToPatterns[k]
-                        val line = data.patternRouteShortName[pIdx].trim()
-                        if (line.isEmpty()) continue
-                        when (data.patternRouteType[pIdx]) {
-                            0, 900 -> tramLines.add(line)
-                            2, 100, 109 -> railLines.add(line)
-                            else -> busLines.add(line)
-                        }
+                val pStart = data.stopPatternStart(idx)
+                val pEnd = data.stopPatternEnd(idx)
+                for (k in pStart until pEnd) {
+                    val pIdx = data.stopPatternAt(k)
+                    val line = data.patternRouteShortName[pIdx].trim()
+                    if (line.isEmpty()) continue
+                    when (data.patternRouteType[pIdx]) {
+                        0, 900 -> tramLines.add(line)
+                        2, 100, 109 -> railLines.add(line)
+                        else -> busLines.add(line)
                     }
                 }
             }
@@ -384,8 +494,16 @@ class TransitGraphRepository(
 
     suspend fun searchStops(query: String, limit: Int = 25): List<StopEntity> =
         withContext(Dispatchers.IO) {
-            val allStops = dao.getAllStops()
             val trimmed = query.trim()
+            val uiDb = uiMetaDatabase
+            if (uiDb != null && uiDb.isAvailable()) {
+                return@withContext if (trimmed.isEmpty()) {
+                    (uiCache?.stops ?: uiDb.getAllStops()).take(limit)
+                } else {
+                    uiDb.searchStopsFts(trimmed, limit)
+                }
+            }
+            val allStops = dao.getAllStops()
             if (trimmed.isEmpty()) {
                 allStops.take(limit)
             } else {
@@ -403,7 +521,9 @@ class TransitGraphRepository(
 
     suspend fun getAllStopGroups(): List<StopGroup> =
         cachedStopGroups?.takeIf { it.isNotEmpty() } ?: withContext(Dispatchers.IO) {
-            groupStopsByName(dao.getAllStops()).also { loaded ->
+            val uiStops = uiCache?.stops ?: uiMetaDatabase?.takeIf { it.isAvailable() }?.getAllStops()
+            val stops = uiStops ?: dao.getAllStops()
+            groupStopsByName(stops).also { loaded ->
                 if (loaded.isNotEmpty()) cachedStopGroups = loaded
             }
         }
@@ -670,11 +790,23 @@ class TransitGraphRepository(
     }
 
     suspend fun getStopById(stopId: String): StopEntity? =
-        withContext(Dispatchers.IO) { dao.getStopById(stopId) }
+        withContext(Dispatchers.IO) {
+            uiCache?.let { cache ->
+                val idx = cache.stopIdToIndex[stopId]
+                if (idx != null) return@withContext cache.stops[idx]
+            }
+            dao.getStopById(stopId)
+        }
 
     suspend fun getShapePoints(shapeId: String): List<ShapePointEntity> =
         withContext(Dispatchers.IO) {
-            if (shapeId.isBlank()) emptyList() else dao.getShapePoints(shapeId)
+            if (shapeId.isBlank()) return@withContext emptyList()
+            val uiDb = uiMetaDatabase
+            if (uiDb != null && uiDb.isAvailable()) {
+                val pts = uiDb.getShapePoints(shapeId)
+                if (pts.isNotEmpty()) return@withContext pts
+            }
+            dao.getShapePoints(shapeId)
         }
 
     /**
@@ -688,8 +820,9 @@ class TransitGraphRepository(
     ): Pair<Pair<Double, Double>?, Pair<Double, Double>?> {
         val candidateGraphs = listOfNotNull(_graph.value, cachedAlternateDayGraph?.second)
         for (g in candidateGraphs) {
-            val tripIdx = g.tripIdToIndex[tripId] ?: continue
-            val patternIdx = g.tripPatternIndex[tripIdx]
+            val tripIdx = g.findTripIndex(tripId)
+            if (tripIdx < 0) continue
+            val patternIdx = g.tripPatternIndex(tripIdx)
             val stopCount = g.patternStopCount(patternIdx)
             var boardPos = -1
             var alightPos = -1
@@ -728,7 +861,7 @@ class TransitGraphRepository(
         DayOfWeek.SUNDAY -> cal.sunday
     }
 
-    suspend fun clearGraphCachesAndReload(): RaptorData? {
+    suspend fun clearGraphCachesAndReload(): RaptorSchedule? {
         databaseHolder.clearGraphCaches()
         cachedAlternateDayGraph = null
         cachedRouteResults = null
@@ -736,6 +869,10 @@ class TransitGraphRepository(
     }
 
     suspend fun getDatabaseCounts(): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        if (isHybridFilesPresent()) {
+            val v = RaptorBinaryStore.validateFile(databaseHolder.getRaptorBinFile(), verifyCrc = false)
+            if (v.isValid) return@withContext v.numStops to v.numTrips
+        }
         dao.getStopCount() to dao.getTripCount()
     }
 
@@ -961,6 +1098,37 @@ class TransitGraphRepository(
      * даже если конкретная ветка ходит только по будням, чтобы вкладка «Поезда» не пустела.
      */
     suspend fun getAllRoutesSorted(date: LocalDate = LocalDate.now(WARSAW_ZONE)): List<RouteEntity> = withContext(Dispatchers.IO) {
+        ensureBinaryStoreAndUiCache()?.let { (store, cache) ->
+            val dayOffset = store.dayOffsetFor(date).coerceIn(0, 63)
+            val activeRouteIds = HashSet<String>(cache.routesUi.size)
+            for (p in 0 until store.numPatterns) {
+                val tStart = store.patternTripStart(p)
+                val tEnd = store.patternTripEnd(p)
+                var hasActive = false
+                for (t in tStart until tEnd) {
+                    if (store.isTripActiveOnDayOffset(t, dayOffset)) {
+                        hasActive = true
+                        break
+                    }
+                }
+                if (hasActive) {
+                    cache.routeUiByIdx.getOrNull(store.patternRouteUiIdx(p))?.let { rui ->
+                        activeRouteIds.add(rui.routeId)
+                    }
+                }
+            }
+            val distinct = uiMetaDatabase?.getDistinctRoutes() ?: emptyList()
+            val filtered = if (activeRouteIds.isNotEmpty()) {
+                distinct.filter { route ->
+                    val isRail = route.routeType == 2 || route.routeType == 100 || route.routeType == 109 || route.routeId.startsWith(RAIL_SERVICE_PREFIX)
+                    route.routeId in activeRouteIds || isRail
+                }
+            } else {
+                distinct
+            }
+            return@withContext deduplicateAndSortRoutes(filtered)
+        }
+
         val activeServices = resolveActiveServicesForDate(date)
 
         val activeRouteIds = if (activeServices.isNotEmpty()) {
@@ -984,6 +1152,10 @@ class TransitGraphRepository(
             allRoutes
         }
 
+        deduplicateAndSortRoutes(filtered)
+    }
+
+    private fun deduplicateAndSortRoutes(filtered: List<RouteEntity>): List<RouteEntity> {
         val deduped = LinkedHashMap<String, RouteEntity>(filtered.size)
         val orderedCandidates = filtered.sortedWith(
             compareBy<RouteEntity>(
@@ -1009,7 +1181,7 @@ class TransitGraphRepository(
             }
         }
 
-        deduped.values.sortedWith(
+        return deduped.values.sortedWith(
             compareBy<RouteEntity>(
                 { it.routeType },
                 { it.shortName.toIntOrNull() ?: Int.MAX_VALUE },
@@ -1028,6 +1200,15 @@ class TransitGraphRepository(
             TimetableDayType.WEEKDAY -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.WEDNESDAY))
             TimetableDayType.SATURDAY -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SATURDAY))
             TimetableDayType.SUNDAY -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
+        }
+
+        ensureBinaryStoreAndUiCache()?.let { (store, cache) ->
+            return@withContext loadStaticTimetableFromBinaryStore(
+                store = store,
+                cache = cache,
+                route = route,
+                targetDate = targetDate
+            )
         }
         val activeServices = resolveActiveServicesForDate(targetDate, dayTypeOverride = dayType)
 
@@ -1086,6 +1267,140 @@ class TransitGraphRepository(
     }
 
     /**
+     * Читает статическое расписание линии напрямую из CSR-секций `raptor_engine.bin`
+     * (`patternTripOffsets`, `tripServiceMasks`, `stopTimesDelta`), выделяя *kursy wariantowe*
+     * для рейсов, чей `patternIdx` отличается от основного паттерна направления.
+     */
+    private fun loadStaticTimetableFromBinaryStore(
+        store: RaptorBinaryStore,
+        cache: UiMetaCache,
+        route: RouteEntity,
+        targetDate: LocalDate
+    ): List<StaticDirectionTimetable> {
+        val dayOffset = store.dayOffsetFor(targetDate).coerceIn(0, 63)
+        data class PatternTrips(val patternIdx: Int, val headsign: String, val trips: List<Int>)
+
+        val matchingPatterns = ArrayList<PatternTrips>()
+        for (p in 0 until store.numPatterns) {
+            val rui = cache.routeUiByIdx.getOrNull(store.patternRouteUiIdx(p)) ?: continue
+            if (rui.routeId != route.routeId) continue
+            val tStart = store.patternTripStart(p)
+            val tEnd = store.patternTripEnd(p)
+            val activeTrips = ArrayList<Int>()
+            for (t in tStart until tEnd) {
+                if (store.isTripActiveOnDayOffset(t, dayOffset)) {
+                    activeTrips.add(t)
+                }
+            }
+            if (activeTrips.isEmpty()) continue
+            val hs = rui.headsign.ifBlank {
+                val pCount = store.patternStopCount(p)
+                if (pCount > 0) cache.stopNames[store.patternStopAt(p, pCount - 1)] else "→"
+            }
+            matchingPatterns.add(PatternTrips(p, hs, activeTrips))
+        }
+        if (matchingPatterns.isEmpty()) return emptyList()
+
+        // Группируем по конечному направлению (или по 2 главным направлениям для городских линий)
+        val byHeadsign = matchingPatterns.groupBy { RaptorData.normalizeStopName(it.headsign) }
+            .values
+            .sortedByDescending { grp -> grp.sumOf { it.trips.size } }
+
+        return byHeadsign.mapIndexedNotNull { dirIdx, group ->
+            val mainPattern = group.maxByOrNull { it.trips.size } ?: return@mapIndexedNotNull null
+            val mainStopsCount = store.patternStopCount(mainPattern.patternIdx)
+            val mainStopIds = List(mainStopsCount) { pos -> store.patternStopAt(mainPattern.patternIdx, pos) }
+            val mainStopSet = mainStopIds.toHashSet()
+
+            // Назначаем буквенные коды вариантным паттернам (kursy wariantowe)
+            val variantCodes = HashMap<Int, String>()
+            var codeIdx = 0
+            for (pt in group) {
+                if (pt.patternIdx != mainPattern.patternIdx) {
+                    val code = ('a' + (codeIdx % 26)).toString()
+                    variantCodes[pt.patternIdx] = code
+                    codeIdx++
+                }
+            }
+
+            // Собираем объединённый список остановок направления (основная трасса + вариантные заезды)
+            val orderedStopIndices = ArrayList<Int>(mainStopIds)
+            val optionalStopIndices = HashSet<Int>()
+            for (pt in group) {
+                if (pt.patternIdx == mainPattern.patternIdx) continue
+                val pCount = store.patternStopCount(pt.patternIdx)
+                for (pos in 0 until pCount) {
+                    val sIdx = store.patternStopAt(pt.patternIdx, pos)
+                    if (sIdx !in mainStopSet && sIdx !in orderedStopIndices) {
+                        orderedStopIndices.add(sIdx)
+                        optionalStopIndices.add(sIdx)
+                    }
+                }
+            }
+
+            // Собираем отправления для каждой остановки из stopTimesDelta
+            val stopEntriesMap = HashMap<Int, MutableList<StaticDepartureEntry>>(orderedStopIndices.size)
+            for (pt in group) {
+                val p = pt.patternIdx
+                val vCode = variantCodes[p]
+                val pCount = store.patternStopCount(p)
+                for (pos in 0 until pCount - 1) {
+                    val sIdx = store.patternStopAt(p, pos)
+                    val list = stopEntriesMap.getOrPut(sIdx) { ArrayList() }
+                    for (t in pt.trips) {
+                        val depSec = store.tripDepartureSec(t, pos)
+                        list.add(
+                            StaticDepartureEntry(
+                                departureTimeSec = depSec,
+                                isLowFloor = true,
+                                headsign = pt.headsign,
+                                variantCode = vCode
+                            )
+                        )
+                    }
+                }
+            }
+
+            val variantNotes = group.mapNotNull { pt ->
+                val code = variantCodes[pt.patternIdx] ?: return@mapNotNull null
+                val pCount = store.patternStopCount(pt.patternIdx)
+                val firstStop = if (pCount > 0) cache.stopNames[store.patternStopAt(pt.patternIdx, 0)] else ""
+                val lastStop = if (pCount > 0) cache.stopNames[store.patternStopAt(pt.patternIdx, pCount - 1)] else pt.headsign
+                val isDestVariant = RaptorData.normalizeStopName(lastStop) != RaptorData.normalizeStopName(mainPattern.headsign)
+                StaticTimetableVariantNote(
+                    code = code,
+                    kind = if (isDestVariant) StaticVariantKind.VARIANT_DESTINATION else StaticVariantKind.DETOUR_VIA,
+                    targetLabel = if (isDestVariant) lastStop else firstStop
+                )
+            }
+
+            val stopTimetables = orderedStopIndices.mapIndexed { idx, sIdx ->
+                val st = cache.stops[sIdx]
+                val deps = (stopEntriesMap[sIdx] ?: emptyList()).sortedBy { it.departureTimeSec }
+                val usedCodes = deps.mapNotNull { it.variantCode }.toHashSet()
+                StaticStopTimetable(
+                    stopId = st.stopId,
+                    stopName = st.stopName,
+                    zoneId = st.zoneId,
+                    platformCode = st.platformCode,
+                    isTerminal = idx == orderedStopIndices.lastIndex && sIdx !in optionalStopIndices,
+                    departures = deps,
+                    latitude = st.stopLat,
+                    longitude = st.stopLon,
+                    isOptionalDetour = sIdx in optionalStopIndices,
+                    variantLegend = variantNotes.filter { it.code in usedCodes }
+                )
+            }
+
+            StaticDirectionTimetable(
+                directionId = dirIdx,
+                headsign = mainPattern.headsign,
+                stops = stopTimetables
+            )
+        }
+    }
+
+    /**
      * Вычисляет для конкретного сегмента поездки:
      * 1. Альтернативные линии, которые также напрямую связывают остановку посадки и остановку высадки.
      * 2. Примерный интервал отправлений (в минутах) на этом участке в окне ±45 минут.
@@ -1101,7 +1416,7 @@ class TransitGraphRepository(
         val altGraph = cachedAlternateDayGraph?.second
         val g = when {
             dayOffset > 0 && altGraph != null -> altGraph
-            tripId != null && altGraph != null && altGraph.tripIdToIndex.containsKey(tripId) -> altGraph
+            tripId != null && altGraph != null && altGraph.findTripIndex(tripId) >= 0 -> altGraph
             else -> _graph.value ?: altGraph
         } ?: return TransitLegInsight()
         val localDepSec = if (dayOffset > 0) (departureTimeSec - dayOffset * 86_400).coerceAtLeast(0) else departureTimeSec
@@ -1117,12 +1432,12 @@ class TransitGraphRepository(
         val visitedPatterns = HashSet<Int>()
 
         for (bStopIdx in boardSiblings) {
-            val pStart = g.stopToPatternOffsets[bStopIdx]
-            val pEnd = g.stopToPatternOffsets[bStopIdx + 1]
+            val pStart = g.stopPatternStart(bStopIdx)
+            val pEnd = g.stopPatternEnd(bStopIdx)
             for (idx in pStart until pEnd) {
-                val p = g.stopToPatterns[idx]
+                val p = g.stopPatternAt(idx)
                 if (!visitedPatterns.add(p)) continue
-                val bPos = g.stopToPatternPos[idx]
+                val bPos = g.stopPatternPosAt(idx)
                 val pStopCount = g.patternStopCount(p)
 
                 var reachesTarget = false
@@ -1135,10 +1450,11 @@ class TransitGraphRepository(
                 if (!reachesTarget) continue
 
                 val lineName = g.patternRouteShortName[p]
-                val tStart = g.patternTripOffsets[p]
-                val tEnd = g.patternTripOffsets[p + 1]
+                val tStart = g.patternTripStart(p)
+                val tEnd = g.patternTripEnd(p)
                 var hasDepInWindow = false
                 for (t in tStart until tEnd) {
+                    if (!g.isTripActiveOnTargetDay(t)) continue
                     val dep = g.tripDepartureAt(t, bPos)
                     if (dep in windowStart..windowEnd) {
                         corridorDepartures.add(dep)
@@ -1202,7 +1518,7 @@ class TransitGraphRepository(
         if (g != null && !tripId.isNullOrBlank()) {
             val tripIdx = findTripIdxInGraph(g, tripId)
             if (tripIdx >= 0) {
-                val pIdx = g.tripPatternIndex[tripIdx]
+                val pIdx = g.tripPatternIndex(tripIdx)
                 val line = g.patternRouteShortName[pIdx].ifBlank { fallbackLine }
                 val isTram = g.patternRouteType[pIdx] == 0 || g.patternRouteType[pIdx] == 900
                 val headsign = g.patternHeadsign[pIdx].ifBlank {
@@ -1234,7 +1550,7 @@ class TransitGraphRepository(
             ?: label.substringBefore('/').trim().ifEmpty { "?" }
 
         var tripIdx = if (!tripId.isNullOrBlank()) findTripIdxInGraph(g, tripId) else -1
-        var patternIdx = if (tripIdx >= 0) g.tripPatternIndex[tripIdx] else -1
+        var patternIdx = if (tripIdx >= 0) g.tripPatternIndex(tripIdx) else -1
 
         // Fallback: если tripId отсутствует в текущем графе, подбираем наиболее подходящий паттерн той же линии
         // по ближайшей остановке и совпадению азимута движения
@@ -1273,8 +1589,8 @@ class TransitGraphRepository(
             }
             if (bestP >= 0) {
                 patternIdx = bestP
-                val tStart = g.patternTripOffsets[bestP]
-                if (tStart < g.patternTripOffsets[bestP + 1]) {
+                val tStart = g.patternTripStart(bestP)
+                if (tStart < g.patternTripEnd(bestP)) {
                     tripIdx = tStart
                 }
             }
@@ -1311,7 +1627,7 @@ class TransitGraphRepository(
         val line = g.patternRouteShortName[patternIdx].ifBlank { fallbackLine }
         val isTram = g.patternRouteType[patternIdx] == 0 || g.patternRouteType[patternIdx] == 900
         val headsign = g.patternHeadsign[patternIdx].ifBlank { stops.lastOrNull()?.stopName.orEmpty() }
-        val shapeId = if (tripIdx >= 0) g.tripShapeIds[tripIdx] else ""
+        val shapeId = if (tripIdx >= 0) g.tripShapeId(tripIdx) else g.patternShapeId(patternIdx)
 
         return VehicleRouteSnapshot(
             routeShortName = line,
@@ -1324,12 +1640,15 @@ class TransitGraphRepository(
         )
     }
 
-    private fun findTripIdxInGraph(g: RaptorData, tripId: String): Int {
-        g.tripIdToIndex[tripId]?.let { return it }
-        val core = tripId.substringAfter('_', "")
-        if (core.isNotEmpty()) {
-            for (i in 0 until g.tripCount) {
-                if (g.tripIds[i].substringAfter('_', "") == core) return i
+    private fun findTripIdxInGraph(g: RaptorSchedule, tripId: String): Int {
+        val direct = g.findTripIndex(tripId)
+        if (direct >= 0) return direct
+        if (g is RaptorData) {
+            val core = tripId.substringAfter('_', "")
+            if (core.isNotEmpty()) {
+                for (i in 0 until g.tripCount) {
+                    if (g.tripIds[i].substringAfter('_', "") == core) return i
+                }
             }
         }
         return -1

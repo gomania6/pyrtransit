@@ -39,6 +39,7 @@ import pl.poznan.pyrtransit.domain.routing.CachedRouteResults
 import pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.RaptorEngine
+import pl.poznan.pyrtransit.domain.routing.RaptorSchedule
 import pl.poznan.pyrtransit.domain.routing.RealTimeTransferValidator
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
@@ -136,7 +137,7 @@ class RouteResultsViewModel(
     private var activeRequest: RouteSearchRequest? = null
     private var loadedDayOffset: Int = 0
     private var maxDayOffset: Int = 2
-    private var activeDayGraph: RaptorData? = null
+    private var activeDayGraph: RaptorSchedule? = null
 
     init {
         viewModelScope.launch {
@@ -923,7 +924,7 @@ class RouteResultsViewModel(
     }
 
     private fun resolveCoords(
-        graph: RaptorData,
+        graph: RaptorSchedule,
         stopId: String?,
         fallbackLat: Double,
         fallbackLon: Double

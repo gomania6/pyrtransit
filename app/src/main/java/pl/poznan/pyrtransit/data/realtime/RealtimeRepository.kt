@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.domain.routing.MmapRaptorSchedule
+import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import pl.poznan.pyrtransit.domain.routing.TransitGraphBuilder
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
@@ -89,6 +91,25 @@ class RealtimeRepository(
 
     /** Индекс по суффиксу `trip_id` после `_` (для сопоставления при смене префикса service_id) */
     private val coreTripUpdates: ConcurrentHashMap<String, TripRealtimeUpdate> = ConcurrentHashMap()
+
+    @Volatile
+    private var binaryStore: RaptorBinaryStore? = null
+
+    fun bindBinaryStore(store: RaptorBinaryStore?) {
+        binaryStore = store
+        if (store != null && tripDelaysSec.isNotEmpty()) {
+            for ((rawId, delay) in tripDelaysSec) {
+                if (rawId.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX)) continue
+                val idx = store.findTripIndexByGtfsId(rawId)
+                if (idx >= 0) {
+                    store.liveDelaysSec[idx] = delay
+                    val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
+                    tripDelaysSec[idxKey] = delay
+                    tripUpdates[rawId]?.let { tripUpdates[idxKey] = it }
+                }
+            }
+        }
+    }
 
     private val _status = MutableStateFlow<RealtimeStatus>(RealtimeStatus.Offline("Ожидание синхронизации"))
     val status: StateFlow<RealtimeStatus> = _status.asStateFlow()
@@ -175,6 +196,16 @@ class RealtimeRepository(
                     )
                     updatedDelays[tripId] = fallbackDelay
                     updatedDetail[tripId] = updateObj
+                    val store = binaryStore
+                    if (store != null) {
+                        val idx = store.findTripIndexByGtfsId(tripId)
+                        if (idx >= 0) {
+                            store.liveDelaysSec[idx] = fallbackDelay
+                            val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
+                            updatedDelays[idxKey] = fallbackDelay
+                            updatedDetail[idxKey] = updateObj
+                        }
+                    }
                     val core = tripId.substringAfter('_', "")
                     if (core.isNotEmpty()) {
                         updatedCore[core] = updateObj

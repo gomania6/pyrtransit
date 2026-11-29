@@ -123,7 +123,7 @@ object RealTimeTransferValidator {
      */
     fun validateOrRebook(
         journey: TransitJourney,
-        data: RaptorData?,
+        data: RaptorSchedule?,
         delayLookup: (tripId: String, stopId: String?) -> Int?,
         tripSettings: TripSettings = TripSettings(),
         maxTransferWaitSec: Int = DEFAULT_MAX_TRANSFER_WAIT_SEC,
@@ -285,7 +285,7 @@ object RealTimeTransferValidator {
     }
 
     private fun findNextFeasibleTripLeg(
-        data: RaptorData,
+        data: RaptorSchedule,
         originalLeg: JourneyLeg.TransitLeg,
         minDepartureSec: Int,
         maxDepartureSec: Int,
@@ -294,17 +294,17 @@ object RealTimeTransferValidator {
     ): JourneyLeg.TransitLeg? {
         val boardStopIdx = data.stopIdToIndex[originalLeg.boardingStop.stopId] ?: return null
         val alightStopIdx = data.stopIdToIndex[originalLeg.alightingStop.stopId] ?: return null
-        val origTripIdx = data.tripIdToIndex[originalLeg.tripId]
-        val origPatternIdx = origTripIdx?.let { data.tripPatternIndex[it] } ?: -1
+        val origTripIdx = data.findTripIndex(originalLeg.tripId).takeIf { it >= 0 }
+        val origPatternIdx = origTripIdx?.let { data.tripPatternIndex(it) } ?: -1
 
         val candidatePatterns = ArrayList<Int>(4)
         if (origPatternIdx >= 0) {
             candidatePatterns.add(origPatternIdx)
         }
-        val pStart = data.stopToPatternOffsets[boardStopIdx]
-        val pEnd = data.stopToPatternOffsets[boardStopIdx + 1]
+        val pStart = data.stopPatternStart(boardStopIdx)
+        val pEnd = data.stopPatternEnd(boardStopIdx)
         for (idx in pStart until pEnd) {
-            val p = data.stopToPatterns[idx]
+            val p = data.stopPatternAt(idx)
             if (p == origPatternIdx) continue
             if (data.patternRouteShortName[p].equals(originalLeg.routeShortName, ignoreCase = true)) {
                 candidatePatterns.add(p)
@@ -332,12 +332,13 @@ object RealTimeTransferValidator {
             }
             if (bPos < 0 || aPos <= bPos) continue
 
-            val tStart = data.patternTripOffsets[p]
-            val tEnd = data.patternTripOffsets[p + 1]
+            val tStart = data.patternTripStart(p)
+            val tEnd = data.patternTripEnd(p)
             for (t in tStart until tEnd) {
-                if (lowFloorOnly && data.tripWheelchairAccessible[t] != 1) continue
+                if (!data.isTripActiveOnTargetDay(t)) continue
+                if (lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
                 if (!data.tripCanBoardAt(t, bPos) || !data.tripCanAlightAt(t, aPos)) continue
-                val tId = data.tripIds[t]
+                val tId = data.tripId(t)
                 if (tId == originalLeg.tripId) continue
                 val boardDelay = delayLookup(tId, originalLeg.boardingStop.stopId) ?: 0
                 val depEff = data.tripDepartureAt(t, bPos) + boardDelay
@@ -357,7 +358,7 @@ object RealTimeTransferValidator {
 
         if (bestTrip < 0) return null
 
-        val newTripId = data.tripIds[bestTrip]
+        val newTripId = data.tripId(bestTrip)
         val boardDelay = delayLookup(newTripId, data.stopIds[boardStopIdx]) ?: 0
         val newStops = ArrayList<LegStop>(bestAlightPos - bestBoardPos + 1)
         for (pos in bestBoardPos..bestAlightPos) {
@@ -390,12 +391,12 @@ object RealTimeTransferValidator {
             routeType = data.patternRouteType[bestPattern],
             routeColorHex = data.patternRouteColor[bestPattern],
             headsign = data.patternHeadsign[bestPattern],
-            shapeId = data.tripShapeIds[bestTrip],
+            shapeId = data.tripShapeId(bestTrip),
             delaySeconds = boardDelay,
             stops = newStops,
             startTimeSec = newStops.first().effectiveTimeSec,
             endTimeSec = newStops.last().effectiveTimeSec,
-            wheelchairAccessible = data.tripWheelchairAccessible[bestTrip]
+            wheelchairAccessible = data.tripWheelchairAccessible(bestTrip)
         )
     }
 }

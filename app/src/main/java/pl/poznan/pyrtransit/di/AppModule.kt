@@ -8,6 +8,7 @@ import pl.poznan.pyrtransit.data.gtfs.GtfsImporter
 import pl.poznan.pyrtransit.data.gtfs.PrebuiltDbDownloader
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
+import pl.poznan.pyrtransit.data.local.UiMetaDatabase
 import pl.poznan.pyrtransit.data.location.AddressSearchProvider
 import pl.poznan.pyrtransit.data.location.LocationProvider
 import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
@@ -39,6 +40,7 @@ val appModule = module {
     }
 
     single { DatabaseHolder(androidContext()) }
+    single { UiMetaDatabase(androidContext()) }
     single { PreferencesRepository(androidContext()) }
     single { LocationProvider(androidContext()) }
     single { OfflineAddressDatabase(androidContext()) }
@@ -47,13 +49,13 @@ val appModule = module {
     single { WalkingRouteProvider(get()) }
     single { PedestrianRouter(androidContext(), get()) }
     single { MapDownloader(androidContext(), get(), get()) }
-    single { PrebuiltDbDownloader(androidContext(), get(), get(), get()) }
+    single { PrebuiltDbDownloader(androidContext(), get(), get(), get(), get(), get()) }
     single { GtfsImporter(get(), get(), get()) }
     single { GtfsRtClient(get()) }
     single { RealtimeRepository(get()) }
     single { ZtmAlertsRepository(androidContext(), get(), get()) }
     single { RaptorEngine(get()) }
-    single { TransitGraphRepository(get()) }
+    single { TransitGraphRepository(get(), get(), get()) }
 
     viewModel { OnboardingViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }

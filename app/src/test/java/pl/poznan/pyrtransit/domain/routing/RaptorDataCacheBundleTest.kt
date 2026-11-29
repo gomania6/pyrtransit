@@ -191,35 +191,26 @@ class RaptorDataCacheBundleTest {
             val stdout = proc.inputStream.bufferedReader().readText()
             assertEquals("Python builder failed:\n$stdout", 0, exitCode)
 
-            val bundleFile = File(outDir, "raptor_graphs.bundle.gz")
-            assertTrue("raptor_graphs.bundle.gz was not created", bundleFile.exists() && bundleFile.length() > 0L)
+            val binFile = File(outDir, "raptor_engine.bin")
+            val uiFile = File(outDir, "ui_meta.db")
+            assertTrue("raptor_engine.bin was not created", binFile.exists() && binFile.length() > 0L)
+            assertTrue("ui_meta.db was not created", uiFile.exists() && uiFile.length() > 0L)
+            assertTrue("raptor_engine.bin.gz was not created", File(outDir, "raptor_engine.bin.gz").exists())
+            assertTrue("ui_meta.db.gz was not created", File(outDir, "ui_meta.db.gz").exists())
 
-            val cacheDir = File(tempDir, "android_cache")
-            val fp = 9876543210L
-            val installedCount = FileInputStream(bundleFile).use { fis ->
-                RaptorDataCache.installPrebuiltBundle(fis, cacheDir, fp)
+            val validation = RaptorBinaryStore.validateFile(binFile, verifyCrc = true)
+            assertTrue("PYRT validation failed: ${validation.error}", validation.isValid)
+            assertEquals(2, validation.numStops)
+            assertEquals(1, validation.numTrips)
+
+            RaptorBinaryStore.open(binFile, verifyCrc = true).use { store ->
+                assertEquals(2, store.numStops)
+                assertEquals(1, store.numPatterns)
+                assertEquals(1, store.numTrips)
+                assertEquals(0, store.findTripIndexByGtfsId("T1"))
+                assertEquals(8 * 3600 + 15 * 60, store.tripDepartureSec(0, 0))
+                assertEquals(8 * 3600 + 25 * 60, store.tripArrivalSec(0, 1))
             }
-            assertEquals(7, installedCount)
-
-            val binFiles = cacheDir.listFiles { f -> f.name.startsWith("raptor_graph_v1_") && f.name.endsWith(".bin") }
-                .orEmpty()
-                .sortedBy { it.name }
-            assertEquals(7, binFiles.size)
-
-            val firstFile = binFiles.first()
-            val expectedDate = firstFile.name.removePrefix("raptor_graph_v1_").removeSuffix(".bin").toInt()
-            val loaded = RaptorDataCache.load(firstFile, expectedDate, fp)
-            assertNotNull("Kotlin failed to load Python-built RaptorData binary!", loaded)
-            assertEquals(2, loaded!!.stopCount)
-            assertEquals("Poznań Główny", loaded.stopNames[0])
-            assertEquals("Rondo Śródka", loaded.stopNames[1])
-            assertEquals(1, loaded.patternCount)
-            assertEquals("12", loaded.patternRouteShortName[0])
-            assertEquals("Starołęka Mała", loaded.patternHeadsign[0])
-            assertEquals(1, loaded.tripCount)
-            assertEquals("T1", loaded.tripIds[0])
-            assertEquals(8 * 3600 + 15 * 60, loaded.departureTimesSec[0])
-            assertEquals(1.toByte(), loaded.stopTimeOnDemand[1])
         } finally {
             tempDir.deleteRecursively()
         }
@@ -337,20 +328,14 @@ class RaptorDataCacheBundleTest {
             assertTrue("Expected ska_routes_count = 1 (484 only, 401 deduplicated):\n$versionJson", versionJson.contains("\"ska_routes_count\": 1"))
             assertTrue("Expected ska_trips_count = 1:\n$versionJson", versionJson.contains("\"ska_trips_count\": 1"))
 
-            // Проверяем, что в собранном графе присутствуют ночной рейс вчерашних суток prev_T_Z213 (01:15) и линия 484 (SKA)
-            val cacheDir = File(tempDir, "android_cache")
-            val bundleFile = File(outDir, "raptor_graphs.bundle.gz")
-            val fp = 555666777L
-            val installed = FileInputStream(bundleFile).use { RaptorDataCache.installPrebuiltBundle(it, cacheDir, fp) }
-            assertEquals(7, installed)
-
-            val firstBin = cacheDir.listFiles { f -> f.name.endsWith(".bin") }!!.sortedBy { it.name }.first()
-            val dInt = firstBin.name.removePrefix("raptor_graph_v1_").removeSuffix(".bin").toInt()
-            val loaded = RaptorDataCache.load(firstBin, dInt, fp)!!
-            assertTrue("Ожидалась линия 484 из SKA", loaded.patternRouteShortName.any { it == "484" })
-            assertEquals("Дубликат 401 должен быть исключён", 1, loaded.patternRouteShortName.count { it == "401" })
-            assertTrue("Ожидался вчерашний ночной рейс prev_T_Z213 в бандле", loaded.tripIds.any { it == "prev_T_Z213" })
-            assertTrue("hasOvernightTrips должен быть true", loaded.hasOvernightTrips)
+            // Проверяем, что в собранном графе присутствуют ночной рейс T_Z213 (25:15) и линия 484 (SKA)
+            val binFile = File(outDir, "raptor_engine.bin")
+            assertTrue(binFile.exists())
+            RaptorBinaryStore.open(binFile, verifyCrc = true).use { store ->
+                assertTrue("Ожидался ночной рейс T_Z213 в raptor_engine.bin", store.findTripIndexByGtfsId("T_Z213") >= 0)
+                assertTrue("Ожидался рейс ska_T_S484 в raptor_engine.bin", store.findTripIndexByGtfsId("ska_T_S484") >= 0)
+                assertEquals("Дубликат ska_T_S401 должен быть исключён", -1, store.findTripIndexByGtfsId("ska_T_S401"))
+            }
 
             // Проверка пропуска пересборки при неизменном архиве ZTM
             val ghOut = File(tempDir, "gh_out.txt")
