@@ -11,9 +11,6 @@
     <a href="https://github.com/gomania6/pyrtransit/releases/latest">
       <img src="https://img.shields.io/github/v/release/gomania6/pyrtransit?style=flat-square&color=0284C7&label=Release" alt="Latest Release" />
     </a>
-    <a href="LICENSE">
-      <img src="https://img.shields.io/badge/License-MIT-D97706?style=flat-square" alt="License MIT" />
-    </a>
   </p>
 
   <p>
