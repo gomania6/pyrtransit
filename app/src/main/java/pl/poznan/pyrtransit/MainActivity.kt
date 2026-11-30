@@ -158,7 +158,13 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                realtimeRepository.pollLoop(intervalMsProvider = { realtimeIntervalMs })
+                realtimeRepository.isAppInForeground = true
+                try {
+                    realtimeRepository.pollLoop(intervalMsProvider = { realtimeIntervalMs })
+                } finally {
+                    realtimeRepository.isAppInForeground = false
+                    locationProvider.stopAllActiveUpdates()
+                }
             }
         }
 

@@ -140,8 +140,17 @@ class TripTrackingService : Service() {
 
         trackingJob?.cancel()
         trackingJob = serviceScope.launch {
+            var lastBgRtPollMs = 0L
             while (isActive) {
-                runCatching { realtimeRepository.refreshOnce() }
+                val nowMs = System.currentTimeMillis()
+                // Когда приложение на переднем плане, MainActivity уже опрашивает GTFS-RT.
+                // В фоне опрашиваем GTFS-RT редко (раз в 50 сек), чтобы не расходовать ЦП и батарею.
+                if (!realtimeRepository.isAppInForeground &&
+                    (nowMs - lastBgRtPollMs) >= BACKGROUND_RT_POLL_INTERVAL_MS
+                ) {
+                    runCatching { realtimeRepository.refreshOnce() }
+                    lastBgRtPollMs = System.currentTimeMillis()
+                }
 
                 val eval = evaluateLiveTrip(
                     journey = journey,
@@ -171,13 +180,18 @@ class TripTrackingService : Service() {
                     )
                 }
 
-                // Автоматически останавливаем отслеживание через 3 минуты после прибытия
+                // Автоматически останавливаем отслеживание после времени прибытия
                 val nowAligned = alignedNowSec(journey)
                 if (nowAligned > journey.arrivalTimeSec + 180 && nowAligned - journey.arrivalTimeSec < 3600) {
                     stopTracking()
                     break
                 }
-                delay(15_000L)
+                val nextDelayMs = if (realtimeRepository.isAppInForeground) {
+                    FOREGROUND_EVAL_INTERVAL_MS
+                } else {
+                    BACKGROUND_EVAL_INTERVAL_MS
+                }
+                delay(nextDelayMs)
             }
         }
 
@@ -524,6 +538,9 @@ class TripTrackingService : Service() {
         private const val EXIT_ALERT_DISTANCE_METERS = 400.0
         private const val FAR_GPS_INTERVAL_MS = 13_000L
         private const val NEAR_GPS_INTERVAL_MS = 4_000L
+        private const val FOREGROUND_EVAL_INTERVAL_MS = 15_000L
+        private const val BACKGROUND_EVAL_INTERVAL_MS = 25_000L
+        private const val BACKGROUND_RT_POLL_INTERVAL_MS = 50_000L
 
         private val _trackedJourneyId = MutableStateFlow<String?>(null)
         val trackedJourneyId: StateFlow<String?> = _trackedJourneyId.asStateFlow()

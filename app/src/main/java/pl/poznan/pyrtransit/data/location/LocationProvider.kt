@@ -5,17 +5,24 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.LocationManager
+import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.core.location.LocationManagerCompat
 import com.google.android.gms.common.api.ResolvableApiException
+import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.LocationSettingsRequest
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import pl.poznan.pyrtransit.config.AppConfig
+import java.util.Collections
 
 data class UserLocation(
     val latitude: Double,
@@ -57,6 +64,60 @@ class LocationProvider(private val context: Context) {
         LocationServices.getSettingsClient(context)
     }
 
+    private val activeCallbacks: MutableSet<LocationCallback> =
+        Collections.synchronizedSet(HashSet())
+
+    /**
+     * Поток GPS-обновлений в активном режиме с щадящим интервалом 3–5 секунд
+     * и гарантированной отпиской при отмене (включая `ON_STOP`).
+     */
+    @SuppressLint("MissingPermission")
+    fun observeLocationUpdates(
+        intervalMs: Long = ACTIVE_GPS_INTERVAL_MS,
+        minIntervalMs: Long = ACTIVE_GPS_MIN_INTERVAL_MS
+    ): Flow<UserLocation> = callbackFlow {
+        if (!hasLocationPermission() || !isLocationEnabled()) {
+            close()
+            return@callbackFlow
+        }
+        val request = LocationRequest.Builder(preferredPriority, intervalMs.coerceIn(3_000L, 10_000L))
+            .setMinUpdateIntervalMillis(minIntervalMs.coerceAtLeast(3_000L))
+            .setWaitForAccurateLocation(false)
+            .build()
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                result.lastLocation?.let { loc ->
+                    trySend(UserLocation(loc.latitude, loc.longitude, isFallbackCenter = false))
+                }
+            }
+        }
+        activeCallbacks.add(callback)
+        runCatching {
+            fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        }.onFailure {
+            activeCallbacks.remove(callback)
+            close()
+        }
+        awaitClose {
+            activeCallbacks.remove(callback)
+            runCatching { fusedClient.removeLocationUpdates(callback) }
+        }
+    }
+
+    /**
+     * Немедленно отписывает все активные UI-слушатели FusedLocationProvider (вызывается в `ON_STOP`).
+     */
+    fun stopAllActiveUpdates() {
+        val snapshot = synchronized(activeCallbacks) {
+            val copy = activeCallbacks.toList()
+            activeCallbacks.clear()
+            copy
+        }
+        for (cb in snapshot) {
+            runCatching { fusedClient.removeLocationUpdates(cb) }
+        }
+    }
+
     fun hasLocationPermission(): Boolean {
         val fine = ContextCompat.checkSelfPermission(
             context,
@@ -82,8 +143,8 @@ class LocationProvider(private val context: Context) {
         if (!hasLocationPermission()) {
             return GpsReadiness.PermissionMissing
         }
-        val req = LocationRequest.Builder(preferredPriority, 5_000L)
-            .setMinUpdateIntervalMillis(2_000L)
+        val req = LocationRequest.Builder(preferredPriority, ACTIVE_GPS_INTERVAL_MS)
+            .setMinUpdateIntervalMillis(ACTIVE_GPS_MIN_INTERVAL_MS)
             .build()
         val settingsRequest = LocationSettingsRequest.Builder()
             .addLocationRequest(req)
@@ -204,4 +265,9 @@ class LocationProvider(private val context: Context) {
         longitude = AppConfig.POZNAN_CENTER_LON,
         isFallbackCenter = true
     )
+
+    companion object {
+        const val ACTIVE_GPS_INTERVAL_MS = 4_000L
+        const val ACTIVE_GPS_MIN_INTERVAL_MS = 3_000L
+    }
 }

@@ -21,6 +21,7 @@ import pl.poznan.pyrtransit.data.local.RecentStopEntry
 import pl.poznan.pyrtransit.data.local.SavedPlace
 import pl.poznan.pyrtransit.data.local.TripHistoryEntry
 import pl.poznan.pyrtransit.data.location.AddressSearchProvider
+import pl.poznan.pyrtransit.data.location.CoordinateParser
 import pl.poznan.pyrtransit.data.location.GpsReadiness
 import pl.poznan.pyrtransit.data.location.LocationProvider
 import pl.poznan.pyrtransit.data.location.ReverseGeocoder
@@ -108,6 +109,9 @@ class HomeViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RealtimeStatus.Offline())
 
     val quickDestinations: StateFlow<List<QuickDestination>> = preferencesRepository.quickDestinations
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val customSavedPlaces: StateFlow<List<SavedPlace>> = preferencesRepository.customSavedPlaces
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val favoriteStopIds: StateFlow<Set<String>> = preferencesRepository.favoriteStopIds
@@ -351,23 +355,46 @@ class HomeViewModel(
         if (trimmed.length >= 2) {
             _uiState.update { it.copy(isSearchingAddresses = true) }
             addressSearchJob = viewModelScope.launch {
+                val parsedCoord = CoordinateParser.parse(trimmed)
+                val savedMatches = buildSavedPlaceMatches(trimmed, excludedName)
+                if (parsedCoord != null) {
+                    val coordAddr = AddressResult(
+                        id = "coord_${parsedCoord.latitude}_${parsedCoord.longitude}",
+                        displayName = parsedCoord.format(),
+                        subtitle = "GPS",
+                        latitude = parsedCoord.latitude,
+                        longitude = parsedCoord.longitude,
+                        isPoi = true
+                    )
+                    _uiState.update {
+                        it.copy(
+                            addressResults = listOf(coordAddr) + savedMatches,
+                            isSearchingAddresses = false
+                        )
+                    }
+                    return@launch
+                }
                 delay(90L)
                 val addresses = addressSearchProvider.searchAddresses(trimmed, limit = 8)
                     .filterNot { addr ->
                         val norm = RaptorData.normalizeStopName(addr.displayName)
                         (excludedName != null && norm == excludedName) || norm in frequentNormTitles
                     }
+                val merged = (savedMatches + addresses).distinctBy {
+                    RaptorData.normalizeStopName(it.displayName)
+                }
                 _uiState.update {
                     it.copy(
-                        addressResults = addresses,
+                        addressResults = merged,
                         isSearchingAddresses = false
                     )
                 }
             }
         } else {
+            val savedDefaults = buildSavedPlaceMatches("", excludedName)
             _uiState.update {
                 it.copy(
-                    addressResults = emptyList(),
+                    addressResults = savedDefaults,
                     isSearchingAddresses = false
                 )
             }
@@ -846,6 +873,103 @@ class HomeViewModel(
             )
             closeQuickDestinationEditor()
         }
+    }
+
+    fun assignQuickDestinationCoordinates(
+        slot: QuickDestinationSlot,
+        customTitle: String,
+        latitude: Double,
+        longitude: Double
+    ) {
+        val formatted = CoordinateParser.parse("$latitude, $longitude")?.format()
+            ?: "$latitude, $longitude"
+        val title = customTitle.trim().ifEmpty { formatted }
+        viewModelScope.launch {
+            preferencesRepository.setQuickDestinationPlace(
+                slot = slot,
+                place = SavedPlace(
+                    title = title,
+                    subtitle = formatted,
+                    latitude = latitude,
+                    longitude = longitude,
+                    stopId = null
+                )
+            )
+            closeQuickDestinationEditor()
+        }
+    }
+
+    fun saveCustomSavedPlace(
+        title: String,
+        latitude: Double,
+        longitude: Double,
+        subtitle: String = "",
+        previousTitle: String? = null
+    ) {
+        val formatted = CoordinateParser.parse("$latitude, $longitude")?.format()
+            ?: "$latitude, $longitude"
+        val resolvedTitle = title.trim().ifEmpty { formatted }
+        val resolvedSub = subtitle.trim().ifEmpty { formatted }
+        viewModelScope.launch {
+            preferencesRepository.saveCustomPlace(
+                place = SavedPlace(
+                    title = resolvedTitle,
+                    subtitle = resolvedSub,
+                    latitude = latitude,
+                    longitude = longitude,
+                    stopId = null
+                ),
+                previousTitle = previousTitle
+            )
+        }
+    }
+
+    fun deleteCustomSavedPlace(title: String) {
+        viewModelScope.launch {
+            preferencesRepository.deleteCustomPlace(title)
+        }
+    }
+
+    fun resolveSavedPlaceEndpoint(place: SavedPlace): RouteEndpoint.Address =
+        RouteEndpoint.Address(
+            AddressResult(
+                id = "custom_${place.title.lowercase()}_${place.latitude}_${place.longitude}",
+                displayName = place.title,
+                subtitle = place.subtitle.ifBlank {
+                    CoordinateParser.parse("${place.latitude}, ${place.longitude}")?.format().orEmpty()
+                },
+                latitude = place.latitude,
+                longitude = place.longitude,
+                isPoi = true
+            )
+        )
+
+    private fun buildSavedPlaceMatches(query: String, excludedName: String?): List<AddressResult> {
+        val normQuery = RaptorData.normalizeStopName(query)
+        val allSaved = buildList {
+            for (p in customSavedPlaces.value) {
+                if (p.isAddress) add(p)
+            }
+            for (qd in quickDestinations.value) {
+                val sp = qd.savedPlace
+                if (sp != null && sp.isAddress) add(sp)
+            }
+        }
+        return allSaved.mapNotNull { place ->
+            val normTitle = RaptorData.normalizeStopName(place.title)
+            if (excludedName != null && normTitle == excludedName) return@mapNotNull null
+            if (normQuery.isNotEmpty() && !normTitle.contains(normQuery)) return@mapNotNull null
+            AddressResult(
+                id = "saved_${normTitle}_${place.latitude}_${place.longitude}",
+                displayName = place.title,
+                subtitle = place.subtitle.ifBlank {
+                    CoordinateParser.parse("${place.latitude}, ${place.longitude}")?.format().orEmpty()
+                },
+                latitude = place.latitude,
+                longitude = place.longitude,
+                isPoi = true
+            )
+        }.distinctBy { RaptorData.normalizeStopName(it.displayName) }.take(5)
     }
 
     suspend fun resolveQuickDestinationEndpoint(dest: QuickDestination): RouteEndpoint? {

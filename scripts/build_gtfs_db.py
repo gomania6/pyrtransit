@@ -22,6 +22,7 @@ import io
 import json
 import math
 import os
+import re
 import shutil
 import sqlite3
 import struct
@@ -40,6 +41,8 @@ except ImportError:  # pragma: no cover
     ZoneInfo = None  # type: ignore
 
 ZTM_GTFS_URL = "https://www.ztm.poznan.pl/pl/dla-deweloperow/getGTFSFile"
+ZTM_GTFS_CATALOG_URL = "https://www.ztm.poznan.pl/pl/dla-deweloperow/gtfsFiles"
+ZTM_ARCHIVE_FILENAME_RE = re.compile(r"(\d{8})_(\d{8})\.zip")
 POLISH_TRAINS_GTFS_URL = "https://mkuran.pl/gtfs/polish_trains.zip"
 KW_FALLBACK_GTFS_URL = "http://ws.kolejewlkp.pl:83/gtfs_kw.zip"
 SKA_GTFS_URLS = (
@@ -231,6 +234,71 @@ def fetch_remote_headers(url: str) -> tuple[str | None, str | None]:
             return resp.headers.get("ETag"), resp.headers.get("Last-Modified")
     except Exception:
         return None, None
+
+
+def fetch_ztm_archive_catalog(catalog_url: str = ZTM_GTFS_CATALOG_URL) -> list[tuple[dt.date, dt.date, str]]:
+    """
+    Загружает страницу каталога ZTM Poznań и извлекает список доступных GTFS-архивов
+    вида `YYYYMMDD_YYYYMMDD.zip` -> `(start_date, end_date, filename)`, отсортированный по дате начала.
+    """
+    req = urllib.request.Request(catalog_url, headers={"User-Agent": "PyrTransit-Builder/2.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            html = resp.read().decode("utf-8", errors="ignore")
+    except Exception as exc:
+        print(f"WARNING: Could not fetch ZTM catalog ({catalog_url}): {exc}")
+        return []
+    return parse_ztm_archive_catalog_html(html)
+
+
+def parse_ztm_archive_catalog_html(html: str) -> list[tuple[dt.date, dt.date, str]]:
+    seen: dict[str, tuple[dt.date, dt.date, str]] = {}
+    for m in ZTM_ARCHIVE_FILENAME_RE.finditer(html):
+        s_raw, e_raw = m.group(1), m.group(2)
+        fname = f"{s_raw}_{e_raw}.zip"
+        if fname in seen:
+            continue
+        try:
+            sd = dt.date(int(s_raw[:4]), int(s_raw[4:6]), int(s_raw[6:8]))
+            ed = dt.date(int(e_raw[:4]), int(e_raw[4:6]), int(e_raw[6:8]))
+            if ed >= sd:
+                seen[fname] = (sd, ed, fname)
+        except ValueError:
+            continue
+    return sorted(seen.values(), key=lambda x: (x[0], x[1]))
+
+
+def select_ztm_archives_for_today(
+    catalog: list[tuple[dt.date, dt.date, str]],
+    today: dt.date,
+) -> tuple[str | None, str | None, dt.date | None]:
+    """
+    Определяет, нужен ли один или два ZTM-архива на дату сборки [today]:
+    - Если `start_date` самого свежего архива позже `today` (переходные дни: новый архив
+      выложен за 1–3 дня до вступления в силу), возвращает `(current_zip, next_zip, next_start_date)`
+      для бесшовной склейки в полночь.
+    - Иначе возвращает `(latest_zip, None, None)`.
+    """
+    if not catalog:
+        return None, None, None
+    ordered = sorted(catalog, key=lambda x: (x[0], x[1]))
+    latest_start, _latest_end, latest_name = ordered[-1]
+    if latest_start <= today:
+        return latest_name, None, None
+
+    # Ищем действующий архив, покрывающий сегодняшний день (start <= today <= end)
+    covering = [item for item in ordered if item[0] <= today <= item[1]]
+    if covering:
+        cur_name = covering[-1][2]
+        return cur_name, latest_name, latest_start
+
+    # Fallback: последний архив, начавшийся не позже today
+    earlier = [item for item in ordered if item[0] <= today]
+    if earlier:
+        cur_name = earlier[-1][2]
+        return cur_name, latest_name, latest_start
+
+    return latest_name, None, None
 
 
 def download_gtfs_zip_conditional(
@@ -473,9 +541,16 @@ def get_warsaw_today() -> dt.date:
     return (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)).date()
 
 
-def build_service_masks_64(zf: zipfile.ZipFile, today: dt.date) -> dict[str, int]:
+def build_service_masks_64(
+    zf: zipfile.ZipFile,
+    today: dt.date,
+    min_date: dt.date | None = None,
+    max_date: dt.date | None = None,
+) -> dict[str, int]:
     """
     Вычисляет 64-битную маску активности каждого service_id на дни [today .. today + 63].
+    Опциональные [min_date] и [max_date] обрезают календарь (calendar.txt и calendar_dates.txt)
+    для бесшовной склейки текущего (`cur_`) и будущего (`next_`) расписаний в переходные дни.
     Возвращает только service_id, у которых есть хотя бы 1 активный день в окне [0..60].
     """
     masks: dict[str, int] = defaultdict(int)
@@ -483,6 +558,8 @@ def build_service_masks_64(zf: zipfile.ZipFile, today: dt.date) -> dict[str, int
     window_ints = [int(d.strftime("%Y%m%d")) for d in window_dates]
     window_weekdays = [d.weekday() for d in window_dates]  # 0=Mon..6=Sun
     date_to_offset = {window_ints[i]: i for i in range(64)}
+    min_int = int(min_date.strftime("%Y%m%d")) if min_date is not None else None
+    max_int = int(max_date.strftime("%Y%m%d")) if max_date is not None else None
 
     day_cols = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
     for r in read_zip_csv(zf, "calendar.txt"):
@@ -494,7 +571,11 @@ def build_service_masks_64(zf: zipfile.ZipFile, today: dt.date) -> dict[str, int
             ed = int(r["end_date"])
         except (KeyError, ValueError):
             continue
-        if ed < window_ints[0] or sd > window_ints[63]:
+        if min_int is not None:
+            sd = max(sd, min_int)
+        if max_int is not None:
+            ed = min(ed, max_int)
+        if ed < sd or ed < window_ints[0] or sd > window_ints[63]:
             continue
         wd_flags = [r.get(col) == "1" for col in day_cols]
         m = masks[sid]
@@ -512,6 +593,10 @@ def build_service_masks_64(zf: zipfile.ZipFile, today: dt.date) -> dict[str, int
             d_int = int(r["date"])
             ex_type = int(r["exception_type"])
         except (KeyError, ValueError):
+            continue
+        if min_int is not None and d_int < min_int:
+            continue
+        if max_int is not None and d_int > max_int:
             continue
         off = date_to_offset.get(d_int)
         if off is None:
@@ -568,10 +653,14 @@ def parse_ztm_feed(
     trips: list[TripRec],
     shapes: dict[str, list[tuple[int, float, float]]],
     raw_transfers: list[tuple[str, str, int]],
+    id_prefix: str = "",
+    min_date: dt.date | None = None,
+    max_date: dt.date | None = None,
 ) -> set[str]:
     ztm_route_short_names: set[str] = set()
     with zipfile.ZipFile(zip_path, "r") as zf:
-        service_masks = build_service_masks_64(zf, today)
+        raw_service_masks = build_service_masks_64(zf, today, min_date=min_date, max_date=max_date)
+        service_masks = {f"{id_prefix}{sid}": m for sid, m in raw_service_masks.items()}
 
         for r in read_zip_csv(zf, "routes.txt"):
             rid = r.get("route_id", "")
@@ -614,7 +703,7 @@ def parse_ztm_feed(
         for r in read_zip_csv(zf, "trips.txt"):
             tid = r.get("trip_id", "")
             rid = r.get("route_id", "")
-            sid = r.get("service_id", "")
+            sid = f"{id_prefix}{r.get('service_id', '')}"
             if tid and rid in routes and sid in service_masks:
                 raw_trips[tid] = r
 
@@ -649,17 +738,19 @@ def parse_ztm_feed(
             if not sts or len(sts) < 2:
                 continue
             sts.sort(key=lambda x: x[0])
-            shid = t.get("shape_id", "")
-            if shid:
-                used_shape_ids.add(shid)
+            raw_shid = t.get("shape_id", "")
+            prefixed_shid = f"{id_prefix}{raw_shid}" if raw_shid else ""
+            if raw_shid:
+                used_shape_ids.add(raw_shid)
             last_stop_name = stops[sts[-1][1]].stop_name
+            prefixed_sid = f"{id_prefix}{t['service_id']}"
             trips.append(TripRec(
-                trip_id=tid,
+                trip_id=f"{id_prefix}{tid}",
                 route_id=t["route_id"],
-                service_mask=service_masks[t["service_id"]],
+                service_mask=service_masks[prefixed_sid],
                 headsign=(t.get("trip_headsign") or last_stop_name).strip(),
                 direction_id=int(t.get("direction_id") or 0),
-                shape_id=shid,
+                shape_id=prefixed_shid,
                 wheelchair=int(t.get("wheelchair_accessible") or 0),
                 stop_times=sts,
             ))
@@ -676,7 +767,7 @@ def parse_ztm_feed(
                     continue
             for shid, pts in tmp_shapes.items():
                 pts.sort(key=lambda x: x[0])
-                shapes[shid] = simplify_shape_dp(pts, SHAPE_SIMPLIFY_METERS)
+                shapes[f"{id_prefix}{shid}"] = simplify_shape_dp(pts, SHAPE_SIMPLIFY_METERS)
 
         for r in read_zip_csv(zf, "transfers.txt"):
             f_id = r.get("from_stop_id", "")
@@ -1064,6 +1155,8 @@ def build_hybrid_artifacts(
     ztm_last_modified: str | None = None,
     feed_version: str | None = None,
     pedestrian_graph_path: Path | None = None,
+    next_ztm_zip_path: Path | None = None,
+    transition_date: dt.date | None = None,
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     today = get_warsaw_today()
@@ -1075,7 +1168,37 @@ def build_hybrid_artifacts(
     shapes: dict[str, list[tuple[int, float, float]]] = {}
     raw_transfers: list[tuple[str, str, int]] = []
 
-    ztm_short_names = parse_ztm_feed(zip_path, today, stops, routes, trips, shapes, raw_transfers)
+    if next_ztm_zip_path is not None and next_ztm_zip_path.exists() and transition_date is not None:
+        cutoff_date = transition_date - dt.timedelta(days=1)
+        print(
+            f"Transition-day ZTM merge: current ({zip_path.name}, <= {cutoff_date.isoformat()}) "
+            f"+ next ({next_ztm_zip_path.name}, >= {transition_date.isoformat()})..."
+        )
+        cur_names = parse_ztm_feed(
+            zip_path,
+            today,
+            stops,
+            routes,
+            trips,
+            shapes,
+            raw_transfers,
+            id_prefix="cur_",
+            max_date=cutoff_date,
+        )
+        next_names = parse_ztm_feed(
+            next_ztm_zip_path,
+            today,
+            stops,
+            routes,
+            trips,
+            shapes,
+            raw_transfers,
+            id_prefix="next_",
+            min_date=transition_date,
+        )
+        ztm_short_names = cur_names | next_names
+    else:
+        ztm_short_names = parse_ztm_feed(zip_path, today, stops, routes, trips, shapes, raw_transfers)
     ztm_trips_count = len(trips)
 
     rail_stops_count = 0
@@ -1694,6 +1817,70 @@ def run_self_test() -> None:
         poly = conn.execute("SELECT polyline FROM shapes_ui WHERE shape_id='SH1'").fetchone()[0]
         assert len(poly) > 0
         conn.close()
+
+        # Check transition-day catalog selection and seamless cur_/next_ merge
+        sample_html = (
+            '<a href="getGTFSFile?file=20261115_20261130.zip">20261115_20261130.zip</a>'
+            '<a href="getGTFSFile?file=20261201_20261218.zip">20261201_20261218.zip</a>'
+        )
+        cat = parse_ztm_archive_catalog_html(sample_html)
+        cur_f, next_f, trans_d = select_ztm_archives_for_today(cat, dt.date(2026, 11, 30))
+        assert cur_f == "20261115_20261130.zip" and next_f == "20261201_20261218.zip" and trans_d == dt.date(2026, 12, 1)
+        cur_f2, next_f2, trans_d2 = select_ztm_archives_for_today(cat, dt.date(2026, 12, 1))
+        assert cur_f2 == "20261201_20261218.zip" and next_f2 is None and trans_d2 is None
+
+        # Merge two synthetic archives across tomorrow's midnight (day 0 = cur_, day 1+ = next_)
+        transition_day = today + dt.timedelta(days=1)
+        next_start_s = transition_day.strftime("%Y%m%d")
+        next_end_s = (transition_day + dt.timedelta(days=15)).strftime("%Y%m%d")
+        ztm_next_zip = tmp_path / "ztm_next.zip"
+        with zipfile.ZipFile(ztm_next_zip, "w") as zf:
+            zf.writestr("routes.txt", "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n10,ztm,10,Debiec - Blazejewa,0,0066CC\n")
+            zf.writestr(
+                "stops.txt",
+                "stop_id,stop_code,stop_name,stop_lat,stop_lon,zone_id,platform_code\n"
+                "S1,RKAP01,Rondo Kaponiera,52.4077,16.9122,A,1\n"
+                "S2,MOST01,Most Teatralny,52.4117,16.9127,A,1\n",
+            )
+            zf.writestr(
+                "calendar.txt",
+                f"service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n"
+                f"SVC1,1,1,1,1,1,1,1,{next_start_s},{next_end_s}\n",
+            )
+            zf.writestr(
+                "trips.txt",
+                "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n"
+                "10,SVC1,T_EARLY,Blazejewa,0,SH1\n",
+            )
+            zf.writestr(
+                "stop_times.txt",
+                "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
+                "T_EARLY,08:05:00,08:05:00,S1,1\n"
+                "T_EARLY,08:09:00,08:09:00,S2,2\n",
+            )
+            zf.writestr(
+                "shapes.txt",
+                "shape_id,shape_pt_lat,shape_pt_lon,shape_pt_sequence\n"
+                "SH1,52.4077,16.9122,1\n"
+                "SH1,52.4117,16.9127,2\n",
+            )
+        merged_dir = tmp_path / "merged_out"
+        merged_meta = build_hybrid_artifacts(
+            ztm_zip,
+            merged_dir,
+            next_ztm_zip_path=ztm_next_zip,
+            transition_date=transition_day,
+        )
+        assert merged_meta["trips_count"] == 3, f"Expected 2 cur_ + 1 next_ trips, got {merged_meta['trips_count']}"
+        raw_m = (merged_dir / "raptor_engine.bin").read_bytes()
+        _, _, _, _, _, _, m_trips, _, _, _, _, m_off_t, _, _, m_off_rt, _ = struct.unpack_from("<4sIiI12i", raw_m, 0)
+        m_masks = struct.unpack_from(f"<{m_trips}Q", raw_m, m_off_t)
+        # cur_ trips must be active ONLY on day 0 (mask == 1), next_ trip ONLY on day >= 1 ((mask & 1) == 0)
+        assert sorted(m & 1 for m in m_masks) == [0, 1, 1], f"Unexpected day-0 masks: {m_masks}"
+        assert all((m & ~1) == 0 for m in m_masks if (m & 1) == 1), f"cur_ trip leaked past transition date: {m_masks}"
+        m_rt_hashes = set(struct.unpack_from(f"<{m_trips}q", raw_m, m_off_rt))
+        assert fnv1a_64_signed("cur_T_EARLY") in m_rt_hashes
+        assert fnv1a_64_signed("next_T_EARLY") in m_rt_hashes
         print("Self-test PASSED successfully!")
 
 
@@ -1743,36 +1930,64 @@ def main() -> None:
 
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = args.zip
+        next_ztm_zip_path: Path | None = None
+        transition_date: dt.date | None = None
         ztm_etag: str | None = None
         ztm_last_modified: str | None = None
+        archive_label: str | None = None
 
         if zip_path is None:
-            if can_skip_unchanged and (existing_etag or existing_last_modified):
-                head_etag, head_last_mod = fetch_remote_headers(ZTM_GTFS_URL)
-                if (head_etag and existing_etag and head_etag == existing_etag) or (
-                    head_last_mod and existing_last_modified and head_last_mod == existing_last_modified
-                ):
-                    print(f"ZTM GTFS headers unchanged (ETag={head_etag}). Skipping rebuild.")
-                    write_job_summary(summary_path, check_time_utc, existing_feed_version, existing_zip_sha256 or "n/a", "Без изменений", False)
+            today_warsaw = get_warsaw_today()
+            catalog = fetch_ztm_archive_catalog()
+            cur_name, next_name, trans_date = select_ztm_archives_for_today(catalog, today_warsaw)
+
+            if cur_name and next_name and trans_date is not None:
+                # Переходный день: скачиваем текущий действующий архив + будущий архив и склеиваем бесшовно
+                cur_url = f"{ZTM_GTFS_URL}?file={cur_name}"
+                next_url = f"{ZTM_GTFS_URL}?file={next_name}"
+                zip_path = Path(tmp) / cur_name
+                next_ztm_zip_path = Path(tmp) / next_name
+                transition_date = trans_date
+                print(f"Transition period detected (today={today_warsaw}, next starts {trans_date}).")
+                print(f"Downloading current ZTM GTFS: {cur_url}...")
+                download_gtfs_zip(cur_url, zip_path)
+                print(f"Downloading upcoming ZTM GTFS: {next_url}...")
+                ztm_etag, ztm_last_modified = download_gtfs_zip(next_url, next_ztm_zip_path)
+                archive_label = f"{cur_name}+{next_name}"
+            else:
+                if can_skip_unchanged and (existing_etag or existing_last_modified):
+                    head_etag, head_last_mod = fetch_remote_headers(ZTM_GTFS_URL)
+                    if (head_etag and existing_etag and head_etag == existing_etag) or (
+                        head_last_mod and existing_last_modified and head_last_mod == existing_last_modified
+                    ):
+                        print(f"ZTM GTFS headers unchanged (ETag={head_etag}). Skipping rebuild.")
+                        write_job_summary(summary_path, check_time_utc, existing_feed_version, existing_zip_sha256 or "n/a", "Без изменений", False)
+                        write_github_output(gh_output_path, {"updated": "false", "feed_version": existing_feed_version, "ztm_zip_sha256": existing_zip_sha256 or ""})
+                        return
+
+                zip_path = Path(tmp) / "ztm_poznan_gtfs.zip"
+                print(f"Downloading ZTM Poznań GTFS from {ZTM_GTFS_URL}...")
+                not_modified, ztm_etag, ztm_last_modified = download_gtfs_zip_conditional(
+                    ZTM_GTFS_URL,
+                    zip_path,
+                    existing_etag=existing_etag if can_skip_unchanged else None,
+                    existing_last_modified=existing_last_modified if can_skip_unchanged else None,
+                )
+                if not_modified and can_skip_unchanged:
+                    print("ZTM server returned 304 Not Modified. Skipping rebuild.")
+                    write_job_summary(summary_path, check_time_utc, existing_feed_version, existing_zip_sha256 or "n/a", "Без изменений (304)", False)
                     write_github_output(gh_output_path, {"updated": "false", "feed_version": existing_feed_version, "ztm_zip_sha256": existing_zip_sha256 or ""})
                     return
 
-            zip_path = Path(tmp) / "ztm_poznan_gtfs.zip"
-            print(f"Downloading ZTM Poznań GTFS from {ZTM_GTFS_URL}...")
-            not_modified, ztm_etag, ztm_last_modified = download_gtfs_zip_conditional(
-                ZTM_GTFS_URL,
-                zip_path,
-                existing_etag=existing_etag if can_skip_unchanged else None,
-                existing_last_modified=existing_last_modified if can_skip_unchanged else None,
-            )
-            if not_modified and can_skip_unchanged:
-                print("ZTM server returned 304 Not Modified. Skipping rebuild.")
-                write_job_summary(summary_path, check_time_utc, existing_feed_version, existing_zip_sha256 or "n/a", "Без изменений (304)", False)
-                write_github_output(gh_output_path, {"updated": "false", "feed_version": existing_feed_version, "ztm_zip_sha256": existing_zip_sha256 or ""})
-                return
-
-        ztm_zip_sha256 = sha256_file(zip_path)
-        feed_version = extract_feed_version(zip_path)
+        if next_ztm_zip_path is not None:
+            combined_hash = hashlib.sha256(
+                f"{sha256_file(zip_path)}+{sha256_file(next_ztm_zip_path)}".encode("utf-8")
+            ).hexdigest()
+            ztm_zip_sha256 = combined_hash
+            feed_version = archive_label or f"{extract_feed_version(zip_path)}+{extract_feed_version(next_ztm_zip_path)}"
+        else:
+            ztm_zip_sha256 = sha256_file(zip_path)
+            feed_version = extract_feed_version(zip_path)
 
         if can_skip_unchanged and existing_zip_sha256 and existing_zip_sha256.lower() == ztm_zip_sha256.lower():
             print(f"ZTM GTFS unchanged (sha256={ztm_zip_sha256}). Skipping rebuild.")
@@ -1799,6 +2014,8 @@ def main() -> None:
             ztm_last_modified=ztm_last_modified,
             feed_version=feed_version,
             pedestrian_graph_path=args.pedestrian_graph,
+            next_ztm_zip_path=next_ztm_zip_path,
+            transition_date=transition_date,
         )
         status_label = "Обновлено (принудительно)" if args.force_rebuild else "Обновлено"
         write_job_summary(summary_path, check_time_utc, feed_version, ztm_zip_sha256, status_label, args.force_rebuild, metadata=meta)

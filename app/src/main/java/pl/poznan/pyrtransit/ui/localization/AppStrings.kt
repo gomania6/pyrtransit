@@ -86,7 +86,16 @@ data class AppExtendedStrings(
     val ztmAlertOpenWebsite: String,
     val ztmAlertTapLineHint: String,
     val recentLinesTitle: String,
-    val mapPickerStopBadge: String
+    val mapPickerStopBadge: String,
+    val coordinatesFieldLabel: String = "Координаты (широта, долгота)",
+    val coordinatesFieldHint: String = "52.406374, 16.925168 или ссылка Google Maps",
+    val placeNameFieldLabel: String = "Название метки (например: Дом, Склад, Вход Б)",
+    val pasteFromClipboardAction: String = "Вставить из буфера",
+    val invalidCoordinatesError: String = "Неверный формат координат (широта -90..90, долгота -180..180)",
+    val saveCoordinatesAction: String = "Сохранить метку",
+    val addSavedPlaceTitle: String = "Новая метка",
+    val editSavedPlaceTitle: String = "Редактировать метку",
+    val deleteSavedPlaceAction: String = "Удалить"
 )
 
 data class AppStrings(
@@ -431,6 +440,15 @@ data class AppStrings(
     val ztmAlertTapLineHint: String get() = ext.ztmAlertTapLineHint
     val recentLinesTitle: String get() = ext.recentLinesTitle
     val mapPickerStopBadge: String get() = ext.mapPickerStopBadge
+    val coordinatesFieldLabel: String get() = ext.coordinatesFieldLabel
+    val coordinatesFieldHint: String get() = ext.coordinatesFieldHint
+    val placeNameFieldLabel: String get() = ext.placeNameFieldLabel
+    val pasteFromClipboardAction: String get() = ext.pasteFromClipboardAction
+    val invalidCoordinatesError: String get() = ext.invalidCoordinatesError
+    val saveCoordinatesAction: String get() = ext.saveCoordinatesAction
+    val addSavedPlaceTitle: String get() = ext.addSavedPlaceTitle
+    val editSavedPlaceTitle: String get() = ext.editSavedPlaceTitle
+    val deleteSavedPlaceAction: String get() = ext.deleteSavedPlaceAction
 
     fun languageName(language: AppLanguage): String = when (language) {
         AppLanguage.SYSTEM -> languageSystemDefault
@@ -1157,7 +1175,16 @@ private val UkrainianStrings = AppStrings(
         ztmAlertOpenWebsite = "Відкрити на ztm.poznan.pl",
         ztmAlertTapLineHint = "Натисніть на номер лінії, щоб відкрити розклад",
         recentLinesTitle = "Нещодавні",
-        mapPickerStopBadge = "Зупинка"
+        mapPickerStopBadge = "Зупинка",
+        coordinatesFieldLabel = "Координати (широта, довгота)",
+        coordinatesFieldHint = "52.406374, 16.925168 або посилання Google Maps",
+        placeNameFieldLabel = "Назва мітки (напр.: Дім, Склад, Вхід Б)",
+        pasteFromClipboardAction = "Вставити з буфера",
+        invalidCoordinatesError = "Невірний формат координат (широта -90..90, довгота -180..180)",
+        saveCoordinatesAction = "Зберегти мітку",
+        addSavedPlaceTitle = "Нова мітка",
+        editSavedPlaceTitle = "Редагувати мітку",
+        deleteSavedPlaceAction = "Видалити"
     )
 )
 
@@ -1496,7 +1523,16 @@ private val PolishStrings = AppStrings(
         ztmAlertOpenWebsite = "Otwórz na ztm.poznan.pl",
         ztmAlertTapLineHint = "Dotknij numeru linii, aby otworzyć rozkład",
         recentLinesTitle = "Ostatnie",
-        mapPickerStopBadge = "Przystanek"
+        mapPickerStopBadge = "Przystanek",
+        coordinatesFieldLabel = "Współrzędne (szer., dług.)",
+        coordinatesFieldHint = "52.406374, 16.925168 lub link Google Maps",
+        placeNameFieldLabel = "Nazwa miejsca (np. Dom, Magazyn, Wejście B)",
+        pasteFromClipboardAction = "Wklej ze schowka",
+        invalidCoordinatesError = "Nieprawidłowe współrzędne (szer. -90..90, dług. -180..180)",
+        saveCoordinatesAction = "Zapisz miejsce",
+        addSavedPlaceTitle = "Nowe miejsce",
+        editSavedPlaceTitle = "Edytuj miejsce",
+        deleteSavedPlaceAction = "Usuń"
     )
 )
 
@@ -1828,7 +1864,16 @@ private val EnglishStrings = AppStrings(
         ztmAlertOpenWebsite = "Open on ztm.poznan.pl",
         ztmAlertTapLineHint = "Tap a line number to open its timetable",
         recentLinesTitle = "Recent",
-        mapPickerStopBadge = "Stop"
+        mapPickerStopBadge = "Stop",
+        coordinatesFieldLabel = "Coordinates (lat, lon)",
+        coordinatesFieldHint = "52.406374, 16.925168 or Google Maps link",
+        placeNameFieldLabel = "Place label (e.g. Home, Warehouse, Gate B)",
+        pasteFromClipboardAction = "Paste from clipboard",
+        invalidCoordinatesError = "Invalid coordinates (lat -90..90, lon -180..180)",
+        saveCoordinatesAction = "Save place",
+        addSavedPlaceTitle = "New saved place",
+        editSavedPlaceTitle = "Edit saved place",
+        deleteSavedPlaceAction = "Delete"
     )
 )
 
@@ -2160,6 +2205,15 @@ private val GermanStrings = AppStrings(
         ztmAlertOpenWebsite = "Auf ztm.poznan.pl öffnen",
         ztmAlertTapLineHint = "Liniennummer antippen, um den Fahrplan zu öffnen",
         recentLinesTitle = "Zuletzt",
-        mapPickerStopBadge = "Haltestelle"
+        mapPickerStopBadge = "Haltestelle",
+        coordinatesFieldLabel = "Koordinaten (Breite, Länge)",
+        coordinatesFieldHint = "52.406374, 16.925168 oder Google-Maps-Link",
+        placeNameFieldLabel = "Bezeichnung (z. B. Zuhause, Lager, Eingang B)",
+        pasteFromClipboardAction = "Aus Zwischenablage einfügen",
+        invalidCoordinatesError = "Ungültige Koordinaten (Breite -90..90, Länge -180..180)",
+        saveCoordinatesAction = "Ort speichern",
+        addSavedPlaceTitle = "Neuer gespeicherter Ort",
+        editSavedPlaceTitle = "Ort bearbeiten",
+        deleteSavedPlaceAction = "Löschen"
     )
 )

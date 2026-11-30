@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.domain.model.CatchabilityInfo
 import pl.poznan.pyrtransit.domain.model.CatchabilityStatus
@@ -19,10 +20,11 @@ import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
  */
 object RealTimeTransferValidator {
 
-    private const val MIN_SAME_STOP_TRANSFER_SEC = 60
-    private const val BEST_MIN_TRANSFER_SEC = 3 * 60
-    private const val TRANSFER_SAFETY_BUFFER_SEC = 60
-    const val DEFAULT_MAX_TRANSFER_WAIT_SEC = 60 * 60
+    private const val MIN_SAME_STOP_TRANSFER_SEC = RoutingConfig.MIN_SAME_STOP_TRANSFER_SEC
+    private const val BEST_MIN_TRANSFER_SEC = RoutingConfig.MIN_TRANSFER_BUFFER_SEC
+    private const val TRANSFER_SAFETY_BUFFER_SEC = RoutingConfig.TRANSFER_SAFETY_BUFFER_SEC
+    const val DEFAULT_MAX_TRANSFER_WAIT_SEC = RoutingConfig.NIGHT_MAX_TRANSFER_WAIT_SEC
+    const val RT_DELAY_GRACE_SEC = RoutingConfig.RT_DELAY_GRACE_SEC
 
     data class TransferCheck(
         val isValid: Boolean,

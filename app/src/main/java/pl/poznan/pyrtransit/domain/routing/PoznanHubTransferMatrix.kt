@@ -1,7 +1,9 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * Матрица реального времени пересадок на крупнейших транспортных узлах Познани
@@ -12,9 +14,9 @@ import kotlin.math.ceil
  */
 object PoznanHubTransferMatrix {
 
-    const val STOP_CLUSTER_RADIUS_METERS = 350.0
-    const val RAIL_LINK_RADIUS_METERS = 350.0
-    const val RAIL_ENDPOINT_CLUSTER_RADIUS_METERS = 700.0
+    const val STOP_CLUSTER_RADIUS_METERS = RoutingConfig.STOP_CLUSTER_RADIUS_METERS
+    const val RAIL_LINK_RADIUS_METERS = RoutingConfig.STOP_CLUSTER_RADIUS_METERS
+    const val RAIL_ENDPOINT_CLUSTER_RADIUS_METERS = RoutingConfig.RAIL_ENDPOINT_CLUSTER_RADIUS_METERS
 
     private val RAIL_STATION_NAMES = setOf(
         "poznan glowny",
@@ -170,7 +172,7 @@ object PoznanHubTransferMatrix {
             baseWalkSeconds
         } else {
             val d = if (distanceMeters > 0) distanceMeters.toDouble() else GeoUtils.haversineMeters(fromLat, fromLon, toLat, toLon)
-            ceil(d / 1.25).toInt().coerceAtLeast(15)
+            ceil(d / RoutingConfig.WALK_SPEED_MPS).toInt().coerceAtLeast(15)
         }
         val hubMin = minTransferSeconds(
             fromStopId = fromStopId,
@@ -180,8 +182,12 @@ object PoznanHubTransferMatrix {
             distanceMeters = distanceMeters,
             fromRouteType = fromRouteType,
             toRouteType = toRouteType
-        )
-        return if (hubMin != null) maxOf(rawWalk, hubMin) else rawWalk
+        )?.let { (it * RoutingConfig.HUB_TRANSFER_MULTIPLIER).roundToInt() }
+        return if (hubMin != null) {
+            maxOf(rawWalk, (hubMin * RoutingConfig.HUB_TRANSFER_MULTIPLIER).roundToInt())
+        } else {
+            rawWalk
+        }
     }
 
     private fun isGorczynPair(fromNorm: String, toNorm: String): Boolean {

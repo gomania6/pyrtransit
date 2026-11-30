@@ -156,6 +156,7 @@ class PreferencesRepository(private val context: Context) {
         val WORK_STOP_ID = stringPreferencesKey("work_stop_id")
         val WORK_STOP_NAME = stringPreferencesKey("work_stop_name")
         val WORK_PLACE_JSON = stringPreferencesKey("work_place_json")
+        val CUSTOM_SAVED_PLACES_JSON = stringPreferencesKey("custom_saved_places_json")
 
         val FAVORITE_STOP_IDS = stringSetPreferencesKey("favorite_stop_ids")
 
@@ -815,6 +816,38 @@ class PreferencesRepository(private val context: Context) {
                     prefs[Keys.WORK_STOP_NAME] = place.title
                 }
             }
+        }
+    }
+
+    val customSavedPlaces: Flow<List<SavedPlace>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.CUSTOM_SAVED_PLACES_JSON] ?: return@map emptyList()
+        runCatching { json.decodeFromString<List<SavedPlace>>(raw) }.getOrDefault(emptyList())
+    }
+
+    suspend fun saveCustomPlace(place: SavedPlace, previousTitle: String? = null) {
+        val cleanTitle = place.title.trim()
+        if (cleanTitle.isEmpty()) return
+        val normalized = place.copy(title = cleanTitle)
+        context.dataStore.edit { prefs ->
+            val existing = prefs[Keys.CUSTOM_SAVED_PLACES_JSON]
+                ?.let { runCatching { json.decodeFromString<List<SavedPlace>>(it) }.getOrDefault(emptyList()) }
+                ?: emptyList()
+            val updated = existing
+                .filterNot {
+                    it.title.equals(cleanTitle, ignoreCase = true) ||
+                        (previousTitle != null && it.title.equals(previousTitle.trim(), ignoreCase = true))
+                } + normalized
+            prefs[Keys.CUSTOM_SAVED_PLACES_JSON] = json.encodeToString(updated.takeLast(24))
+        }
+    }
+
+    suspend fun deleteCustomPlace(title: String) {
+        context.dataStore.edit { prefs ->
+            val existing = prefs[Keys.CUSTOM_SAVED_PLACES_JSON]
+                ?.let { runCatching { json.decodeFromString<List<SavedPlace>>(it) }.getOrDefault(emptyList()) }
+                ?: emptyList()
+            val updated = existing.filterNot { it.title.equals(title.trim(), ignoreCase = true) }
+            prefs[Keys.CUSTOM_SAVED_PLACES_JSON] = json.encodeToString(updated)
         }
     }
 

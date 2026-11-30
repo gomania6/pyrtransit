@@ -115,7 +115,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import org.koin.androidx.compose.koinViewModel
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.data.location.GpsReadiness
@@ -174,15 +177,24 @@ fun RouteResultsScreen(
         }
     }
 
-    // Автоматическое обновление текущего времени каждые 15 секунд во время просмотра маршрутов
+    // Автоматическое обновление текущего времени строго на активном жизненном цикле (STARTED)
+    // с выравниванием тика корутины по границе системных часов (5 сек)
+    val lifecycleOwner = LocalLifecycleOwner.current
     var liveNowSec by remember {
         mutableIntStateOf(LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay())
     }
     LaunchedEffect(Unit) {
         viewModel.searchActiveRequest()
-        while (true) {
-            delay(15_000L)
-            liveNowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+    }
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val warsaw = ZoneId.of("Europe/Warsaw")
+            while (true) {
+                liveNowSec = LocalTime.now(warsaw).toSecondOfDay()
+                val nowMs = System.currentTimeMillis()
+                val msToNextBoundary = 5_000L - (nowMs % 5_000L)
+                delay(msToNextBoundary.coerceAtLeast(250L))
+            }
         }
     }
 
@@ -789,10 +801,27 @@ private fun MinimalJourneyCard(
     }
     val isDeparted = depStatus is DepartureStatus.Departed
     val isApproaching = depStatus is DepartureStatus.Approaching
-    val deltaMins = when (depStatus) {
+    val rawDeltaMins = when (depStatus) {
         is DepartureStatus.Upcoming -> depStatus.minutesUntilDeparture
         DepartureStatus.Approaching -> 0
         is DepartureStatus.Departed -> depStatus.minutesAgo
+    }
+    val currentLiveDelay = resolvedDep?.liveDelaySec ?: 0
+    val stableState = remember(journey.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val deltaMins = if (depStatus is DepartureStatus.Upcoming) {
+        val prev = stableState.value
+        val stabilized = DepartureStatusResolver.stabilizeCountdownMinutes(
+            previousShownMinutes = prev?.first,
+            rawRemainingSec = (predictedDepSec - referenceNowSec).coerceAtLeast(0),
+            previousDelaySec = prev?.second,
+            currentDelaySec = currentLiveDelay
+        )
+        if (prev == null || prev.first != stabilized || prev.second != currentLiveDelay) {
+            stableState.value = stabilized to currentLiveDelay
+        }
+        stabilized
+    } else {
+        rawDeltaMins
     }
     val isOverHour = !isApproaching && deltaMins > 60
     val hasRealtime = resolvedDep?.hasRealtimeSignal ?: (!journey.isFutureDay && journey.transitLegs.any { leg ->

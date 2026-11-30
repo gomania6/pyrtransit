@@ -118,6 +118,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import org.koin.androidx.compose.koinViewModel
 import org.maplibre.android.camera.CameraPosition
@@ -377,13 +378,19 @@ fun RouteDetailsScreen(
             TripTrackingService.start(context)
         }
     }
+    val lifecycleOwner = LocalLifecycleOwner.current
     var nowSec by remember {
         mutableIntStateOf(LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay())
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(15_000L)
-            nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            val warsaw = ZoneId.of("Europe/Warsaw")
+            while (true) {
+                nowSec = LocalTime.now(warsaw).toSecondOfDay()
+                val nowMs = System.currentTimeMillis()
+                val msToNextBoundary = 5_000L - (nowMs % 5_000L)
+                delay(msToNextBoundary.coerceAtLeast(250L))
+            }
         }
     }
 
@@ -762,11 +769,16 @@ private fun VehicleInfoPopupCard(
 ) {
     // Живой таймер "сколько минут и секунд назад" обновляется каждую секунду
     // и мгновенно сбрасывается в 0 сек при обновлении popup.lastUpdatedEpochMs
+    val lifecycleOwner = LocalLifecycleOwner.current
     var nowMs by remember(popup.lastUpdatedEpochMs) { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(popup.lastUpdatedEpochMs) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1_000L)
+    LaunchedEffect(popup.lastUpdatedEpochMs, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val cur = System.currentTimeMillis()
+                nowMs = cur
+                val msToNextSec = 1_000L - (cur % 1_000L)
+                delay(msToNextSec.coerceAtLeast(100L))
+            }
         }
     }
 
@@ -885,10 +897,25 @@ private fun JourneyHeaderSummary(
     }
     val isDeparted = depStatus is DepartureStatus.Departed
     val isApproaching = depStatus is DepartureStatus.Approaching
-    val deltaMins = when (depStatus) {
+    val rawDeltaMins = when (depStatus) {
         is DepartureStatus.Upcoming -> depStatus.minutesUntilDeparture
         DepartureStatus.Approaching -> 0
         is DepartureStatus.Departed -> depStatus.minutesAgo
+    }
+    val currentLiveDelay = resolvedDep?.liveDelaySec ?: 0
+    val stableState = remember(journey.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val deltaMins = if (depStatus is DepartureStatus.Upcoming) {
+        val prev = stableState.value
+        val stabilized = DepartureStatusResolver.stabilizeCountdownMinutes(
+            previousShownMinutes = prev?.first,
+            rawRemainingSec = (busDepSec - referenceNowSec).coerceAtLeast(0),
+            previousDelaySec = prev?.second,
+            currentDelaySec = currentLiveDelay
+        )
+        stableState.value = stabilized to currentLiveDelay
+        stabilized
+    } else {
+        rawDeltaMins
     }
     val isOverHour = !isApproaching && deltaMins > 60
     val isDelayed = (resolvedDep?.isDelayed == true) || (!journey.isFutureDay && journey.transitLegs.any { leg ->
@@ -2842,55 +2869,17 @@ private fun renderRouteOverlay(
         )
     }
 
-    // 5. Живые маркеры транспорта (автобусы и трамваи) — СТРОГО по 1 конкретному транспорту на сегмент:
-    // 1) Точное совпадение по trip_id;
-    // 2) Совпадение по core trip_id (после `_`, на случай отличия префикса service_id);
-    // 3) Если рейс едет сейчас / в ближайшие 25 мин — ОДИН ближайший транспорт этой линии,
-    //    идущий в том же направлении (проверка азимута ±100°) в радиусе 2 км от остановки посадки.
-    val nowSecOfDay = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+    // 5. Живые маркеры транспорта (автобусы и трамваи) — СТРОГО по точному совпадению gtfsTripId:
+    // Никакого fallback по route_short_name: если по trip_id позиции нет, или вагон едет во встречном
+    // направлении / уже проехал остановку посадки пользователя, чужой маркер на карте не рисуем.
     val matchedPairs = ArrayList<Pair<LiveVehicle, Pair<Int, JourneyLeg.TransitLeg>>>()
     val usedVehicleIds = HashSet<String>()
     if (!journey.isFutureDay) journey.transitLegs.forEachIndexed { idx, leg ->
-        val legCore = leg.tripId.substringAfter('_', "")
-        val matched = liveVehicles.firstOrNull { it.tripId == leg.tripId && it.vehicleId !in usedVehicleIds }
-            ?: (if (legCore.isNotEmpty()) {
-                liveVehicles.firstOrNull {
-                    it.vehicleId !in usedVehicleIds &&
-                        it.tripId?.substringAfter('_', "") == legCore
-                }
-            } else {
-                null
-            })
-            ?: run {
-                val depDeltaSec = (leg.boardingStop.effectiveTimeSec % 86_400) - nowSecOfDay
-                if (depDeltaSec !in -900..1_500) return@run null
-                val lineNorm = leg.routeShortName.trim().uppercase()
-                val nextStop = leg.stops.getOrNull(1) ?: leg.alightingStop
-                val legBearingDeg = computeBearingDegrees(
-                    leg.boardingStop.latitude, leg.boardingStop.longitude,
-                    nextStop.latitude, nextStop.longitude
-                )
-                val sameLine = liveVehicles
-                    .filter { v ->
-                        v.vehicleId !in usedVehicleIds &&
-                            (v.routeId?.trim()?.uppercase() == lineNorm ||
-                                v.label.substringBefore('/').trim().uppercase() == lineNorm)
-                    }
-                    .map { v ->
-                        val dist = GeoUtils.haversineMeters(
-                            v.latitude, v.longitude,
-                            leg.boardingStop.latitude, leg.boardingStop.longitude
-                        )
-                        val vBearing = v.bearing
-                        val aligned = vBearing == null || vBearing <= 0f ||
-                            angularDiffDegrees(vBearing.toDouble(), legBearingDeg) <= 100.0
-                        Triple(v, dist, aligned)
-                    }
-                    .filter { (_, dist, aligned) -> dist <= 2_000.0 && aligned }
-                    .minByOrNull { (_, dist, _) -> dist }
-                sameLine?.first
-            }
-
+        val matched = DepartureStatusResolver.findVehicleForRouteMap(
+            leg = leg,
+            vehicles = liveVehicles,
+            excludeVehicleIds = usedVehicleIds
+        )
         if (matched != null) {
             usedVehicleIds.add(matched.vehicleId)
             matchedPairs.add(matched to (idx to leg))

@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.domain.model.JourneyAlternativeTag
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.RoutePreference
@@ -12,19 +13,16 @@ import kotlin.math.abs
  *
  * `score = totalDurationMinutes + (walkMultiplier - 1.0) * walkMinutes + transferPenaltyMinutes * transferCount`
  *
- * Режимы оптимизации:
- * - **BEST (Оптимальный):** `walkMultiplier = 1.8`, `transferPenaltyMinutes = 5.0`
- * - **CONVENIENT (Удобный):** `walkMultiplier = 2.2`, `transferPenaltyMinutes = 10.0`
- * - **FASTEST (Быстрый):** `walkMultiplier = 1.2`, `transferPenaltyMinutes = 2.0`
+ * Все коэффициенты и пороги централизованы в [RoutingConfig].
  */
 object GeneralizedCostRanker {
 
-    const val DEFAULT_DEPARTED_CUTOFF_SEC = 5 * 60
-    const val DAY_MAX_TRANSFER_WAIT_SEC = 45 * 60
-    const val NIGHT_MAX_TRANSFER_WAIT_SEC = 60 * 60
-    private const val DIRECT_ADVANTAGE_THRESHOLD_SEC = 3 * 60
-    private const val CHAIN_DEDUP_ARRIVAL_DIFF_SEC = 3 * 60
-    private const val CHAIN_DEDUP_DEPARTURE_DIFF_SEC = 60
+    const val DEFAULT_DEPARTED_CUTOFF_SEC = RoutingConfig.DEFAULT_DEPARTED_CUTOFF_SEC
+    const val DAY_MAX_TRANSFER_WAIT_SEC = RoutingConfig.DAY_MAX_TRANSFER_WAIT_SEC
+    const val NIGHT_MAX_TRANSFER_WAIT_SEC = RoutingConfig.NIGHT_MAX_TRANSFER_WAIT_SEC
+    private const val DIRECT_ADVANTAGE_THRESHOLD_SEC = RoutingConfig.DIRECT_ADVANTAGE_THRESHOLD_SEC
+    private const val CHAIN_DEDUP_ARRIVAL_DIFF_SEC = RoutingConfig.CHAIN_DEDUP_ARRIVAL_DIFF_SEC
+    private const val CHAIN_DEDUP_DEPARTURE_DIFF_SEC = RoutingConfig.CHAIN_DEDUP_DEPARTURE_DIFF_SEC
 
     data class CostCoefficients(
         val walkMultiplier: Double,
@@ -32,14 +30,25 @@ object GeneralizedCostRanker {
     )
 
     fun coefficientsFor(preference: RoutePreference): CostCoefficients = when (preference) {
-        RoutePreference.BEST -> CostCoefficients(walkMultiplier = 1.8, transferPenaltyMinutes = 5.0)
-        RoutePreference.CONVENIENT -> CostCoefficients(walkMultiplier = 2.2, transferPenaltyMinutes = 10.0)
-        RoutePreference.FASTEST -> CostCoefficients(walkMultiplier = 1.2, transferPenaltyMinutes = 2.0)
+        RoutePreference.BEST -> CostCoefficients(
+            walkMultiplier = RoutingConfig.INITIAL_WALK_WEIGHT,
+            transferPenaltyMinutes = RoutingConfig.TRANSFER_BASE_PENALTY_SEC / 60.0
+        )
+        RoutePreference.CONVENIENT -> CostCoefficients(
+            walkMultiplier = RoutingConfig.WALK_WEIGHT_CONVENIENT,
+            transferPenaltyMinutes = RoutingConfig.TRANSFER_PENALTY_CONVENIENT_SEC / 60.0
+        )
+        RoutePreference.FASTEST -> CostCoefficients(
+            walkMultiplier = RoutingConfig.WALK_WEIGHT_FASTEST,
+            transferPenaltyMinutes = RoutingConfig.TRANSFER_PENALTY_FASTEST_SEC / 60.0
+        )
     }
 
     /**
      * Базовая формула обобщённой стоимости (в минутах):
-     * `totalDurationMinutes + (walkMultiplier - 1.0) * walkMinutes + transferPenaltyMinutes * transferCount`
+     * `inVehicleMinutes * IN_VEHICLE_WEIGHT + waitMinutes * WAITING_AT_STOP_WEIGHT + walkPenalty + transferPenalty`
+     * При стандартных весах (`IN_VEHICLE_WEIGHT = 1.0`, `WAITING_AT_STOP_WEIGHT = 1.0`) эквивалентна:
+     * `totalDurationMinutes + (walkMultiplier - 1.0) * walkMinutes + transferPenaltyMinutes * transferCount`.
      */
     fun computeGeneralizedCost(
         journey: TransitJourney,
@@ -48,14 +57,17 @@ object GeneralizedCostRanker {
         val coeff = coefficientsFor(preference)
         val totalDurationMinutes = (journey.arrivalTimeSec - journey.departureTimeSec).coerceAtLeast(0) / 60.0
         val walkMinutes = journey.legs.filterIsInstance<JourneyLeg.WalkLeg>().sumOf { it.durationSec } / 60.0
-        return totalDurationMinutes +
-            (coeff.walkMultiplier - 1.0) * walkMinutes +
-            coeff.transferPenaltyMinutes * journey.transferCount
+        val inVehicleMinutes = journey.transitLegs.sumOf { (it.endTimeSec - it.startTimeSec).coerceAtLeast(0) } / 60.0
+        val waitMinutes = (totalDurationMinutes - walkMinutes - inVehicleMinutes).coerceAtLeast(0.0)
+        val weightedTime = inVehicleMinutes * RoutingConfig.IN_VEHICLE_WEIGHT +
+            waitMinutes * RoutingConfig.WAITING_AT_STOP_WEIGHT +
+            walkMinutes * coeff.walkMultiplier
+        return weightedTime + coeff.transferPenaltyMinutes * journey.transferCount
     }
 
     /**
      * Полная оценка с учётом дополнительных пользовательских фильтров
-     * (`avoidTransfers`, `preferredLines`) и микро-подскоков.
+     * (`avoidTransfers`, `preferredLines`) и приоритета видов транспорта (поезда / трамваи).
      */
     fun score(
         journey: TransitJourney,
@@ -68,6 +80,12 @@ object GeneralizedCostRanker {
         if (settings.preferredLines.isNotEmpty()) {
             val preferredMatches = journey.transitLegs.count { settings.isLinePreferred(it.routeShortName) }
             base -= preferredMatches * 1.5
+        }
+        val transit = journey.transitLegs
+        if (transit.any { it.isRail } && RoutingConfig.RAIL_MODE_BONUS_SEC > 0) {
+            base -= RoutingConfig.RAIL_MODE_BONUS_SEC / 60.0
+        } else if (transit.isNotEmpty() && transit.all { it.isTram } && RoutingConfig.TRAM_MODE_BONUS_SEC > 0) {
+            base -= RoutingConfig.TRAM_MODE_BONUS_SEC / 60.0
         }
         return base
     }
@@ -310,6 +328,57 @@ object GeneralizedCostRanker {
             journeys.sortedBy { score(it, settings) }
         }
     }
+
+    /**
+     * Дедупликация по уникальной цепочке рейсов (`tripId` каждого транзитного сегмента):
+     * если несколько кандидатов используют один и тот же первый рейс и ту же цепочку пересадок
+     * (например, посадка на дальнюю предыдущую остановку vs ближайшую к дому), оставляет строго
+     * один вариант — с минимальным начальным пешим подходом (`initialWalkSec`), самым поздним
+     * выходом из дома (`departureTimeSec`, с учётом живых задержек) и минимальной ходьбой.
+     */
+    fun deduplicateByTripChain(journeys: List<TransitJourney>): List<TransitJourney> {
+        if (journeys.size <= 1) return journeys
+        val bestByTripChain = LinkedHashMap<String, TransitJourney>(journeys.size)
+        for (candidate in journeys) {
+            val sig = tripChainSignature(candidate)
+            val existing = bestByTripChain[sig]
+            if (existing == null || isBetterSameTripChainCandidate(candidate, existing)) {
+                bestByTripChain[sig] = candidate
+            }
+        }
+        return bestByTripChain.values.toList()
+    }
+
+    /**
+     * Сравнивает два маршрута с одинаковой цепочкой рейсов (`tripId`):
+     * приоритет 1 — минимальный начальный пеший подход (`initialWalkSec`),
+     * приоритет 2 — более поздний выход из дома (`departureTimeSec`),
+     * приоритет 3 — более раннее прибытие (`arrivalTimeSec`),
+     * приоритет 4 — меньшая суммарная пешая дистанция (`totalWalkMeters`).
+     */
+    fun isBetterSameTripChainCandidate(
+        candidate: TransitJourney,
+        existing: TransitJourney
+    ): Boolean {
+        val candInitWalk = initialWalkSec(candidate)
+        val existInitWalk = initialWalkSec(existing)
+        if (candInitWalk != existInitWalk) return candInitWalk < existInitWalk
+        if (candidate.departureTimeSec != existing.departureTimeSec) {
+            return candidate.departureTimeSec > existing.departureTimeSec
+        }
+        if (candidate.arrivalTimeSec != existing.arrivalTimeSec) {
+            return candidate.arrivalTimeSec < existing.arrivalTimeSec
+        }
+        return candidate.totalWalkMeters < existing.totalWalkMeters
+    }
+
+    fun initialWalkSec(journey: TransitJourney): Int {
+        val firstLeg = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg ?: return 0
+        return firstLeg.durationSec.coerceAtLeast(0)
+    }
+
+    fun tripChainSignature(journey: TransitJourney): String =
+        journey.transitLegs.joinToString("|") { it.tripId }
 
     fun lineChainSignature(journey: TransitJourney): String =
         journey.transitLegs.joinToString("->") { it.routeShortName.trim().uppercase() }

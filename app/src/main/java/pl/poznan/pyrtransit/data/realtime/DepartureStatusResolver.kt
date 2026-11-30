@@ -34,18 +34,122 @@ object DepartureStatusResolver {
     /** Максимальное расстояние до посадочной остановки, в пределах которого считаем, что транспорт ещё подъезжает. */
     const val MAX_APPROACH_DISTANCE_METERS = 2_500.0
 
+    /**
+     * Строгий поиск живого транспорта для сегмента маршрута по точному совпадению `gtfsTripId`
+     * (или внутреннего `idx:<tripIdx>`, разрешённого через [RaptorBinaryStore.findTripIndexByGtfsId]).
+     * Fallback-подстановка случайного ближайшего вагона с тем же `route_short_name` запрещена.
+     */
     fun findVehicleForLeg(
         leg: JourneyLeg.TransitLeg,
-        vehicles: List<LiveVehicle>
+        vehicles: List<LiveVehicle>,
+        excludeVehicleIds: Set<String> = emptySet()
     ): LiveVehicle? {
-        if (vehicles.isEmpty()) return null
-        val lookupId = TransitGraphBuilder.stripOvernightPrefix(leg.tripId)
-        vehicles.firstOrNull { it.tripId == lookupId || it.tripId == leg.tripId }?.let { return it }
-        val core = lookupId.substringAfter('_', "")
-        if (core.isNotEmpty()) {
-            vehicles.firstOrNull { it.tripId?.substringAfter('_', "") == core }?.let { return it }
+        if (vehicles.isEmpty() || leg.tripId.isBlank()) return null
+        val normalizedLegTripId = stripKnownTripPrefixes(leg.tripId)
+        return vehicles.firstOrNull { v ->
+            if (v.vehicleId in excludeVehicleIds) return@firstOrNull false
+            isExactTripMatch(leg.tripId, normalizedLegTripId, v)
         }
-        return null
+    }
+
+    /**
+     * Поиск живого транспорта для отображения на карте деталей поездки:
+     * 1. Строгое совпадение `trip_id` (без fallback по `route_short_name`).
+     * 2. Проверка согласованности направления (`bearing`) и последовательности остановок (`stop_sequence` / `stop_id`),
+     *    чтобы на карте не отображался вагон встречного направления или уже проехавший остановку посадки пользователя.
+     */
+    fun findVehicleForRouteMap(
+        leg: JourneyLeg.TransitLeg,
+        vehicles: List<LiveVehicle>,
+        excludeVehicleIds: Set<String> = emptySet()
+    ): LiveVehicle? {
+        val matched = findVehicleForLeg(leg, vehicles, excludeVehicleIds) ?: return null
+        if (!isVehicleConsistentWithLegForMap(leg, matched)) return null
+        return matched
+    }
+
+    /**
+     * Проверяет, что вагон едет в попутном направлении и ещё не проехал остановку посадки пользователя.
+     */
+    fun isVehicleConsistentWithLegForMap(
+        leg: JourneyLeg.TransitLeg,
+        vehicle: LiveVehicle
+    ): Boolean {
+        // 1. Не показываем транспорт, который уже проехал остановку посадки пользователя
+        if (hasVehiclePassedBoardingStop(leg, vehicle)) {
+            return false
+        }
+        // 2. Проверка направления движения по азимуту (если передан валидный bearing)
+        val vBearing = vehicle.bearing
+        if (vBearing != null && vBearing > 0f && leg.stops.size >= 2) {
+            val nextStop = leg.stops[1]
+            val legBearingDeg = computeBearingDegrees(
+                leg.boardingStop.latitude, leg.boardingStop.longitude,
+                nextStop.latitude, nextStop.longitude
+            )
+            if (angularDiffDegrees(vBearing.toDouble(), legBearingDeg) > 130.0) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Стабилизированный расчёт оставшихся минут до отправления с защитой от отката назад
+     * («2 мин → 1 мин → 2 мин») при незначительном дрейфе задержки.
+     */
+    fun stabilizeCountdownMinutes(
+        previousShownMinutes: Int?,
+        rawRemainingSec: Int,
+        previousDelaySec: Int?,
+        currentDelaySec: Int
+    ): Int {
+        val computedMinutes = (rawRemainingSec / 60).coerceAtLeast(0)
+        if (previousShownMinutes == null) return computedMinutes
+        // Разрешаем рост счётчика минут только при реальном существенном росте задержки (>= 45 сек)
+        val delayDelta = if (previousDelaySec != null) currentDelaySec - previousDelaySec else 0
+        return if (computedMinutes > previousShownMinutes && delayDelta < 45) {
+            previousShownMinutes
+        } else {
+            computedMinutes
+        }
+    }
+
+    private fun isExactTripMatch(
+        rawLegTripId: String,
+        normalizedLegTripId: String,
+        vehicle: LiveVehicle
+    ): Boolean {
+        if (vehicle.resolvedTripIdxKey != null && vehicle.resolvedTripIdxKey == rawLegTripId) {
+            return true
+        }
+        val vTrip = vehicle.tripId?.takeIf { it.isNotBlank() } ?: return false
+        if (vTrip == rawLegTripId || vTrip == normalizedLegTripId) {
+            return true
+        }
+        val normalizedVehicleTripId = stripKnownTripPrefixes(vTrip)
+        return normalizedVehicleTripId == normalizedLegTripId
+    }
+
+    private fun stripKnownTripPrefixes(tripId: String): String {
+        var s = TransitGraphBuilder.stripOvernightPrefix(tripId)
+        if (s.startsWith("cur_")) s = s.removePrefix("cur_")
+        else if (s.startsWith("next_")) s = s.removePrefix("next_")
+        return s
+    }
+
+    private fun computeBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val phi1 = Math.toRadians(lat1)
+        val phi2 = Math.toRadians(lat2)
+        val dLambda = Math.toRadians(lon2 - lon1)
+        val y = kotlin.math.sin(dLambda) * cos(phi2)
+        val x = cos(phi1) * kotlin.math.sin(phi2) - kotlin.math.sin(phi1) * cos(phi2) * cos(dLambda)
+        return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
+    }
+
+    private fun angularDiffDegrees(a: Double, b: Double): Double {
+        val diff = kotlin.math.abs(a - b) % 360.0
+        return if (diff > 180.0) 360.0 - diff else diff
     }
 
     fun resolve(

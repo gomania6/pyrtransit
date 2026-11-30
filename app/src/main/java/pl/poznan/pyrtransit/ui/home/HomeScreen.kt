@@ -59,6 +59,8 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.History
@@ -118,20 +120,24 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.location.CoordinateParser
 import pl.poznan.pyrtransit.data.location.GpsReadiness
 import pl.poznan.pyrtransit.data.local.QuickDestination
 import pl.poznan.pyrtransit.data.local.QuickDestinationSlot
 import pl.poznan.pyrtransit.data.local.RecentPlace
 import pl.poznan.pyrtransit.data.local.RecentPlaceType
+import pl.poznan.pyrtransit.data.local.SavedPlace
 import pl.poznan.pyrtransit.domain.model.AddressResult
 import pl.poznan.pyrtransit.domain.model.NearbyStopBoard
 import pl.poznan.pyrtransit.domain.model.PlannedTime
@@ -152,6 +158,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     onOpenRouteResults: () -> Unit,
@@ -161,9 +168,13 @@ fun HomeScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val quickDestinations by viewModel.quickDestinations.collectAsStateWithLifecycle()
+    val customSavedPlaces by viewModel.customSavedPlaces.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteStopIds.collectAsStateWithLifecycle()
     val tripHistory by viewModel.tripHistory.collectAsStateWithLifecycle()
     val recentPlaces by viewModel.recentPlaces.collectAsStateWithLifecycle()
+    val clipboardManager = LocalClipboardManager.current
+    var showAddCustomPlaceDialog by remember { mutableStateOf(false) }
+    var editingCustomPlace by remember { mutableStateOf<SavedPlace?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -339,191 +350,217 @@ fun HomeScreen(
                     }
                 }
 
-                // Поле 1: Откуда (зелёная точка)
-                Surface(
-                    onClick = { fromFocusRequester.requestFocus() },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                // Поля «Откуда» и «Куда» с отдельной круглой кнопкой смены направления (↑↓) справа ровно на стыке
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Box(
+                        // Поле 1: Откуда (зелёная точка)
+                        Surface(
+                            onClick = { fromFocusRequester.requestFocus() },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
-                                .size(11.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary)
-                        )
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
+                                .fillMaxWidth()
+                                .height(48.dp)
                         ) {
-                            if (state.fromQuery.isEmpty()) {
-                                Text(
-                                    text = s.myLocationGps,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = state.fromQuery,
-                                onValueChange = viewModel::onFromQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            Row(
                                 modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(fromFocusRequester)
-                                    .onFocusChanged { focusState ->
-                                        if (focusState.isFocused) {
-                                            viewModel.onFieldFocused(ActiveStopField.FROM)
-                                        }
-                                    }
-                            )
-                        }
-                        if (state.fromQuery.isNotEmpty() || state.fromEndpoint != null) {
-                            IconButton(
-                                onClick = viewModel::resetFromToGps,
-                                modifier = Modifier.size(30.dp)
+                                    .fillMaxSize()
+                                    .padding(start = 14.dp, end = 44.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = s.resetToGpsTooltip,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
                                 )
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (state.fromQuery.isEmpty()) {
+                                        Text(
+                                            text = s.myLocationGps,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = state.fromQuery,
+                                        onValueChange = viewModel::onFromQueryChange,
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 14.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.Medium
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(fromFocusRequester)
+                                            .onFocusChanged { focusState ->
+                                                if (focusState.isFocused) {
+                                                    viewModel.onFieldFocused(ActiveStopField.FROM)
+                                                }
+                                            }
+                                    )
+                                }
+                                if (state.fromQuery.isNotEmpty() || state.fromEndpoint != null) {
+                                    IconButton(
+                                        onClick = viewModel::resetFromToGps,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = s.resetToGpsTooltip,
+                                            modifier = Modifier.size(17.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (state.activeField == ActiveStopField.FROM) {
+                                    IconButton(
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            mapPickerField = ActiveStopField.FROM
+                                            scope.launch {
+                                                mapPickerStops = viewModel.getAllStopGroupsForMap()
+                                            }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Map,
+                                            contentDescription = s.pickOnMapLabel,
+                                            modifier = Modifier.size(19.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
                             }
                         }
-                        if (state.activeField == ActiveStopField.FROM) {
-                            IconButton(
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    mapPickerField = ActiveStopField.FROM
-                                    scope.launch {
-                                        mapPickerStops = viewModel.getAllStopGroupsForMap()
-                                    }
-                                },
-                                modifier = Modifier.size(32.dp)
+
+                        // Поле 2: Куда (янтарная точка) + иконка карты (в режиме поиска)
+                        Surface(
+                            onClick = { toFocusRequester.requestFocus() },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(start = 14.dp, end = 44.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Map,
-                                    contentDescription = s.pickOnMapLabel,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.tertiary)
                                 )
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (state.toQuery.isEmpty()) {
+                                        Text(
+                                            text = s.chooseStopPlaceholder,
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = state.toQuery,
+                                        onValueChange = viewModel::onToQueryChange,
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 14.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            fontWeight = FontWeight.SemiBold
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(toFocusRequester)
+                                            .onFocusChanged { focusState ->
+                                                if (focusState.isFocused) {
+                                                    viewModel.onFieldFocused(ActiveStopField.TO)
+                                                }
+                                            }
+                                    )
+                                }
+                                if (state.toQuery.isNotEmpty() || state.toEndpoint != null) {
+                                    IconButton(
+                                        onClick = viewModel::clearToStop,
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Close,
+                                            contentDescription = s.clear,
+                                            modifier = Modifier.size(17.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                if (state.activeField == ActiveStopField.TO) {
+                                    IconButton(
+                                        onClick = {
+                                            focusManager.clearFocus()
+                                            mapPickerField = ActiveStopField.TO
+                                            scope.launch {
+                                                mapPickerStops = viewModel.getAllStopGroupsForMap()
+                                            }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Map,
+                                            contentDescription = s.pickOnMapLabel,
+                                            modifier = Modifier.size(19.dp),
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
-                }
 
-                // Поле 2: Куда (янтарная точка) + иконка карты (в режиме поиска) + кнопка Swap
-                Surface(
-                    onClick = { toFocusRequester.requestFocus() },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                ) {
-                    Row(
+                    // Круглая кнопка смены направления (↑↓) справа ровно посередине на стыке полей
+                    val canSwap = state.fromEndpoint != null || state.toEndpoint != null
+                    Surface(
+                        onClick = viewModel::swapFromAndTo,
+                        enabled = canSwap,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        shadowElevation = 3.dp,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(start = 14.dp, end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .align(Alignment.CenterEnd)
+                            .padding(end = 6.dp)
+                            .size(36.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(11.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.tertiary)
-                        )
-                        Spacer(Modifier.width(4.dp))
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
-                            if (state.toQuery.isEmpty()) {
-                                Text(
-                                    text = s.chooseStopPlaceholder,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            BasicTextField(
-                                value = state.toQuery,
-                                onValueChange = viewModel::onToQueryChange,
-                                singleLine = true,
-                                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    fontWeight = FontWeight.SemiBold
-                                ),
-                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .focusRequester(toFocusRequester)
-                                    .onFocusChanged { focusState ->
-                                        if (focusState.isFocused) {
-                                            viewModel.onFieldFocused(ActiveStopField.TO)
-                                        }
-                                    }
-                            )
-                        }
-                        if (state.toQuery.isNotEmpty() || state.toEndpoint != null) {
-                            IconButton(
-                                onClick = viewModel::clearToStop,
-                                modifier = Modifier.size(30.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = s.clear,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (state.activeField == ActiveStopField.TO) {
-                            IconButton(
-                                onClick = {
-                                    focusManager.clearFocus()
-                                    mapPickerField = ActiveStopField.TO
-                                    scope.launch {
-                                        mapPickerStops = viewModel.getAllStopGroupsForMap()
-                                    }
-                                },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Map,
-                                    contentDescription = s.pickOnMapLabel,
-                                    modifier = Modifier.size(20.dp),
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = viewModel::swapFromAndTo,
-                            enabled = state.fromEndpoint != null || state.toEndpoint != null,
-                            modifier = Modifier.size(36.dp)
-                        ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Default.SwapVert,
                                 contentDescription = s.swapTooltip,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(20.dp),
+                                tint = if (canSwap) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                }
                             )
                         }
                     }
@@ -950,20 +987,49 @@ fun HomeScreen(
 
             // Основное меню (режим покоя: скрывается при фокусе на поиске)
             if (!isSearchMode) {
-                // 1. Быстрые маршруты (Домой / В центр / На работу)
+                // 1. Быстрые маршруты (Домой / В центр / На работу + пользовательские метки по координатам)
                 item(key = "home_quick_routes") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = s.quickRoutesTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = s.quickRoutesHint,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = s.quickRoutesTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = s.quickRoutesHint,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(end = 6.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    editingCustomPlace = null
+                                    showAddCustomPlaceDialog = true
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = s.addSavedPlaceTitle,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -981,6 +1047,74 @@ fun HomeScreen(
                                     onClick = { launchQuickRouteWithGps(dest) },
                                     onLongClick = { viewModel.openQuickDestinationEditor(dest.slot) }
                                 )
+                            }
+                        }
+                        if (customSavedPlaces.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                customSavedPlaces.chunked(2).forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowItems.forEach { place ->
+                                            Surface(
+                                                shape = RoundedCornerShape(14.dp),
+                                                color = MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(14.dp))
+                                                    .combinedClickable(
+                                                        onClick = {
+                                                            val endpoint = viewModel.resolveSavedPlaceEndpoint(place)
+                                                            proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                                                viewModel.prepareRouteSearch(endpoint)
+                                                                onOpenRouteResults()
+                                                            }
+                                                        },
+                                                        onLongClick = {
+                                                            editingCustomPlace = place
+                                                            showAddCustomPlaceDialog = true
+                                                        }
+                                                    )
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Place,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.tertiary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = place.title,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        if (place.subtitle.isNotBlank()) {
+                                                            Text(
+                                                                text = place.subtitle,
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if (rowItems.size == 1) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1303,7 +1437,7 @@ fun HomeScreen(
         )
     }
 
-    // Диалог выбора адреса (FTS5), остановки или точки на карте для быстрой карточки
+    // Диалог выбора адреса (FTS5), остановки, точки на карте или координат для быстрой карточки
     val editingSlot = state.editingSlot
     if (editingSlot != null && mapPickerQuickSlot == null) {
         val slotTitle = when (editingSlot) {
@@ -1311,6 +1445,21 @@ fun HomeScreen(
             QuickDestinationSlot.CENTER -> s.quickCenter
             QuickDestinationSlot.WORK -> s.quickWork
         }
+        val currentSlotSaved = remember(editingSlot, quickDestinations) {
+            quickDestinations.firstOrNull { it.slot == editingSlot }?.savedPlace
+        }
+        var slotCoordsText by remember(editingSlot) {
+            val initCoords = currentSlotSaved?.takeIf { it.isAddress }?.let {
+                CoordinateParser.parse("${it.latitude}, ${it.longitude}")?.format().orEmpty()
+            }.orEmpty()
+            mutableStateOf(initCoords)
+        }
+        var slotCustomTitle by remember(editingSlot) {
+            mutableStateOf(currentSlotSaved?.title?.takeIf { it.isNotBlank() } ?: slotTitle)
+        }
+        val parsedSlotCoords = remember(slotCoordsText) { CoordinateParser.parse(slotCoordsText) }
+        val hasSlotCoordError = slotCoordsText.isNotBlank() && parsedSlotCoords == null
+
         AlertDialog(
             onDismissRequest = viewModel::closeQuickDestinationEditor,
             title = { Text(s.stopForSlotTitle(slotTitle), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
@@ -1330,6 +1479,70 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     )
+                    OutlinedTextField(
+                        value = slotCoordsText,
+                        onValueChange = { slotCoordsText = it },
+                        label = { Text(s.coordinatesFieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = {
+                            Text(
+                                text = s.coordinatesFieldHint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 12.sp
+                            )
+                        },
+                        singleLine = true,
+                        isError = hasSlotCoordError,
+                        supportingText = when {
+                            hasSlotCoordError -> {
+                                { Text(s.invalidCoordinatesError, fontSize = 11.sp) }
+                            }
+                            parsedSlotCoords != null -> {
+                                { Text("✓ ${parsedSlotCoords.format()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary) }
+                            }
+                            else -> null
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                                    if (clip.isNotEmpty()) slotCoordsText = clip
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentPaste,
+                                    contentDescription = s.pasteFromClipboardAction,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    if (parsedSlotCoords != null) {
+                        OutlinedTextField(
+                            value = slotCustomTitle,
+                            onValueChange = { slotCustomTitle = it },
+                            label = { Text(s.placeNameFieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        )
+                        Button(
+                            onClick = {
+                                viewModel.assignQuickDestinationCoordinates(
+                                    slot = editingSlot,
+                                    customTitle = slotCustomTitle,
+                                    latitude = parsedSlotCoords.latitude,
+                                    longitude = parsedSlotCoords.longitude
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(s.saveCoordinatesAction)
+                        }
+                    }
                     OutlinedButton(
                         onClick = { mapPickerQuickSlot = editingSlot },
                         modifier = Modifier.fillMaxWidth(),
@@ -1339,7 +1552,7 @@ fun HomeScreen(
                         Spacer(Modifier.width(8.dp))
                         Text(s.pickOnMapLabel)
                     }
-                    LazyColumn(modifier = Modifier.heightIn(max = 280.dp)) {
+                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
                         if (state.slotAddressResults.isNotEmpty() || state.isSearchingSlotAddresses) {
                             item(key = "slot_addr_header") {
                                 Row(
@@ -1433,6 +1646,134 @@ fun HomeScreen(
             confirmButton = {
                 TextButton(onClick = viewModel::closeQuickDestinationEditor) {
                     Text(s.close)
+                }
+            }
+        )
+    }
+
+    // Диалог добавления / редактирования пользовательской метки по координатам («Склад», «Вход Б» и т.д.)
+    if (showAddCustomPlaceDialog) {
+        val initialPlace = editingCustomPlace
+        var customName by remember(initialPlace) { mutableStateOf(initialPlace?.title.orEmpty()) }
+        var customCoords by remember(initialPlace) {
+            val initStr = initialPlace?.let {
+                CoordinateParser.parse("${it.latitude}, ${it.longitude}")?.format().orEmpty()
+            }.orEmpty()
+            mutableStateOf(initStr)
+        }
+        val parsedCustom = remember(customCoords) { CoordinateParser.parse(customCoords) }
+        val hasCustomError = customCoords.isNotBlank() && parsedCustom == null
+
+        AlertDialog(
+            onDismissRequest = {
+                showAddCustomPlaceDialog = false
+                editingCustomPlace = null
+            },
+            title = {
+                Text(
+                    text = if (initialPlace == null) s.addSavedPlaceTitle else s.editSavedPlaceTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = customName,
+                        onValueChange = { customName = it },
+                        label = { Text(s.placeNameFieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    OutlinedTextField(
+                        value = customCoords,
+                        onValueChange = { customCoords = it },
+                        label = { Text(s.coordinatesFieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                        placeholder = {
+                            Text(
+                                text = s.coordinatesFieldHint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontSize = 12.sp
+                            )
+                        },
+                        singleLine = true,
+                        isError = hasCustomError,
+                        supportingText = when {
+                            hasCustomError -> {
+                                { Text(s.invalidCoordinatesError, fontSize = 11.sp) }
+                            }
+                            parsedCustom != null -> {
+                                { Text("✓ ${parsedCustom.format()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary) }
+                            }
+                            else -> null
+                        },
+                        trailingIcon = {
+                            IconButton(
+                                onClick = {
+                                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
+                                    if (clip.isNotEmpty()) customCoords = clip
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ContentPaste,
+                                    contentDescription = s.pasteFromClipboardAction,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = parsedCustom != null,
+                    onClick = {
+                        val coords = parsedCustom ?: return@Button
+                        viewModel.saveCustomSavedPlace(
+                            title = customName,
+                            latitude = coords.latitude,
+                            longitude = coords.longitude,
+                            previousTitle = initialPlace?.title
+                        )
+                        showAddCustomPlaceDialog = false
+                        editingCustomPlace = null
+                    }
+                ) {
+                    Text(s.saveCoordinatesAction)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (initialPlace != null) {
+                        TextButton(
+                            onClick = {
+                                viewModel.deleteCustomSavedPlace(initialPlace.title)
+                                showAddCustomPlaceDialog = false
+                                editingCustomPlace = null
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(s.deleteSavedPlaceAction, color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            showAddCustomPlaceDialog = false
+                            editingCustomPlace = null
+                        }
+                    ) {
+                        Text(s.close)
+                    }
                 }
             }
         )

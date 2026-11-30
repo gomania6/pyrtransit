@@ -95,6 +95,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import org.koin.androidx.compose.koinViewModel
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
 import pl.poznan.pyrtransit.data.realtime.AlertTextSegment
@@ -691,13 +692,19 @@ private fun StopTimetableGrid(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     var nowSec by remember {
         mutableIntStateOf(LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay())
     }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(30_000L)
-            nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            val warsaw = ZoneId.of("Europe/Warsaw")
+            while (true) {
+                nowSec = LocalTime.now(warsaw).toSecondOfDay()
+                val nowMs = System.currentTimeMillis()
+                val msToNextBoundary = 30_000L - (nowMs % 30_000L)
+                delay(msToNextBoundary.coerceAtLeast(1_000L))
+            }
         }
     }
 

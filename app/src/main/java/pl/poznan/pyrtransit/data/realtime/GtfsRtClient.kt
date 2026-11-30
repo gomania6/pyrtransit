@@ -5,6 +5,7 @@ import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.gtfsrt.FeedMessage
 import java.io.IOException
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.GZIPInputStream
 
@@ -16,13 +17,15 @@ sealed interface GtfsRtFetchResult {
 /**
  * Клиент загрузки и бинарного декодирования GTFS-RT (.pb) через Square Wire.
  * Поддерживает условный кэш (`ETag` / `If-None-Match`, `Last-Modified` / `If-Modified-Since`),
- * пропуск повторного декодирования Protobuf при `304 Not Modified` и GZIP-сжатие.
+ * проверку SHA-256 хэша тела ответа (экономия ЦП: пропуск декодирования Protobuf при неизменных байтах)
+ * и GZIP-сжатие.
  */
 class GtfsRtClient(
     private val okHttpClient: OkHttpClient
 ) {
     private val etagByUrl = ConcurrentHashMap<String, String>()
     private val lastModifiedByUrl = ConcurrentHashMap<String, String>()
+    private val bodySha256ByUrl = ConcurrentHashMap<String, ByteArray>()
 
     fun fetchTripUpdatesConditional(
         url: String = AppConfig.ZTM_GTFS_RT_TRIP_UPDATES_URL
@@ -47,6 +50,7 @@ class GtfsRtClient(
     private fun fetchFeedUnconditional(url: String): FeedMessage {
         etagByUrl.remove(url)
         lastModifiedByUrl.remove(url)
+        bodySha256ByUrl.remove(url)
         return when (val res = fetchFeedConditional(url)) {
             is GtfsRtFetchResult.Updated -> res.feed
             GtfsRtFetchResult.NotModified -> throw IOException("Неожиданный ответ 304 без условных заголовков для $url")
@@ -81,6 +85,16 @@ class GtfsRtClient(
             } else {
                 body.bytes()
             }
+
+            // Экономия ЦП: если байты/SHA-256 ответа идентичны предыдущему запросу,
+            // пропускаем декодирование Protobuf и пересчёт задержек
+            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+            val prevDigest = bodySha256ByUrl[url]
+            if (prevDigest != null && prevDigest.contentEquals(digest)) {
+                return GtfsRtFetchResult.NotModified
+            }
+            bodySha256ByUrl[url] = digest
+
             return GtfsRtFetchResult.Updated(FeedMessage.ADAPTER.decode(bytes))
         }
     }

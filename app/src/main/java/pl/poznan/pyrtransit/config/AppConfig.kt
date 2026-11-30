@@ -105,16 +105,16 @@ object AppConfig {
     const val GTFS_RT_POLL_INTERVAL_MS = 20_000L
 
     /** Максимальный радиус пеших пересадок (footpaths) между остановками, в метрах */
-    const val FOOTPATH_MAX_DISTANCE_METERS = 350.0
+    const val FOOTPATH_MAX_DISTANCE_METERS = RoutingConfig.MAX_TRANSFER_WALK_METERS.toDouble()
 
     /** Максимальный радиус пешего подхода от адреса/GPS пользователя до начальной остановки, в метрах */
-    const val ORIGIN_WALK_MAX_DISTANCE_METERS = 800.0
+    const val ORIGIN_WALK_MAX_DISTANCE_METERS = RoutingConfig.MAX_INITIAL_WALK_METERS
 
     /** Средняя скорость пешехода (~4.5 км/ч = 75 м/мин = 1.25 м/с) */
-    const val WALKING_SPEED_MPS = 1.25
+    const val WALKING_SPEED_MPS = RoutingConfig.WALK_SPEED_MPS
 
     /** Максимум пересадок в алгоритме RAPTOR */
-    const val RAPTOR_MAX_TRANSFERS = 3
+    const val RAPTOR_MAX_TRANSFERS = RoutingConfig.MAX_ROUNDS - 1
 
     /** Размер батча при потоковой вставке CSV в Room */
     const val GTFS_DB_BATCH_SIZE = 3_000

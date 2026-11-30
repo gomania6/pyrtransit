@@ -124,8 +124,20 @@ class RaptorBinaryStore private constructor(
 
     // --- GTFS-RT Fast Hash Lookup ---
     fun findTripIndexByGtfsId(gtfsTripId: String): Int {
-        if (numTrips == 0) return -1
-        val targetHash = fnv1a64(gtfsTripId)
+        if (numTrips == 0 || gtfsTripId.isBlank()) return -1
+        val exact = findTripIndexByExactHash(fnv1a64(gtfsTripId))
+        if (exact >= 0) return exact
+        // Поддержка склеенного расписания переходных дней (префиксы cur_ / next_ в build_gtfs_db.py)
+        if (!gtfsTripId.startsWith("cur_") && !gtfsTripId.startsWith("next_")) {
+            val curIdx = findTripIndexByExactHash(fnv1a64("cur_$gtfsTripId"))
+            if (curIdx >= 0) return curIdx
+            val nextIdx = findTripIndexByExactHash(fnv1a64("next_$gtfsTripId"))
+            if (nextIdx >= 0) return nextIdx
+        }
+        return -1
+    }
+
+    private fun findTripIndexByExactHash(targetHash: Long): Int {
         var lo = 0
         var hi = numTrips - 1
         while (lo <= hi) {
