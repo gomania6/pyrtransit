@@ -95,7 +95,10 @@ data class AppExtendedStrings(
     val saveCoordinatesAction: String = "Сохранить метку",
     val addSavedPlaceTitle: String = "Новая метка",
     val editSavedPlaceTitle: String = "Редактировать метку",
-    val deleteSavedPlaceAction: String = "Удалить"
+    val deleteSavedPlaceAction: String = "Удалить",
+    val storageUsageSummary: (String, String, String) -> String = { db, cache, total ->
+        "База: $db МБ • Кэш: $cache МБ • Всего: $total МБ"
+    }
 )
 
 data class AppStrings(
@@ -449,6 +452,7 @@ data class AppStrings(
     val addSavedPlaceTitle: String get() = ext.addSavedPlaceTitle
     val editSavedPlaceTitle: String get() = ext.editSavedPlaceTitle
     val deleteSavedPlaceAction: String get() = ext.deleteSavedPlaceAction
+    val storageUsageSummary: (String, String, String) -> String get() = ext.storageUsageSummary
 
     fun languageName(language: AppLanguage): String = when (language) {
         AppLanguage.SYSTEM -> languageSystemDefault
@@ -1184,7 +1188,8 @@ private val UkrainianStrings = AppStrings(
         saveCoordinatesAction = "Зберегти мітку",
         addSavedPlaceTitle = "Нова мітка",
         editSavedPlaceTitle = "Редагувати мітку",
-        deleteSavedPlaceAction = "Видалити"
+        deleteSavedPlaceAction = "Видалити",
+        storageUsageSummary = { db, cache, total -> "База: $db МБ • Кеш: $cache МБ • Усього: $total МБ" }
     )
 )
 
@@ -1532,7 +1537,8 @@ private val PolishStrings = AppStrings(
         saveCoordinatesAction = "Zapisz miejsce",
         addSavedPlaceTitle = "Nowe miejsce",
         editSavedPlaceTitle = "Edytuj miejsce",
-        deleteSavedPlaceAction = "Usuń"
+        deleteSavedPlaceAction = "Usuń",
+        storageUsageSummary = { db, cache, total -> "Baza: $db MB • Cache: $cache MB • Razem: $total MB" }
     )
 )
 
@@ -1873,7 +1879,8 @@ private val EnglishStrings = AppStrings(
         saveCoordinatesAction = "Save place",
         addSavedPlaceTitle = "New saved place",
         editSavedPlaceTitle = "Edit saved place",
-        deleteSavedPlaceAction = "Delete"
+        deleteSavedPlaceAction = "Delete",
+        storageUsageSummary = { db, cache, total -> "DB: $db MB • Cache: $cache MB • Total: $total MB" }
     )
 )
 
@@ -2214,6 +2221,7 @@ private val GermanStrings = AppStrings(
         saveCoordinatesAction = "Ort speichern",
         addSavedPlaceTitle = "Neuer gespeicherter Ort",
         editSavedPlaceTitle = "Ort bearbeiten",
-        deleteSavedPlaceAction = "Löschen"
+        deleteSavedPlaceAction = "Löschen",
+        storageUsageSummary = { db, cache, total -> "DB: $db MB • Cache: $cache MB • Gesamt: $total MB" }
     )
 )

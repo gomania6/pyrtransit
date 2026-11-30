@@ -70,45 +70,42 @@ class PrebuiltDbDownloader(
      * сохраняя актуальные `raptor_engine.bin`, `ui_meta.db`, `pedestrian_graph.bin`, `poznan_addresses.db` и `.pmtiles`.
      */
     fun cleanupLegacyFiles() {
-        runCatching {
-            val databasesDir = context.getDatabasePath(AppConfig.DATABASE_NAME).parentFile
-            val dirs = listOfNotNull(context.filesDir, databasesDir, context.cacheDir).distinctBy { it.absolutePath }
-            for (dir in dirs) {
-                if (!dir.exists() || !dir.isDirectory) continue
-                dir.listFiles()?.forEach { file ->
-                    val name = file.name
-                    val isPreserved = name == AppConfig.LOCAL_RAPTOR_BIN_FILENAME ||
-                        name == AppConfig.LOCAL_UI_META_FILENAME ||
-                        name == AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME ||
-                        name.startsWith(AppConfig.LOCAL_ADDRESSES_DB_FILENAME) ||
-                        name.endsWith(".pmtiles", ignoreCase = true)
-                    if (isPreserved) return@forEach
-
-                    val isLegacy = name.startsWith("poznan_schedule.db") ||
-                        name.startsWith("poznan_schedule_download") ||
-                        name.startsWith("raptor_graphs.bundle")
-                    if (isLegacy) {
-                        runCatching { file.delete() }
-                    }
-                }
-            }
+        val binValid = databaseHolder.getRaptorBinFile().let { f ->
+            f.exists() && RaptorBinaryStore.validateFile(f, verifyCrc = false).isValid
         }
+        databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = binValid)
     }
 
     fun fetchRemoteVersion(
         url: String = AppConfig.SCHEDULE_VERSION_URL
     ): PrebuiltScheduleVersion? {
         if (!AppConfig.isPrebuiltScheduleConfigured()) return null
-        val request = Request.Builder().url(url).build()
-        return try {
-            okHttpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
-                json.decodeFromString<PrebuiltScheduleVersion>(body)
+        val client = okHttpClient.newBuilder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .build()
+        for (attempt in 1..3) {
+            try {
+                client.newCall(request).execute().use { resp ->
+                    if (resp.isSuccessful) {
+                        val body = resp.body?.string()
+                        if (!body.isNullOrBlank()) {
+                            return json.decodeFromString<PrebuiltScheduleVersion>(body)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Повторная попытка перед отказом, чтобы не падать на прямой ZTM при кратком сбое сети
             }
-        } catch (_: Exception) {
-            null
+            if (attempt < 3) {
+                runCatching { Thread.sleep(attempt * 600L) }
+            }
         }
+        return null
     }
 
     fun syncFromGitHubReleases(
@@ -195,9 +192,29 @@ class PrebuiltDbDownloader(
             }
 
             emit(GtfsImportProgress("Атомарное обновление графа…", 0.94f, rowsImported = remote.tripsCount))
+            // Проверяем целостность скачанного ui_meta.db до подмены рабочих файлов
+            val uiOk = runCatching {
+                android.database.sqlite.SQLiteDatabase.openDatabase(
+                    uiTmp.absolutePath,
+                    null,
+                    android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+                ).use { db ->
+                    val cnt = db.rawQuery("SELECT COUNT(*) FROM stops_ui", null).use { c ->
+                        if (c.moveToFirst()) c.getInt(0) else 0
+                    }
+                    cnt == validation.numStops && cnt > 0
+                }
+            }.getOrDefault(false)
+            if (!uiOk) {
+                throw IOException("Несовместимая или повреждённая ui_meta.db (ожидалось остановок: ${validation.numStops})")
+            }
+
             transitGraphRepository?.closeBinaryStoreForAtomicReplace()
             atomicReplace(binTmp, binFile)
             atomicReplace(uiTmp, uiFile)
+
+            // Гарантированно удаляем старую Room-базу (~150 МБ), кэши и .tmp/.zip/.txt
+            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true)
 
             preferencesRepository.updatePrebuiltDbMetadata(
                 sha256 = remoteBinSha,

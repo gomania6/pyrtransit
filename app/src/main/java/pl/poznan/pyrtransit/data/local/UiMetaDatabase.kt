@@ -38,6 +38,32 @@ class UiMetaDatabase(private val context: Context) : Closeable {
         return f.exists() && f.length() > 0L
     }
 
+    /**
+     * Строгая проверка целостности `ui_meta.db` перед инициализацией движка:
+     * проверяет, что SQLite-файл открывается без ошибок и содержит непустые таблицы
+     * `stops_ui`, `routes_ui`, `shapes_ui` и `stops_fts`.
+     */
+    @Synchronized
+    fun validateIntegrity(expectedStopsCount: Int? = null): Boolean {
+        val database = ensureOpen() ?: return false
+        return runCatching {
+            val stopsCount = database.rawQuery("SELECT COUNT(*) FROM stops_ui", null).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+            val routesCount = database.rawQuery("SELECT COUNT(*) FROM routes_ui", null).use { c ->
+                if (c.moveToFirst()) c.getInt(0) else 0
+            }
+            // Проверяем наличие shapes_ui и stops_fts
+            database.rawQuery("SELECT 1 FROM shapes_ui LIMIT 1", null).use { }
+            database.rawQuery("SELECT 1 FROM stops_fts LIMIT 1", null).use { }
+            stopsCount > 0 && routesCount > 0 &&
+                (expectedStopsCount == null || stopsCount == expectedStopsCount)
+        }.getOrElse {
+            close()
+            false
+        }
+    }
+
     @Synchronized
     private fun ensureOpen(): SQLiteDatabase? {
         db?.let { if (it.isOpen) return it }

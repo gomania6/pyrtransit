@@ -9,6 +9,7 @@ import org.koin.android.ext.android.get
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 import org.maplibre.android.MapLibre
+import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
 import pl.poznan.pyrtransit.di.appModule
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
@@ -28,11 +29,13 @@ class OffDojadeApp : Application() {
         // Планируем фоновую автосинхронизацию оффлайн-расписания каждые 6 часов по Wi-Fi
         GtfsSyncWorker.scheduleBackgroundSync(this)
 
-        // Заранее прогреваем граф RAPTOR (на сегодня и на завтра) и кэш остановок сразу при старте процесса,
-        // чтобы первый поиск (включая вечерний/завтрашний) срабатывал мгновенно
+        // Очищаем остаточные .tmp/.zip/.txt после возможных крашей, проверяем целостность графа
+        // и заранее прогреваем граф RAPTOR (на сегодня и на завтра)
+        val databaseHolder: DatabaseHolder = get()
         val graphRepo: TransitGraphRepository = get()
         appScope.launch {
             runCatching {
+                databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false)
                 graphRepo.ensureLoadedForToday()
                 graphRepo.searchStopGroups("", limit = 1)
                 val tomorrow = LocalDate.now(ZoneId.of("Europe/Warsaw")).plusDays(1)

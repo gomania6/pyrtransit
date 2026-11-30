@@ -925,6 +925,11 @@ private fun DataAndScheduleSubpage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
+                                text = s.storageUsageSummary(storage.scheduleSizeMb, storage.cacheSizeMb, storage.totalStorageMb),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
                                 text = s.wifiOnlyAutoSyncNote,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant

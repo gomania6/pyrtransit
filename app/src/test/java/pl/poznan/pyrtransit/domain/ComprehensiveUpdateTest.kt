@@ -11,6 +11,7 @@ import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import pl.poznan.pyrtransit.data.local.entity.StopTimeEntity
 import pl.poznan.pyrtransit.data.local.entity.TripEntity
 import pl.poznan.pyrtransit.data.location.CoordinateParser
+import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
@@ -226,5 +227,42 @@ class ComprehensiveUpdateTest {
         assertNull(CoordinateParser.parse("Rondo Kaponiera"))
         assertTrue(RoutingConfig.MAX_INITIAL_WALK_METERS > 0.0)
         assertTrue(RoutingConfig.MAX_ROUNDS >= 3)
+    }
+
+    @Test
+    fun komornikiNowaVsMagazynowa_searchUpcomingFromCoordinatesPicksMagazynowa() {
+        // Реалистичная геометрия Коморников: 703 едет Komorniki Nowa -> Komorniki Magazynowa -> Górczyn PKM
+        val stops = listOf(
+            StopEntity("S_NOWA", "KN", "Komorniki Nowa", 52.3370, 16.8040, "B", "1"),
+            StopEntity("S_MAG", "KM", "Komorniki Magazynowa", 52.3412, 16.8105, "B", "1"),
+            StopEntity("S_GOR", "GP", "Górczyn PKM", 52.3820, 16.8780, "A", "1")
+        )
+        val routes = listOf(RouteEntity("R_703", "ztm", "703", "703", 3, null, null))
+        val trips = listOf(TripEntity("T_703_M", "R_703", "WK", "Górczyn PKM", 0, ""))
+        fun sec(h: Int, m: Int) = h * 3600 + m * 60
+        val stopTimes = listOf(
+            StopTimeEntity("T_703_M", 1, "S_NOWA", sec(7, 10), sec(7, 10)),
+            StopTimeEntity("T_703_M", 2, "S_MAG", sec(7, 13), sec(7, 13)),
+            StopTimeEntity("T_703_M", 3, "S_GOR", sec(7, 26), sec(7, 26))
+        )
+        val graph = TransitGraphBuilder.build(20261130, stops, routes, trips, stopTimes, emptyList())
+        val engine = RaptorEngine()
+
+        // Старт рядом с Komorniki Magazynowa (~120 м), до Komorniki Nowa ~600 м
+        val results = engine.searchUpcomingJourneys(
+            data = graph,
+            originStopId = null,
+            originLat = 52.3404,
+            originLon = 16.8095,
+            targetStopId = "S_GOR",
+            departureTimeSec = sec(7, 0),
+            limit = 5
+        )
+        assertEquals(1, results.size)
+        assertEquals("Komorniki Magazynowa", results.first().transitLegs.first().boardingStop.stopName)
+
+        // Защита от аномального крюка пешеходного графа на коротких дистанциях <= 600 м
+        assertTrue(PedestrianRouter.isAnomalousShortDetour(straightMeters = 150.0, graphMeters = 900))
+        assertTrue(!PedestrianRouter.isAnomalousShortDetour(straightMeters = 150.0, graphMeters = 220))
     }
 }

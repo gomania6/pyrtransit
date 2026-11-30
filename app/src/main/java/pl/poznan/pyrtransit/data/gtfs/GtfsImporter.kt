@@ -135,6 +135,7 @@ class GtfsImporter(
             emit(GtfsImportProgress("Расписание ZTM обновлено", 1f, isFinished = true))
         } finally {
             runCatching { if (tmpZip.exists()) tmpZip.delete() }
+            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false)
         }
     }.flowOn(Dispatchers.IO)
 

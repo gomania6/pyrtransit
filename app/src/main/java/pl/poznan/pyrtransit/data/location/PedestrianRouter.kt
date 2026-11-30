@@ -133,9 +133,12 @@ class PedestrianRouter {
         val graph = getOrLoadGraph()
         if (graph != null) {
             val graphRoute = graph.routeAStar(fromLat, fromLon, toLat, toLon)
-            if (graphRoute != null && graphRoute.distanceMeters <= (straight * 3.0 + 350.0)) {
+            val saneGraphRoute = graphRoute != null &&
+                graphRoute.distanceMeters <= (straight * 3.0 + 350.0) &&
+                !isAnomalousShortDetour(straight, graphRoute.distanceMeters)
+            if (saneGraphRoute) {
                 val entry = CachedRawWalk(
-                    points = graphRoute.points,
+                    points = graphRoute!!.points,
                     distanceMeters = graphRoute.distanceMeters,
                     isFromRoadGraph = true
                 )
@@ -182,12 +185,12 @@ class PedestrianRouter {
                 maxGraphDistMeters = maxGraphDist
             )
             IntArray(targets.size) { idx ->
+                val (tLat, tLon) = targets[idx]
+                val straight = GeoUtils.haversineMeters(fromLat, fromLon, tLat, tLon)
                 val gd = graphDists?.getOrNull(idx) ?: -1
-                if (gd > 0) {
+                if (gd > 0 && !isAnomalousShortDetour(straight, gd)) {
                     gd
                 } else {
-                    val (tLat, tLon) = targets[idx]
-                    val straight = GeoUtils.haversineMeters(fromLat, fromLon, tLat, tLon)
                     if (straight < SHORT_DIRECT_THRESHOLD_METERS) {
                         straight.roundToInt().coerceAtLeast(1)
                     } else {
@@ -328,6 +331,21 @@ class PedestrianRouter {
         private const val SHORT_DIRECT_THRESHOLD_METERS = 15.0
         private const val OSRM_SKIP_SHORT_METERS = 15.0
         private const val FALLBACK_STREET_DETOUR_FACTOR = 1.25
+
+        /**
+         * Защита от «кружных» аномалий пешеходного графа OSM (разорванный тротуар/переход)
+         * на коротких дистанциях до 600 м: если граф ведёт дальше `haversine * 2.5 + 350 м`,
+         * отбрасываем аномальный крюк и используем оценку `haversine * 1.25`.
+         */
+        const val SHORT_DETOUR_GUARD_MAX_METERS = 600.0
+        const val SHORT_DETOUR_MAX_RATIO = 2.5
+        const val SHORT_DETOUR_SLACK_METERS = 350.0
+
+        fun isAnomalousShortDetour(straightMeters: Double, graphMeters: Int): Boolean {
+            if (straightMeters <= 0.0 || straightMeters > SHORT_DETOUR_GUARD_MAX_METERS) return false
+            val maxReasonable = straightMeters * SHORT_DETOUR_MAX_RATIO + SHORT_DETOUR_SLACK_METERS
+            return graphMeters > maxReasonable
+        }
 
         fun walkingTimeSeconds(
             distanceMeters: Int,

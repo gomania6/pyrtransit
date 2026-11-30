@@ -133,17 +133,39 @@ class TransitGraphRepository(
         if (!binFile.exists() || binFile.length() <= RaptorBinaryStore.HEADER_SIZE_BYTES || !uiDb.isAvailable()) {
             return null
         }
+        val validation = RaptorBinaryStore.validateFile(binFile, verifyCrc = true)
+        if (!validation.isValid || validation.numStops <= 0 || validation.numTrips <= 0 ||
+            !uiDb.validateIntegrity(expectedStopsCount = validation.numStops)
+        ) {
+            // Файлы от старой схемы, повреждены или рассинхронизированы — атомарно удаляем до инициализации
+            closeBinaryStoreForAtomicReplace()
+            databaseHolder.deleteHybridFilesAtomically()
+            return null
+        }
         return runCatching {
-            val store = RaptorBinaryStore.open(binFile, verifyCrc = true)
+            val store = RaptorBinaryStore.open(binFile, verifyCrc = false)
+            val stops = uiDb.getAllStops()
+            val routesUi = uiDb.getAllRoutesUi()
+            if (stops.size != store.numStops || routesUi.isEmpty()) {
+                runCatching { store.close() }
+                closeBinaryStoreForAtomicReplace()
+                databaseHolder.deleteHybridFilesAtomically()
+                return null
+            }
             val cache = UiMetaCache(
-                stops = uiDb.getAllStops(),
-                routesUi = uiDb.getAllRoutesUi()
+                stops = stops,
+                routesUi = routesUi
             )
             binaryStore = store
             uiCache = cache
             realtimeRepository?.bindBinaryStore(store)
+            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true)
             store to cache
-        }.getOrNull()
+        }.getOrElse {
+            closeBinaryStoreForAtomicReplace()
+            databaseHolder.deleteHybridFilesAtomically()
+            null
+        }
     }
 
     suspend fun hasDatabaseData(): Boolean = withContext(Dispatchers.IO) {
@@ -862,11 +884,17 @@ class TransitGraphRepository(
     }
 
     suspend fun clearGraphCachesAndReload(): RaptorSchedule? {
+        val hybridValid = isHybridFilesPresent() &&
+            RaptorBinaryStore.validateFile(databaseHolder.getRaptorBinFile(), verifyCrc = false).isValid
+        databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = hybridValid)
         databaseHolder.clearGraphCaches()
         cachedAlternateDayGraph = null
         cachedRouteResults = null
         return reloadForToday()
     }
+
+    fun getStorageBreakdown(): DatabaseHolder.StorageBreakdown =
+        databaseHolder.computeStorageBreakdown()
 
     suspend fun getDatabaseCounts(): Pair<Int, Int> = withContext(Dispatchers.IO) {
         if (isHybridFilesPresent()) {

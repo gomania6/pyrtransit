@@ -27,6 +27,9 @@ data class StorageStatusInfo(
     val feedVersion: String = "",
     val mapSizeMb: String? = null,
     val mapUpdatedDate: String = "",
+    val scheduleSizeMb: String = "0.0",
+    val cacheSizeMb: String = "0.0",
+    val totalStorageMb: String = "0.0",
     val isRebuildingCache: Boolean = false,
     val cacheRebuiltNotice: Boolean = false
 )
@@ -94,6 +97,10 @@ class SettingsViewModel(
                 } else {
                     "—"
                 }
+            val breakdown = runCatching { transitGraphRepository.getStorageBreakdown() }.getOrNull()
+            val schedMb = String.format(Locale.US, "%.1f", (breakdown?.scheduleBytes ?: 0L) / (1024.0 * 1024.0))
+            val cacheMb = String.format(Locale.US, "%.1f", (breakdown?.cacheBytes ?: 0L) / (1024.0 * 1024.0))
+            val totalMb = String.format(Locale.US, "%.1f", (breakdown?.totalBytes ?: 0L) / (1024.0 * 1024.0))
             _storageStatus.update {
                 it.copy(
                     stopsCount = stops,
@@ -101,7 +108,10 @@ class SettingsViewModel(
                     buildDate = buildDate,
                     feedVersion = feedVersion,
                     mapSizeMb = mapMb,
-                    mapUpdatedDate = mapDate
+                    mapUpdatedDate = mapDate,
+                    scheduleSizeMb = schedMb,
+                    cacheSizeMb = cacheMb,
+                    totalStorageMb = totalMb
                 )
             }
         }

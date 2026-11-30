@@ -58,6 +58,143 @@ class DatabaseHolder(private val context: Context) {
         runCatching { fingerprintFile.delete() }
     }
 
+    /**
+     * Атомарно удаляет повреждённые или несовместимые файлы гибридного графа
+     * (`raptor_engine.bin` и `ui_meta.db` + журналы), чтобы приложение чисто перекачало их с GitHub.
+     */
+    fun deleteHybridFilesAtomically() {
+        val bin = getRaptorBinFile()
+        val ui = getUiMetaDbFile()
+        listOf(
+            bin,
+            File("${bin.absolutePath}.tmp"),
+            ui,
+            File("${ui.absolutePath}.tmp"),
+            File("${ui.absolutePath}-wal"),
+            File("${ui.absolutePath}-shm"),
+            File("${ui.absolutePath}-journal")
+        ).forEach { f ->
+            runCatching { if (f.exists()) f.delete() }
+        }
+    }
+
+    /**
+     * Удаляет устаревшую тяжёлую Room-базу `ztm_poznan_gtfs.db` (~120–150 МБ) и дисковые кэши
+     * `raptor_graph_v1_*.bin` после успешной установки компактного гибридного графа (`raptor_engine.bin` + `ui_meta.db`).
+     */
+    fun deleteLegacyRoomDatabase() {
+        synchronized(lock) {
+            val targetFile = context.getDatabasePath(AppConfig.DATABASE_NAME)
+            val hasRoomFiles = targetFile.exists() ||
+                File("${targetFile.absolutePath}-wal").exists() ||
+                File("${targetFile.absolutePath}-shm").exists()
+            if (hasRoomFiles) {
+                runCatching { currentDb.close() }
+                listOf(
+                    targetFile,
+                    File("${targetFile.absolutePath}-wal"),
+                    File("${targetFile.absolutePath}-shm"),
+                    File("${targetFile.absolutePath}-journal")
+                ).forEach { f ->
+                    runCatching { if (f.exists()) f.delete() }
+                }
+                currentDb = buildDatabase()
+            }
+            clearGraphCaches()
+        }
+    }
+
+    /**
+     * Удаляет временные файлы (`.tmp`, `.zip`, `.txt`), старые версии БД и кэши после краша или обновления
+     * в `filesDir`, `databases` и `cacheDir`, сохраняя актуальные офлайн-данные.
+     */
+    fun cleanupTemporaryAndJunkFiles(hybridIsValid: Boolean = false) {
+        runCatching {
+            val databasesDir = context.getDatabasePath(AppConfig.DATABASE_NAME).parentFile
+            val dirs = listOfNotNull(context.filesDir, databasesDir, context.cacheDir).distinctBy { it.absolutePath }
+            for (dir in dirs) {
+                if (!dir.exists() || !dir.isDirectory) continue
+                dir.listFiles()?.forEach { file ->
+                    if (!file.isFile) return@forEach
+                    val name = file.name
+                    val isPreserved = name == AppConfig.LOCAL_RAPTOR_BIN_FILENAME ||
+                        name == AppConfig.LOCAL_UI_META_FILENAME ||
+                        name == AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME ||
+                        name.startsWith(AppConfig.LOCAL_ADDRESSES_DB_FILENAME) ||
+                        name.endsWith(".pmtiles", ignoreCase = true)
+                    if (isPreserved) return@forEach
+
+                    val isTempOrLegacy = name.endsWith(".tmp", ignoreCase = true) ||
+                        name.endsWith(".zip", ignoreCase = true) ||
+                        name.endsWith(".txt", ignoreCase = true) ||
+                        name.startsWith("poznan_schedule.db") ||
+                        name.startsWith("poznan_schedule_download") ||
+                        name.startsWith("raptor_graphs.bundle") ||
+                        (hybridIsValid && name.startsWith("raptor_graph_v1"))
+                    if (isTempOrLegacy) {
+                        runCatching { file.delete() }
+                    }
+                }
+            }
+            if (hybridIsValid) {
+                deleteLegacyRoomDatabase()
+            }
+        }
+    }
+
+    data class StorageBreakdown(
+        val scheduleBytes: Long,
+        val cacheBytes: Long,
+        val mapBytes: Long,
+        val totalBytes: Long
+    )
+
+    /**
+     * Подсчитывает реальный размер файлов базы расписаний, кэша и офлайн-карты на устройстве.
+     */
+    fun computeStorageBreakdown(): StorageBreakdown {
+        var scheduleBytes = 0L
+        var mapBytes = 0L
+        var cacheBytes = 0L
+
+        fun File.safeSize(): Long = if (exists() && isFile) length() else 0L
+
+        scheduleBytes += getRaptorBinFile().safeSize()
+        scheduleBytes += getUiMetaDbFile().safeSize()
+        val roomDb = getDatabaseFile()
+        scheduleBytes += roomDb.safeSize()
+        scheduleBytes += File("${roomDb.absolutePath}-wal").safeSize()
+        scheduleBytes += File("${roomDb.absolutePath}-shm").safeSize()
+
+        val filesDir = context.filesDir
+        filesDir.listFiles()?.forEach { f ->
+            if (!f.isFile) return@forEach
+            val n = f.name
+            when {
+                n.endsWith(".pmtiles", ignoreCase = true) ||
+                    n == AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME ||
+                    n.startsWith(AppConfig.LOCAL_ADDRESSES_DB_FILENAME) -> mapBytes += f.length()
+                n == AppConfig.LOCAL_RAPTOR_BIN_FILENAME || n == AppConfig.LOCAL_UI_META_FILENAME -> Unit
+                else -> cacheBytes += f.length()
+            }
+        }
+
+        fun dirSize(dir: File?): Long {
+            if (dir == null || !dir.exists()) return 0L
+            var sum = 0L
+            dir.walkTopDown().forEach { if (it.isFile) sum += it.length() }
+            return sum
+        }
+        cacheBytes += dirSize(context.cacheDir)
+
+        return StorageBreakdown(
+            scheduleBytes = scheduleBytes,
+            cacheBytes = cacheBytes,
+            mapBytes = mapBytes,
+            totalBytes = scheduleBytes + cacheBytes + mapBytes
+        )
+    }
+
     fun pruneOldGraphCaches(keepDateYyyymmdd: Int) {
         context.cacheDir.listFiles { f -> f.name.startsWith("raptor_graph_v1_") && f.name.endsWith(".bin") }
             ?.forEach { file ->

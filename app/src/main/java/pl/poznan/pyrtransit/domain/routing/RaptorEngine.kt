@@ -1974,10 +1974,14 @@ class RaptorEngine(
             edgeWalkDist: Int
         ): Boolean {
             // 1. Быстрая целевая отсечка:
+            //    При равенстве (arr == targetBestZeroWalkArr && cumWalkSec == targetBestMinWalk)
+            //    НЕ отбрасываем кандидата заранее, чтобы сработал tie-breaker по более позднему выходу из дома!
             if (k > 0 && targetBestArr < INF) {
                 if (arr > targetBestArr + PARETO_TARGET_SLACK_SEC) return false
                 if (k > targetBestRound && arr >= targetBestArr && cumWalkSec >= targetBestMinWalk) return false
-                if (arr >= targetBestZeroWalkArr && cumWalkSec >= targetBestMinWalk) return false
+                if (arr >= targetBestZeroWalkArr && cumWalkSec >= targetBestMinWalk &&
+                    (arr > targetBestZeroWalkArr || cumWalkSec > targetBestMinWalk)
+                ) return false
             }
 
             // 2. Проверка доминирования по раундам 0..k (меньше или столько же пересадок).
@@ -2831,9 +2835,17 @@ class RaptorEngine(
         }
 
         if (legsReversed.isEmpty()) return null
+        val originOptimizedLegs = optimizeOriginBoarding(
+            data = data,
+            query = query,
+            legs = legsReversed.reversed(),
+            originAccessMap = originAccessMap,
+            departureTimeSec = departureTimeSec,
+            tripSettings = tripSettings
+        )
         val rawLegs = optimizeTransferAlighting(
             data = data,
-            legs = legsReversed.reversed(),
+            legs = originOptimizedLegs,
             tripDelays = tripDelays,
             minTransferSec = minTransferSec,
             tripSettings = tripSettings
@@ -2901,6 +2913,98 @@ class RaptorEngine(
 
     private fun TransitJourney.tripSignature(): String =
         transitLegs.joinToString("|") { it.tripId }
+
+    /**
+     * Гарантированно устраняет посадку на более раннюю/дальнюю остановку маршрута (например,
+     * `Komorniki Nowa` вместо ближней `Komorniki Magazynowa` на том же рейсе 703):
+     * если вдоль первого `TransitLeg` на более поздней остановке `pos > 0` есть доступ из точки старта
+     * (`originAccessMap`), на который пользователь успевает и идти до него меньше или столько же по времени,
+     * переносим посадку вперёд на эту ближнюю остановку.
+     */
+    private fun optimizeOriginBoarding(
+        data: RaptorSchedule,
+        query: ResolvedQuery,
+        legs: List<JourneyLeg>,
+        originAccessMap: Map<Int, OriginAccess>,
+        departureTimeSec: Int,
+        tripSettings: TripSettings
+    ): List<JourneyLeg> {
+        if (legs.isEmpty() || originAccessMap.size <= 1) return legs
+        val firstWalk = legs.firstOrNull() as? JourneyLeg.WalkLeg
+        val firstTransitIdx = if (firstWalk != null) 1 else 0
+        val firstTransit = legs.getOrNull(firstTransitIdx) as? JourneyLeg.TransitLeg ?: return legs
+        if (firstTransit.stops.size < 3) return legs
+
+        val curWalkSec = firstWalk?.durationSec ?: 0
+        val curBoardStopIdx = data.stopIdToIndex[firstTransit.boardingStop.stopId] ?: -1
+        var bestPosInLeg = -1
+        var bestAccess: OriginAccess? = null
+        var bestWalkSec = curWalkSec
+
+        // Проверяем все промежуточные остановки этого же рейса (кроме конечной высадки)
+        for (i in 1 until firstTransit.stops.lastIndex) {
+            val legStop = firstTransit.stops[i]
+            val sIdx = data.stopIdToIndex[legStop.stopId] ?: continue
+            if (sIdx == curBoardStopIdx) continue
+            val access = originAccessMap[sIdx] ?: continue
+            // Пользователь должен успеть дойти до этой остановки к моменту отправления рейса
+            if (departureTimeSec + access.walkSeconds > legStop.effectiveTimeSec) continue
+            // Берём самую позднюю остановку по ходу движения, до которой идти <= лучшего текущего подхода
+            if (access.walkSeconds <= bestWalkSec) {
+                bestWalkSec = access.walkSeconds
+                bestAccess = access
+                bestPosInLeg = i
+            }
+        }
+
+        if (bestPosInLeg <= 0 || bestAccess == null) return legs
+
+        val newStops = firstTransit.stops.subList(bestPosInLeg, firstTransit.stops.size)
+        val newBoardStop = newStops.first()
+        val trimmedTransit = firstTransit.copy(
+            stops = newStops,
+            startTimeSec = newBoardStop.effectiveTimeSec
+        )
+        val routedWalk = if (bestAccess.walkSeconds > 0 && pedestrianRouter != null) {
+            pedestrianRouter.routeFastSync(
+                fromLat = query.originLat,
+                fromLon = query.originLon,
+                toLat = newBoardStop.latitude,
+                toLon = newBoardStop.longitude,
+                walkingSpeedMps = tripSettings.walkingPace.speedMps
+            )
+        } else {
+            null
+        }
+        val accDist = routedWalk?.takeIf { it.isFromRoadGraph }?.distanceMeters ?: bestAccess.distanceMeters
+        val accSec = routedWalk?.takeIf { it.isFromRoadGraph }?.durationSeconds ?: bestAccess.walkSeconds
+        val accPoly = routedWalk?.points?.takeIf { it.size >= 2 } ?: bestAccess.polyline
+
+        val result = ArrayList<JourneyLeg>(legs.size)
+        if (accSec > 0) {
+            val idealStart = (newBoardStop.effectiveTimeSec - accSec).coerceAtLeast(departureTimeSec)
+            result.add(
+                JourneyLeg.WalkLeg(
+                    fromName = query.originName,
+                    toStopId = newBoardStop.stopId,
+                    toName = newBoardStop.stopName,
+                    fromLat = query.originLat,
+                    fromLon = query.originLon,
+                    toLat = newBoardStop.latitude,
+                    toLon = newBoardStop.longitude,
+                    distanceMeters = accDist,
+                    startTimeSec = idealStart,
+                    endTimeSec = idealStart + accSec,
+                    polyline = accPoly
+                )
+            )
+        }
+        result.add(trimmedTransit)
+        for (idx in (firstTransitIdx + 1) until legs.size) {
+            result.add(legs[idx])
+        }
+        return result
+    }
 
     /**
      * Устраняет преждевременную высадку за 1–2 остановки до узла пересадки:
