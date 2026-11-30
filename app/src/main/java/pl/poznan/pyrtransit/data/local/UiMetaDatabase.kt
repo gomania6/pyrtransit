@@ -31,6 +31,13 @@ class UiMetaDatabase(private val context: Context) : Closeable {
 
     private var db: SQLiteDatabase? = null
 
+    @Volatile
+    private var fts5Available: Boolean? = null
+
+    @Volatile
+    var lastValidationError: String? = null
+        private set
+
     fun getFile(): File = File(context.filesDir, AppConfig.LOCAL_UI_META_FILENAME)
 
     fun isAvailable(): Boolean {
@@ -41,11 +48,16 @@ class UiMetaDatabase(private val context: Context) : Closeable {
     /**
      * Строгая проверка целостности `ui_meta.db` перед инициализацией движка:
      * проверяет, что SQLite-файл открывается без ошибок и содержит непустые таблицы
-     * `stops_ui`, `routes_ui`, `shapes_ui` и `stops_fts`.
+     * `stops_ui`, `routes_ui` и `shapes_ui`. Наличие модуля `fts5` проверяется безопасно
+     * (на части устройств AOSP SQLite собран без FTS5 — тогда используется LIKE-fallback).
      */
     @Synchronized
     fun validateIntegrity(expectedStopsCount: Int? = null): Boolean {
-        val database = ensureOpen() ?: return false
+        lastValidationError = null
+        val database = ensureOpen() ?: run {
+            lastValidationError = "Не удалось открыть ui_meta.db"
+            return false
+        }
         return runCatching {
             val stopsCount = database.rawQuery("SELECT COUNT(*) FROM stops_ui", null).use { c ->
                 if (c.moveToFirst()) c.getInt(0) else 0
@@ -53,12 +65,21 @@ class UiMetaDatabase(private val context: Context) : Closeable {
             val routesCount = database.rawQuery("SELECT COUNT(*) FROM routes_ui", null).use { c ->
                 if (c.moveToFirst()) c.getInt(0) else 0
             }
-            // Проверяем наличие shapes_ui и stops_fts
+            // Проверяем наличие таблицы shapes_ui
             database.rawQuery("SELECT 1 FROM shapes_ui LIMIT 1", null).use { }
-            database.rawQuery("SELECT 1 FROM stops_fts LIMIT 1", null).use { }
-            stopsCount > 0 && routesCount > 0 &&
+            // Безопасно проверяем поддержку FTS5 на текущем Android-устройстве (без падения, если модуль отсутствует)
+            fts5Available = runCatching {
+                database.rawQuery("SELECT rowid FROM stops_fts LIMIT 1", null).use { true }
+            }.getOrDefault(false)
+
+            val ok = stopsCount > 0 && routesCount > 0 &&
                 (expectedStopsCount == null || stopsCount == expectedStopsCount)
-        }.getOrElse {
+            if (!ok) {
+                lastValidationError = "ui_meta.db: stops=$stopsCount (expected=$expectedStopsCount), routes=$routesCount"
+            }
+            ok
+        }.getOrElse { e ->
+            lastValidationError = "ui_meta.db error: ${e.message ?: e.javaClass.simpleName}"
             close()
             false
         }
@@ -71,7 +92,10 @@ class UiMetaDatabase(private val context: Context) : Closeable {
         if (!file.exists() || file.length() <= 0L) return null
         return runCatching {
             SQLiteDatabase.openDatabase(file.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
-        }.onSuccess { db = it }.getOrNull()
+        }.onSuccess {
+            db = it
+            fts5Available = null
+        }.getOrNull()
     }
 
     @Synchronized
@@ -84,6 +108,7 @@ class UiMetaDatabase(private val context: Context) : Closeable {
     override fun close() {
         runCatching { db?.close() }
         db = null
+        fts5Available = null
     }
 
     fun getAllStops(): List<StopEntity> {
@@ -127,7 +152,7 @@ class UiMetaDatabase(private val context: Context) : Closeable {
         }.trim()
 
         val out = ArrayList<StopEntity>(limit)
-        if (ftsQuery.isNotEmpty()) {
+        if (ftsQuery.isNotEmpty() && fts5Available != false) {
             runCatching {
                 database.rawQuery(
                     """
@@ -153,6 +178,9 @@ class UiMetaDatabase(private val context: Context) : Closeable {
                         )
                     }
                 }
+                fts5Available = true
+            }.onFailure {
+                fts5Available = false
             }
         }
         if (out.isEmpty()) {

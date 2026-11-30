@@ -12,6 +12,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -180,6 +181,7 @@ class MapDownloader(
         targetFile: File,
         expectedSha256: String?
     ): Boolean {
+        targetFile.parentFile?.mkdirs()
         val tmpFile = File(targetFile.parentFile, "${targetFile.name}.update.tmp")
         return runCatching {
             if (tmpFile.exists()) tmpFile.delete()
@@ -192,14 +194,17 @@ class MapDownloader(
                 if (!resp.isSuccessful) return@runCatching false
                 val body = resp.body ?: return@runCatching false
                 body.byteStream().use { input ->
-                    DigestOutputStream(BufferedOutputStream(FileOutputStream(tmpFile), 128 * 1024), digest).use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read == -1) break
-                            out.write(buf, 0, read)
+                    FileOutputStream(tmpFile).use { fos ->
+                        DigestOutputStream(BufferedOutputStream(fos, 128 * 1024), digest).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = input.read(buf)
+                                if (read == -1) break
+                                out.write(buf, 0, read)
+                            }
+                            out.flush()
+                            fos.fd.sync()
                         }
-                        out.flush()
                     }
                 }
             }
@@ -212,8 +217,8 @@ class MapDownloader(
                 tmpFile.delete()
                 return@runCatching false
             }
-            if (targetFile.exists()) targetFile.delete()
-            tmpFile.renameTo(targetFile)
+            DatabaseHolder.atomicReplaceFile(tmpFile, targetFile)
+            true
         }.getOrElse {
             if (tmpFile.exists()) tmpFile.delete()
             false
@@ -225,6 +230,7 @@ class MapDownloader(
         targetFile: File,
         expectedCompressedSha256: String? = null
     ): Boolean {
+        targetFile.parentFile?.mkdirs()
         val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
         return runCatching {
             if (tmpFile.exists()) tmpFile.delete()
@@ -238,14 +244,17 @@ class MapDownloader(
                 val body = resp.body ?: return@runCatching false
                 val digestIn = DigestInputStream(BufferedInputStream(body.byteStream(), 64 * 1024), digest)
                 GZIPInputStream(digestIn, 64 * 1024).use { gz ->
-                    BufferedOutputStream(FileOutputStream(tmpFile), 128 * 1024).use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = gz.read(buf)
-                            if (read == -1) break
-                            out.write(buf, 0, read)
+                    FileOutputStream(tmpFile).use { fos ->
+                        BufferedOutputStream(fos, 128 * 1024).use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val read = gz.read(buf)
+                                if (read == -1) break
+                                out.write(buf, 0, read)
+                            }
+                            out.flush()
+                            fos.fd.sync()
                         }
-                        out.flush()
                     }
                 }
             }
@@ -260,8 +269,8 @@ class MapDownloader(
                 tmpFile.delete()
                 return@runCatching false
             }
-            if (targetFile.exists()) targetFile.delete()
-            tmpFile.renameTo(targetFile)
+            DatabaseHolder.atomicReplaceFile(tmpFile, targetFile)
+            true
         }.getOrElse {
             if (tmpFile.exists()) tmpFile.delete()
             false
@@ -289,7 +298,8 @@ class MapDownloader(
         }
 
         val remoteMeta = fetchRemoteMapVersion()
-        val tmpFile = File(context.filesDir, "${AppConfig.LOCAL_MAP_FILENAME}.tmp")
+        targetFile.parentFile?.mkdirs()
+        val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
         if (tmpFile.exists()) {
             tmpFile.delete()
         }
@@ -354,12 +364,7 @@ class MapDownloader(
                     throw IOException("Контрольная сумма SHA-256 файла карты не совпала")
                 }
 
-                if (targetFile.exists()) {
-                    targetFile.delete()
-                }
-                if (!tmpFile.renameTo(targetFile)) {
-                    throw IOException("Не удалось атомарно сохранить ${AppConfig.LOCAL_MAP_FILENAME}")
-                }
+                DatabaseHolder.atomicReplaceFile(tmpFile, targetFile)
 
                 val updatedDate = remoteMeta?.buildDate?.take(10)?.ifBlank { LocalDate.now().toString() }
                     ?: LocalDate.now().toString()

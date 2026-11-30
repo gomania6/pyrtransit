@@ -19,6 +19,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -29,9 +30,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -117,12 +120,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -130,6 +137,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.CoordinateParser
 import pl.poznan.pyrtransit.data.location.GpsReadiness
@@ -146,6 +154,7 @@ import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.model.TimeQueryMode
 import pl.poznan.pyrtransit.ui.components.LineBadge
 import pl.poznan.pyrtransit.ui.components.MapLocationPickerDialog
+import pl.poznan.pyrtransit.ui.components.MapPinPickerDialog
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
@@ -293,10 +302,9 @@ fun HomeScreen(
     }
     var showTimePickerDialog by remember { mutableStateOf(false) }
     var mapPickerField by remember { mutableStateOf<ActiveStopField?>(null) }
-    var mapPickerQuickSlot by remember { mutableStateOf<QuickDestinationSlot?>(null) }
     var mapPickerStops by remember { mutableStateOf<List<StopGroup>>(emptyList()) }
-    LaunchedEffect(mapPickerQuickSlot) {
-        if (mapPickerQuickSlot != null && mapPickerStops.isEmpty()) {
+    LaunchedEffect(state.editingSlot, showAddCustomPlaceDialog) {
+        if ((state.editingSlot != null || showAddCustomPlaceDialog) && mapPickerStops.isEmpty()) {
             mapPickerStops = viewModel.getAllStopGroupsForMap()
         }
     }
@@ -311,7 +319,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Верхний единый блок поиска в стиле Jakdojade (без лишнего TopAppBar)
+        // Верхний единый блок поиска с компактной шапкой PyrTransit
         Surface(
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier.fillMaxWidth()
@@ -321,15 +329,45 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing))
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 10.dp)
             ) {
+                AnimatedVisibility(
+                    visible = !isSearchMode,
+                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_pyrtransit_logo),
+                            contentDescription = "PyrTransit",
+                            modifier = Modifier.size(26.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "PyrTransit",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
                 AnimatedVisibility(
                     visible = isSearchMode,
                     enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
                     exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 4.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
@@ -338,7 +376,7 @@ fun HomeScreen(
                                 focusManager.clearFocus()
                                 viewModel.dismissSuggestions()
                             },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
                         }
@@ -350,11 +388,18 @@ fun HomeScreen(
                     }
                 }
 
-                // Поля «Откуда» и «Куда» с отдельной круглой кнопкой смены направления (↑↓) справа ровно на стыке
-                Box(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                // Поля «Откуда» и «Куда» слева + круглая кнопка смены направления (↑↓) справа по центру
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         // Поле 1: Откуда (зелёная точка)
                         Surface(
@@ -363,12 +408,12 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 40.dp)
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(start = 14.dp, end = 44.dp),
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -385,7 +430,7 @@ fun HomeScreen(
                                     if (state.fromQuery.isEmpty()) {
                                         Text(
                                             text = s.myLocationGps,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -397,6 +442,7 @@ fun HomeScreen(
                                         singleLine = true,
                                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                                             fontSize = 14.5.sp,
+                                            lineHeight = 19.sp,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.Medium
                                         ),
@@ -414,12 +460,12 @@ fun HomeScreen(
                                 if (state.fromQuery.isNotEmpty() || state.fromEndpoint != null) {
                                     IconButton(
                                         onClick = viewModel::resetFromToGps,
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(24.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.Close,
                                             contentDescription = s.resetToGpsTooltip,
-                                            modifier = Modifier.size(17.dp),
+                                            modifier = Modifier.size(16.dp),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -433,12 +479,12 @@ fun HomeScreen(
                                                 mapPickerStops = viewModel.getAllStopGroupsForMap()
                                             }
                                         },
-                                        modifier = Modifier.size(30.dp)
+                                        modifier = Modifier.size(26.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Map,
                                             contentDescription = s.pickOnMapLabel,
-                                            modifier = Modifier.size(19.dp),
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
@@ -453,12 +499,12 @@ fun HomeScreen(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .heightIn(min = 40.dp)
                         ) {
                             Row(
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(start = 14.dp, end = 44.dp),
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -475,7 +521,7 @@ fun HomeScreen(
                                     if (state.toQuery.isEmpty()) {
                                         Text(
                                             text = s.chooseStopPlaceholder,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp),
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
@@ -487,6 +533,7 @@ fun HomeScreen(
                                         singleLine = true,
                                         textStyle = MaterialTheme.typography.bodyMedium.copy(
                                             fontSize = 14.5.sp,
+                                            lineHeight = 19.sp,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             fontWeight = FontWeight.SemiBold
                                         ),
@@ -504,12 +551,12 @@ fun HomeScreen(
                                 if (state.toQuery.isNotEmpty() || state.toEndpoint != null) {
                                     IconButton(
                                         onClick = viewModel::clearToStop,
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier.size(24.dp)
                                     ) {
                                         Icon(
                                             Icons.Default.Close,
                                             contentDescription = s.clear,
-                                            modifier = Modifier.size(17.dp),
+                                            modifier = Modifier.size(16.dp),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
@@ -523,12 +570,12 @@ fun HomeScreen(
                                                 mapPickerStops = viewModel.getAllStopGroupsForMap()
                                             }
                                         },
-                                        modifier = Modifier.size(30.dp)
+                                        modifier = Modifier.size(26.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Outlined.Map,
                                             contentDescription = s.pickOnMapLabel,
-                                            modifier = Modifier.size(19.dp),
+                                            modifier = Modifier.size(18.dp),
                                             tint = MaterialTheme.colorScheme.primary
                                         )
                                     }
@@ -537,19 +584,16 @@ fun HomeScreen(
                         }
                     }
 
-                    // Круглая кнопка смены направления (↑↓) справа ровно посередине на стыке полей
+                    Spacer(Modifier.width(8.dp))
+
+                    // Круглая кнопка смены направления (↑↓) справа по вертикальному центру между полями
                     val canSwap = state.fromEndpoint != null || state.toEndpoint != null
                     Surface(
                         onClick = viewModel::swapFromAndTo,
                         enabled = canSwap,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 3.dp,
-                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.surface),
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .padding(end = 6.dp)
-                            .size(36.dp)
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.size(36.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
@@ -596,24 +640,29 @@ fun HomeScreen(
 
                     Surface(
                         onClick = { showTimePickerDialog = true },
-                        modifier = Modifier.weight(1f, fill = false),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .height(34.dp),
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Schedule,
                                 contentDescription = null,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(15.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
                                 text = timeChipText,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 16.sp
+                                ),
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -622,7 +671,7 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Default.KeyboardArrowDown,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -632,17 +681,21 @@ fun HomeScreen(
 
                     Surface(
                         onClick = onOpenSettings,
+                        modifier = Modifier.height(34.dp),
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Text(
                                 text = s.optionsLabel,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontSize = 13.sp,
+                                    lineHeight = 16.sp
+                                ),
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                                 softWrap = false
@@ -651,12 +704,12 @@ fun HomeScreen(
                                 Icon(
                                     imageVector = Icons.Default.Tune,
                                     contentDescription = s.tripFiltersTooltip,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 if (state.hasActiveFilters) {
                                     Box(
                                         modifier = Modifier
-                                            .size(8.dp)
+                                            .size(7.dp)
                                             .align(Alignment.TopEnd)
                                             .clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.error)
@@ -683,21 +736,26 @@ fun HomeScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp),
+                            .height(44.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Directions,
                             contentDescription = null,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
                             text = s.buildRoute,
-                            style = MaterialTheme.typography.titleSmall,
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 15.sp,
+                                lineHeight = 19.sp
+                            ),
                             fontWeight = FontWeight.SemiBold
                         )
                     }
+                }
                 }
             }
         }
@@ -705,14 +763,31 @@ fun HomeScreen(
 
         // Основное содержимое ниже поиска:
         // в режиме поиска — чистый плоский список с первой позиции (без карточек и лишних отступов),
-        // в режиме покоя — Быстрые маршруты, Объявления ZTM и История поездок.
-        LazyColumn(
+        // в режиме покоя — Быстрые маршруты и История поездок поверх монохромного водяного знака логотипа.
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .background(if (isSearchMode) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background),
-            contentPadding = if (isSearchMode) PaddingValues(0.dp) else PaddingValues(16.dp),
-            verticalArrangement = if (isSearchMode) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(16.dp)
+                .weight(1f)
+                .fillMaxWidth()
+                .background(if (isSearchMode) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background)
         ) {
+            if (!isSearchMode) {
+                val isDarkBackground = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                Image(
+                    painter = painterResource(id = R.drawable.ic_pyrtransit_logo),
+                    contentDescription = null,
+                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onBackground, BlendMode.SrcIn),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(220.dp)
+                        .graphicsLayer { alpha = if (isDarkBackground) 0.045f else 0.04f }
+                )
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = if (isSearchMode) PaddingValues(0.dp) else PaddingValues(16.dp),
+                verticalArrangement = if (isSearchMode) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(16.dp)
+            ) {
             // Если база пуста в режиме поиска
             if (isSearchMode && state.scheduleCheckCompleted && !state.graphReady) {
                 item(key = "schedule_empty_search") {
@@ -987,53 +1062,14 @@ fun HomeScreen(
 
             // Основное меню (режим покоя: скрывается при фокусе на поиске)
             if (!isSearchMode) {
-                // 1. Быстрые маршруты (Домой / В центр / На работу + пользовательские метки по координатам)
+                // 1. Быстрые маршруты (Домой / В центр / На работу + компактная карточка «+» и пользовательские метки)
                 item(key = "home_quick_routes") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = s.quickRoutesTitle,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = s.quickRoutesHint,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontSize = 11.sp,
-                                        lineHeight = 14.sp
-                                    ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(end = 6.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    editingCustomPlace = null
-                                    showAddCustomPlaceDialog = true
-                                },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = s.addSavedPlaceTitle,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Max),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             quickDestinations.forEach { dest ->
                                 val localizedTitle = when (dest.slot) {
@@ -1043,10 +1079,33 @@ fun HomeScreen(
                                 }
                                 QuickDestinationCard(
                                     destination = dest.copy(title = localizedTitle),
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
                                     onClick = { launchQuickRouteWithGps(dest) },
                                     onLongClick = { viewModel.openQuickDestinationEditor(dest.slot) }
                                 )
+                            }
+                            Surface(
+                                onClick = {
+                                    editingCustomPlace = null
+                                    showAddCustomPlaceDialog = true
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier
+                                    .width(42.dp)
+                                    .fillMaxHeight()
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Add,
+                                        contentDescription = s.addSavedPlaceTitle,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             }
                         }
                         if (customSavedPlaces.isNotEmpty()) {
@@ -1253,6 +1312,7 @@ fun HomeScreen(
                     }
                 }
             }
+            }
         }
     }
 
@@ -1406,40 +1466,9 @@ fun HomeScreen(
         )
     }
 
-    // Диалог выбора адреса или остановки на карте для быстрой карточки («Домой» / «На работу» / «В центр»)
-    val quickSlotOnMap = mapPickerQuickSlot
-    if (quickSlotOnMap != null) {
-        val initLat = state.userLocation?.latitude ?: AppConfig.POZNAN_CENTER_LAT
-        val initLon = state.userLocation?.longitude ?: AppConfig.POZNAN_CENTER_LON
-        val slotTitle = when (quickSlotOnMap) {
-            QuickDestinationSlot.HOME -> s.quickHome
-            QuickDestinationSlot.CENTER -> s.quickCenter
-            QuickDestinationSlot.WORK -> s.quickWork
-        }
-        MapLocationPickerDialog(
-            title = s.stopForSlotTitle(slotTitle),
-            localMapFile = remember { viewModel.getLocalMapFile() },
-            initialLat = initLat,
-            initialLon = initLon,
-            stopGroups = mapPickerStops,
-            onReverseGeocode = { lat, lon ->
-                viewModel.reverseGeocodeLocation(lat, lon, mapPickerStops)
-            },
-            onPickStop = { group ->
-                mapPickerQuickSlot = null
-                viewModel.assignQuickDestination(quickSlotOnMap, group)
-            },
-            onPickLocation = { addr ->
-                mapPickerQuickSlot = null
-                viewModel.assignQuickDestinationAddress(quickSlotOnMap, addr)
-            },
-            onDismiss = { mapPickerQuickSlot = null }
-        )
-    }
-
-    // Диалог выбора адреса (FTS5), остановки, точки на карте или координат для быстрой карточки
+    // Интерактивный выбор точки на карте для быстрого слота («Домой» / «В центр» / «На работу»)
     val editingSlot = state.editingSlot
-    if (editingSlot != null && mapPickerQuickSlot == null) {
+    if (editingSlot != null) {
         val slotTitle = when (editingSlot) {
             QuickDestinationSlot.HOME -> s.quickHome
             QuickDestinationSlot.CENTER -> s.quickCenter
@@ -1448,333 +1477,92 @@ fun HomeScreen(
         val currentSlotSaved = remember(editingSlot, quickDestinations) {
             quickDestinations.firstOrNull { it.slot == editingSlot }?.savedPlace
         }
-        var slotCoordsText by remember(editingSlot) {
-            val initCoords = currentSlotSaved?.takeIf { it.isAddress }?.let {
-                CoordinateParser.parse("${it.latitude}, ${it.longitude}")?.format().orEmpty()
-            }.orEmpty()
-            mutableStateOf(initCoords)
+        val hasSavedCoords = currentSlotSaved != null &&
+            (currentSlotSaved.latitude != 0.0 || currentSlotSaved.longitude != 0.0)
+        val initLat = if (hasSavedCoords) {
+            currentSlotSaved!!.latitude
+        } else {
+            state.userLocation?.latitude ?: AppConfig.POZNAN_CENTER_LAT
         }
-        var slotCustomTitle by remember(editingSlot) {
-            mutableStateOf(currentSlotSaved?.title?.takeIf { it.isNotBlank() } ?: slotTitle)
+        val initLon = if (hasSavedCoords) {
+            currentSlotSaved!!.longitude
+        } else {
+            state.userLocation?.longitude ?: AppConfig.POZNAN_CENTER_LON
         }
-        val parsedSlotCoords = remember(slotCoordsText) { CoordinateParser.parse(slotCoordsText) }
-        val hasSlotCoordError = slotCoordsText.isNotBlank() && parsedSlotCoords == null
 
-        AlertDialog(
-            onDismissRequest = viewModel::closeQuickDestinationEditor,
-            title = { Text(s.stopForSlotTitle(slotTitle), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = state.slotSearchQuery,
-                        onValueChange = viewModel::onSlotSearchQueryChange,
-                        placeholder = {
-                            Text(
-                                text = s.searchStopPlaceholder,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
+        MapPinPickerDialog(
+            title = s.stopForSlotTitle(slotTitle),
+            localMapFile = remember { viewModel.getLocalMapFile() },
+            initialLat = initLat,
+            initialLon = initLon,
+            initialName = currentSlotSaved?.title?.takeIf { it.isNotBlank() }.orEmpty(),
+            stopGroups = mapPickerStops,
+            onReverseGeocode = { lat, lon ->
+                viewModel.reverseGeocodeLocation(lat, lon, mapPickerStops)
+            },
+            onSearchAddresses = { query -> viewModel.searchAddressesForMapPicker(query) },
+            onSearchStops = { query -> viewModel.searchStopsForMapPicker(query) },
+            onRequestMyLocation = { viewModel.fetchCurrentGpsPair() },
+            onSave = { selection ->
+                val snapped = selection.snappedStop
+                if (snapped != null && selection.name.equals(snapped.displayName, ignoreCase = true)) {
+                    viewModel.assignQuickDestination(editingSlot, snapped)
+                } else {
+                    viewModel.assignQuickDestinationCoordinates(
+                        slot = editingSlot,
+                        customTitle = selection.name,
+                        latitude = selection.latitude,
+                        longitude = selection.longitude,
+                        subtitle = selection.subtitle
                     )
-                    OutlinedTextField(
-                        value = slotCoordsText,
-                        onValueChange = { slotCoordsText = it },
-                        label = { Text(s.coordinatesFieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        placeholder = {
-                            Text(
-                                text = s.coordinatesFieldHint,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 12.sp
-                            )
-                        },
-                        singleLine = true,
-                        isError = hasSlotCoordError,
-                        supportingText = when {
-                            hasSlotCoordError -> {
-                                { Text(s.invalidCoordinatesError, fontSize = 11.sp) }
-                            }
-                            parsedSlotCoords != null -> {
-                                { Text("✓ ${parsedSlotCoords.format()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary) }
-                            }
-                            else -> null
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = {
-                                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
-                                    if (clip.isNotEmpty()) slotCoordsText = clip
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentPaste,
-                                    contentDescription = s.pasteFromClipboardAction,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    if (parsedSlotCoords != null) {
-                        OutlinedTextField(
-                            value = slotCustomTitle,
-                            onValueChange = { slotCustomTitle = it },
-                            label = { Text(s.placeNameFieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        )
-                        Button(
-                            onClick = {
-                                viewModel.assignQuickDestinationCoordinates(
-                                    slot = editingSlot,
-                                    customTitle = slotCustomTitle,
-                                    latitude = parsedSlotCoords.latitude,
-                                    longitude = parsedSlotCoords.longitude
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(s.saveCoordinatesAction)
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = { mapPickerQuickSlot = editingSlot },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.Map, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(s.pickOnMapLabel)
-                    }
-                    LazyColumn(modifier = Modifier.heightIn(max = 220.dp)) {
-                        if (state.slotAddressResults.isNotEmpty() || state.isSearchingSlotAddresses) {
-                            item(key = "slot_addr_header") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = s.addressesSectionTitle,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.tertiary
-                                    )
-                                    if (state.isSearchingSlotAddresses) {
-                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                                    }
-                                }
-                            }
-                            items(state.slotAddressResults, key = { "addr_${it.id}" }) { addr ->
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { viewModel.assignQuickDestinationAddress(editingSlot, addr) }
-                                        .padding(vertical = 9.dp, horizontal = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (addr.isPoi) Icons.Default.Place else Icons.Default.Home,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.tertiary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = addr.displayName,
-                                            fontWeight = FontWeight.Medium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = addr.subtitle,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                                HorizontalDivider()
-                            }
-                        }
-                        items(state.slotSearchResults, key = { "stop_${it.primaryStopId}" }) { group ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { viewModel.assignQuickDestination(editingSlot, group) }
-                                    .padding(vertical = 9.dp, horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.LocationOn,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = group.displayName,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val zonesText = "${s.zonePrefix} ${group.zones.joinToString("/").ifEmpty { "A" }}"
-                                    val platformsText = if (group.platformCount > 1) " • ${group.platformCount} ${s.platformsShort}" else ""
-                                    Text(
-                                        text = "$zonesText$platformsText",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            HorizontalDivider()
-                        }
-                    }
                 }
             },
-            confirmButton = {
-                TextButton(onClick = viewModel::closeQuickDestinationEditor) {
-                    Text(s.close)
-                }
-            }
+            onDismiss = viewModel::closeQuickDestinationEditor
         )
     }
 
-    // Диалог добавления / редактирования пользовательской метки по координатам («Склад», «Вход Б» и т.д.)
+    // Интерактивный выбор точки на карте для пользовательской метки («Новая метка» / редактирование)
     if (showAddCustomPlaceDialog) {
         val initialPlace = editingCustomPlace
-        var customName by remember(initialPlace) { mutableStateOf(initialPlace?.title.orEmpty()) }
-        var customCoords by remember(initialPlace) {
-            val initStr = initialPlace?.let {
-                CoordinateParser.parse("${it.latitude}, ${it.longitude}")?.format().orEmpty()
-            }.orEmpty()
-            mutableStateOf(initStr)
-        }
-        val parsedCustom = remember(customCoords) { CoordinateParser.parse(customCoords) }
-        val hasCustomError = customCoords.isNotBlank() && parsedCustom == null
+        val initLat = initialPlace?.latitude ?: state.userLocation?.latitude ?: AppConfig.POZNAN_CENTER_LAT
+        val initLon = initialPlace?.longitude ?: state.userLocation?.longitude ?: AppConfig.POZNAN_CENTER_LON
 
-        AlertDialog(
-            onDismissRequest = {
+        MapPinPickerDialog(
+            title = if (initialPlace == null) s.addSavedPlaceTitle else s.editSavedPlaceTitle,
+            localMapFile = remember { viewModel.getLocalMapFile() },
+            initialLat = initLat,
+            initialLon = initLon,
+            initialName = initialPlace?.title.orEmpty(),
+            stopGroups = mapPickerStops,
+            onReverseGeocode = { lat, lon ->
+                viewModel.reverseGeocodeLocation(lat, lon, mapPickerStops)
+            },
+            onSearchAddresses = { query -> viewModel.searchAddressesForMapPicker(query) },
+            onSearchStops = { query -> viewModel.searchStopsForMapPicker(query) },
+            onRequestMyLocation = { viewModel.fetchCurrentGpsPair() },
+            onSave = { selection ->
+                viewModel.saveCustomSavedPlace(
+                    title = selection.name,
+                    latitude = selection.latitude,
+                    longitude = selection.longitude,
+                    subtitle = selection.subtitle,
+                    previousTitle = initialPlace?.title
+                )
                 showAddCustomPlaceDialog = false
                 editingCustomPlace = null
             },
-            title = {
-                Text(
-                    text = if (initialPlace == null) s.addSavedPlaceTitle else s.editSavedPlaceTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(
-                        value = customName,
-                        onValueChange = { customName = it },
-                        label = { Text(s.placeNameFieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
-                    OutlinedTextField(
-                        value = customCoords,
-                        onValueChange = { customCoords = it },
-                        label = { Text(s.coordinatesFieldLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        placeholder = {
-                            Text(
-                                text = s.coordinatesFieldHint,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontSize = 12.sp
-                            )
-                        },
-                        singleLine = true,
-                        isError = hasCustomError,
-                        supportingText = when {
-                            hasCustomError -> {
-                                { Text(s.invalidCoordinatesError, fontSize = 11.sp) }
-                            }
-                            parsedCustom != null -> {
-                                { Text("✓ ${parsedCustom.format()}", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary) }
-                            }
-                            else -> null
-                        },
-                        trailingIcon = {
-                            IconButton(
-                                onClick = {
-                                    val clip = clipboardManager.getText()?.text?.trim().orEmpty()
-                                    if (clip.isNotEmpty()) customCoords = clip
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.ContentPaste,
-                                    contentDescription = s.pasteFromClipboardAction,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    )
+            onDelete = if (initialPlace != null) {
+                {
+                    viewModel.deleteCustomSavedPlace(initialPlace.title)
+                    showAddCustomPlaceDialog = false
+                    editingCustomPlace = null
                 }
+            } else {
+                null
             },
-            confirmButton = {
-                Button(
-                    enabled = parsedCustom != null,
-                    onClick = {
-                        val coords = parsedCustom ?: return@Button
-                        viewModel.saveCustomSavedPlace(
-                            title = customName,
-                            latitude = coords.latitude,
-                            longitude = coords.longitude,
-                            previousTitle = initialPlace?.title
-                        )
-                        showAddCustomPlaceDialog = false
-                        editingCustomPlace = null
-                    }
-                ) {
-                    Text(s.saveCoordinatesAction)
-                }
-            },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (initialPlace != null) {
-                        TextButton(
-                            onClick = {
-                                viewModel.deleteCustomSavedPlace(initialPlace.title)
-                                showAddCustomPlaceDialog = false
-                                editingCustomPlace = null
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(4.dp))
-                            Text(s.deleteSavedPlaceAction, color = MaterialTheme.colorScheme.error)
-                        }
-                    }
-                    TextButton(
-                        onClick = {
-                            showAddCustomPlaceDialog = false
-                            editingCustomPlace = null
-                        }
-                    ) {
-                        Text(s.close)
-                    }
-                }
+            onDismiss = {
+                showAddCustomPlaceDialog = false
+                editingCustomPlace = null
             }
         )
     }
@@ -2231,8 +2019,8 @@ private fun QuickDestinationCard(
         border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = icon,

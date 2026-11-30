@@ -102,6 +102,21 @@ class HomeViewModel(
         nearbyStops: List<StopGroup>
     ): AddressResult = reverseGeocoder.reverseGeocode(lat, lon, nearbyStops)
 
+    suspend fun searchStopsForMapPicker(query: String): List<StopGroup> =
+        transitGraphRepository.searchStopGroups(query, limit = 8)
+
+    suspend fun searchAddressesForMapPicker(query: String): List<AddressResult> =
+        addressSearchProvider.searchAddresses(query, limit = 8)
+
+    suspend fun fetchCurrentGpsPair(): Pair<Double, Double>? {
+        val fresh = (locationProvider.getStrictCurrentLocation() as? StrictLocationResult.Success)?.location
+        if (fresh != null) {
+            _uiState.update { it.copy(userLocation = fresh) }
+            return fresh.latitude to fresh.longitude
+        }
+        return _uiState.value.userLocation?.let { it.latitude to it.longitude }
+    }
+
     private val _uiState = MutableStateFlow(HomeUiState())
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
@@ -139,8 +154,7 @@ class HomeViewModel(
     private var slotSearchJob: Job? = null
 
     init {
-        val initialReady = transitGraphRepository.graph.value != null ||
-            transitGraphRepository.hasNonEmptyDatabaseFileSync()
+        val initialReady = transitGraphRepository.isReady.value
         _uiState.update { it.copy(graphReady = initialReady) }
 
         // Восстанавливаем последний активный маршрут (чтобы при возврате с результатов можно было сразу его изменить)
@@ -156,11 +170,22 @@ class HomeViewModel(
             }
         }
         viewModelScope.launch {
+            transitGraphRepository.isReady.collect { ready ->
+                _uiState.update {
+                    it.copy(
+                        graphReady = ready,
+                        scheduleCheckCompleted = true
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
             transitGraphRepository.localScheduleStatus.collect { status ->
                 if (status != null) {
+                    val ready = status.isReady && transitGraphRepository.isReady.value
                     _uiState.update {
                         it.copy(
-                            graphReady = status.isReady,
+                            graphReady = ready,
                             scheduleCheckCompleted = true
                         )
                     }
@@ -207,11 +232,13 @@ class HomeViewModel(
             // Проверяем фактическое наличие локальной базы GTFS на диске и её календарный диапазон (end_date >= today)
             val status = transitGraphRepository.verifyLocalScheduleStatus()
             val graph = transitGraphRepository.ensureLoadedForToday()
-            val ready = status.isReady || (graph != null && status.isCalendarCurrent)
+            val ready = transitGraphRepository.isReady.value && (status.isReady || (graph != null && status.isCalendarCurrent))
             if (ready) {
                 preferencesRepository.syncLocalSchedulePresenceIfNeeded(
                     dbLastModifiedMs = transitGraphRepository.getDatabaseLastModifiedMs()
                 )
+            } else {
+                preferencesRepository.clearScheduleSyncMetadata()
             }
             _uiState.update {
                 it.copy(
@@ -879,17 +906,19 @@ class HomeViewModel(
         slot: QuickDestinationSlot,
         customTitle: String,
         latitude: Double,
-        longitude: Double
+        longitude: Double,
+        subtitle: String = ""
     ) {
         val formatted = CoordinateParser.parse("$latitude, $longitude")?.format()
             ?: "$latitude, $longitude"
         val title = customTitle.trim().ifEmpty { formatted }
+        val resolvedSub = subtitle.trim().ifEmpty { formatted }
         viewModelScope.launch {
             preferencesRepository.setQuickDestinationPlace(
                 slot = slot,
                 place = SavedPlace(
                     title = title,
-                    subtitle = formatted,
+                    subtitle = resolvedSub,
                     latitude = latitude,
                     longitude = longitude,
                     stopId = null

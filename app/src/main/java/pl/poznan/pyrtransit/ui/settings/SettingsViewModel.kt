@@ -67,8 +67,12 @@ class SettingsViewModel(
                     )
                 }
             }
-            val (stops, trips) = runCatching { transitGraphRepository.getDatabaseCounts() }
-                .getOrDefault(0 to 0)
+            val (stops, trips) = if (status?.isReady == true) {
+                runCatching { transitGraphRepository.getDatabaseCounts() }
+                    .getOrDefault(0 to 0)
+            } else {
+                0 to 0
+            }
             val meta = runCatching { preferencesRepository.getSyncMetadata() }.getOrNull()
             val dbModMs = transitGraphRepository.getDatabaseLastModifiedMs()
             val buildDate = meta?.prebuiltBuildDate?.takeIf { it.isNotBlank() }?.take(10)

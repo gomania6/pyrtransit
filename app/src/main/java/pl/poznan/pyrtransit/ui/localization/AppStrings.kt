@@ -98,7 +98,13 @@ data class AppExtendedStrings(
     val deleteSavedPlaceAction: String = "Удалить",
     val storageUsageSummary: (String, String, String) -> String = { db, cache, total ->
         "База: $db МБ • Кэш: $cache МБ • Всего: $total МБ"
-    }
+    },
+    val mapPinSearchHint: String = "Адрес, остановка или координаты",
+    val mapPinMoveHint: String = "Передвигайте карту, чтобы выбрать точку",
+    val mapPinJumpToCoords: String = "Перейти к координатам",
+    val mapPinMyLocationTooltip: String = "Моё местоположение",
+    val mapPinSearchTooltip: String = "Поиск адреса или координат",
+    val mapPinClipboardNoCoords: String = "В буфере нет координат"
 )
 
 data class AppStrings(
@@ -453,6 +459,12 @@ data class AppStrings(
     val editSavedPlaceTitle: String get() = ext.editSavedPlaceTitle
     val deleteSavedPlaceAction: String get() = ext.deleteSavedPlaceAction
     val storageUsageSummary: (String, String, String) -> String get() = ext.storageUsageSummary
+    val mapPinSearchHint: String get() = ext.mapPinSearchHint
+    val mapPinMoveHint: String get() = ext.mapPinMoveHint
+    val mapPinJumpToCoords: String get() = ext.mapPinJumpToCoords
+    val mapPinMyLocationTooltip: String get() = ext.mapPinMyLocationTooltip
+    val mapPinSearchTooltip: String get() = ext.mapPinSearchTooltip
+    val mapPinClipboardNoCoords: String get() = ext.mapPinClipboardNoCoords
 
     fun languageName(language: AppLanguage): String = when (language) {
         AppLanguage.SYSTEM -> languageSystemDefault
@@ -1189,7 +1201,13 @@ private val UkrainianStrings = AppStrings(
         addSavedPlaceTitle = "Нова мітка",
         editSavedPlaceTitle = "Редагувати мітку",
         deleteSavedPlaceAction = "Видалити",
-        storageUsageSummary = { db, cache, total -> "База: $db МБ • Кеш: $cache МБ • Усього: $total МБ" }
+        storageUsageSummary = { db, cache, total -> "База: $db МБ • Кеш: $cache МБ • Усього: $total МБ" },
+        mapPinSearchHint = "Адреса, зупинка або координати",
+        mapPinMoveHint = "Пересувайте мапу, щоб вибрати точку",
+        mapPinJumpToCoords = "Перейти до координат",
+        mapPinMyLocationTooltip = "Моє місцезнаходження",
+        mapPinSearchTooltip = "Пошук адреси або координат",
+        mapPinClipboardNoCoords = "У буфері немає координат"
     )
 )
 
@@ -1538,7 +1556,13 @@ private val PolishStrings = AppStrings(
         addSavedPlaceTitle = "Nowe miejsce",
         editSavedPlaceTitle = "Edytuj miejsce",
         deleteSavedPlaceAction = "Usuń",
-        storageUsageSummary = { db, cache, total -> "Baza: $db MB • Cache: $cache MB • Razem: $total MB" }
+        storageUsageSummary = { db, cache, total -> "Baza: $db MB • Cache: $cache MB • Razem: $total MB" },
+        mapPinSearchHint = "Adres, przystanek lub współrzędne",
+        mapPinMoveHint = "Przesuń mapę, aby wybrać punkt",
+        mapPinJumpToCoords = "Przejdź do współrzędnych",
+        mapPinMyLocationTooltip = "Moja lokalizacja",
+        mapPinSearchTooltip = "Szukaj adresu lub współrzędnych",
+        mapPinClipboardNoCoords = "Brak współrzędnych w schowku"
     )
 )
 
@@ -1880,7 +1904,13 @@ private val EnglishStrings = AppStrings(
         addSavedPlaceTitle = "New saved place",
         editSavedPlaceTitle = "Edit saved place",
         deleteSavedPlaceAction = "Delete",
-        storageUsageSummary = { db, cache, total -> "DB: $db MB • Cache: $cache MB • Total: $total MB" }
+        storageUsageSummary = { db, cache, total -> "DB: $db MB • Cache: $cache MB • Total: $total MB" },
+        mapPinSearchHint = "Address, stop or coordinates",
+        mapPinMoveHint = "Move the map to pick a point",
+        mapPinJumpToCoords = "Go to coordinates",
+        mapPinMyLocationTooltip = "My location",
+        mapPinSearchTooltip = "Search address or coordinates",
+        mapPinClipboardNoCoords = "No coordinates in clipboard"
     )
 )
 
@@ -2222,6 +2252,12 @@ private val GermanStrings = AppStrings(
         addSavedPlaceTitle = "Neuer gespeicherter Ort",
         editSavedPlaceTitle = "Ort bearbeiten",
         deleteSavedPlaceAction = "Löschen",
-        storageUsageSummary = { db, cache, total -> "DB: $db MB • Cache: $cache MB • Gesamt: $total MB" }
+        storageUsageSummary = { db, cache, total -> "DB: $db MB • Cache: $cache MB • Gesamt: $total MB" },
+        mapPinSearchHint = "Adresse, Haltestelle oder Koordinaten",
+        mapPinMoveHint = "Karte verschieben, um einen Punkt zu wählen",
+        mapPinJumpToCoords = "Zu Koordinaten springen",
+        mapPinMyLocationTooltip = "Mein Standort",
+        mapPinSearchTooltip = "Adresse oder Koordinaten suchen",
+        mapPinClipboardNoCoords = "Keine Koordinaten in der Zwischenablage"
     )
 )

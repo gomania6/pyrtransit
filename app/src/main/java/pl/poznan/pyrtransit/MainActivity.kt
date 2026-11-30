@@ -128,16 +128,19 @@ class MainActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             val status = transitGraphRepository.verifyLocalScheduleStatus()
-            if (status.isReady) {
+            val loaded = if (status.isReady) transitGraphRepository.ensureLoadedForToday() else null
+            if (status.isReady && loaded != null && loaded.stopCount > 0) {
                 preferencesRepository.syncLocalSchedulePresenceIfNeeded(
                     dbLastModifiedMs = transitGraphRepository.getDatabaseLastModifiedMs()
                 )
+                transitGraphRepository.searchStopGroups("", limit = 1)
+            } else {
+                preferencesRepository.clearScheduleSyncMetadata()
             }
-            transitGraphRepository.ensureLoadedForToday()
-            transitGraphRepository.searchStopGroups("", limit = 1)
             val settings = preferencesRepository.getAppSettings()
-            if (settings.autoUpdateSchedule && isOnUnmeteredWifi()) {
-                checkAndAutoUpdateScheduleInBackground()
+            val needsEmergencyRecovery = transitGraphRepository.todayUncoveredByHybrid
+            if (needsEmergencyRecovery || (settings.autoUpdateSchedule && isOnUnmeteredWifi())) {
+                checkAndAutoUpdateScheduleInBackground(forceEmergencyFallback = needsEmergencyRecovery)
             }
         }
 
@@ -273,15 +276,18 @@ class MainActivity : ComponentActivity() {
      * Тихая проверка обновлений расписания ZTM при запуске приложения (в фоне на IO):
      * если вышла новая версия маршрутов/расписания — автоматически скачивает и обновляет граф.
      */
-    private fun checkAndAutoUpdateScheduleInBackground() {
+    private fun checkAndAutoUpdateScheduleInBackground(forceEmergencyFallback: Boolean = false) {
         lifecycleScope.launch(Dispatchers.IO) {
             runCatching {
                 val hasData = transitGraphRepository.hasDatabaseData()
                 val localMeta = preferencesRepository.getSyncMetadata()
+                val todayEpochDay = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Warsaw")).toEpochDay()
 
                 if (AppConfig.isPrebuiltScheduleConfigured()) {
                     val remote = prebuiltDbDownloader.fetchRemoteVersion()
-                    if (remote != null) {
+                    val remoteCoversToday = remote != null &&
+                        (remote.baseEpochDay <= 0 || todayEpochDay >= remote.baseEpochDay.toLong())
+                    if (remote != null && remoteCoversToday) {
                         val hasRail = transitGraphRepository.hasRailData()
                         val needsRailRepair = remote.railTripsCount > 0 && !hasRail
                         val remoteBinSha = remote.raptorBinSha256
@@ -291,24 +297,33 @@ class MainActivity : ComponentActivity() {
                             localMeta.prebuiltDbSha256 != null &&
                             localMeta.prebuiltDbSha256.equals(remoteBinSha, ignoreCase = true)
                         if (!isSame) {
-                            prebuiltDbDownloader.syncFromGitHubReleases(forceDownload = needsRailRepair).collect()
-                            transitGraphRepository.reloadForToday(preferDiskCache = true)
+                            val synced = runCatching {
+                                prebuiltDbDownloader.syncFromGitHubReleases(
+                                    forceDownload = needsRailRepair || forceEmergencyFallback
+                                ).collect()
+                                val reloaded = transitGraphRepository.reloadForToday(preferDiskCache = false)
+                                reloaded != null && reloaded.stopCount > 0
+                            }.getOrDefault(false)
+                            if (synced) return@runCatching
+                        } else {
+                            return@runCatching
                         }
                     }
-                    // Если настроен предсобранный релиз GitHub (с электричками KW/Polregio) и база уже есть,
+                    // Если настроен предсобранный релиз GitHub (с электричками KW/Polregio) и валидная база уже есть,
                     // НЕ перезаписываем её в фоне через ZTM-only GtfsImporter при временной ошибке сети!
-                    if (hasData) return@runCatching
+                    if (hasData && !forceEmergencyFallback) return@runCatching
                 }
 
-                val headers = gtfsImporter.fetchRemoteHeaders() ?: return@runCatching
-                val unchanged = hasData && (
+                // Аварийный потоковый импорт актуального архива ZTM на сегодняшнюю дату
+                val headers = gtfsImporter.fetchRemoteHeaders()
+                val unchanged = hasData && !forceEmergencyFallback && headers != null && (
                     (!headers.etag.isNullOrBlank() && headers.etag == localMeta.etag) ||
                         (!headers.lastModified.isNullOrBlank() && headers.lastModified == localMeta.lastModified) ||
                         (!headers.archiveName.isNullOrBlank() && headers.archiveName == localMeta.archiveName)
                     )
                 if (!unchanged) {
                     gtfsImporter.downloadAndImport().collect()
-                    transitGraphRepository.reloadForToday()
+                    transitGraphRepository.reloadForToday(preferDiskCache = false)
                 }
             }
         }

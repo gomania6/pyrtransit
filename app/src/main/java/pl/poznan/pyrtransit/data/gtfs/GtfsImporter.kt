@@ -111,10 +111,13 @@ class GtfsImporter(
 
                 // Сначала полностью скачиваем архив во временный файл, чтобы обрыв сети не стёр рабочую базу
                 emit(GtfsImportProgress("Скачивание архива GTFS…", 0.04f))
+                tmpZip.parentFile?.mkdirs()
                 if (tmpZip.exists()) tmpZip.delete()
                 body.byteStream().use { input ->
                     FileOutputStream(tmpZip).use { output ->
                         input.copyTo(output, bufferSize = 64 * 1024)
+                        output.flush()
+                        output.fd.sync()
                     }
                 }
             }
@@ -135,7 +138,7 @@ class GtfsImporter(
             emit(GtfsImportProgress("Расписание ZTM обновлено", 1f, isFinished = true))
         } finally {
             runCatching { if (tmpZip.exists()) tmpZip.delete() }
-            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false)
+            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false, includeTmpFiles = false)
         }
     }.flowOn(Dispatchers.IO)
 

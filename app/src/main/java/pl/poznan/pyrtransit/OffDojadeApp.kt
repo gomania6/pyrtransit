@@ -10,6 +10,7 @@ import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.startKoin
 import org.maplibre.android.MapLibre
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
+import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
 import pl.poznan.pyrtransit.di.appModule
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
@@ -33,13 +34,19 @@ class OffDojadeApp : Application() {
         // и заранее прогреваем граф RAPTOR (на сегодня и на завтра)
         val databaseHolder: DatabaseHolder = get()
         val graphRepo: TransitGraphRepository = get()
+        val preferencesRepository: PreferencesRepository = get()
         appScope.launch {
             runCatching {
-                databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false)
-                graphRepo.ensureLoadedForToday()
-                graphRepo.searchStopGroups("", limit = 1)
-                val tomorrow = LocalDate.now(ZoneId.of("Europe/Warsaw")).plusDays(1)
-                graphRepo.buildGraphForDate(tomorrow)
+                databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false, includeTmpFiles = true)
+                val status = graphRepo.verifyLocalScheduleStatus()
+                val loaded = if (status.isReady) graphRepo.ensureLoadedForToday() else null
+                if (loaded != null && loaded.stopCount > 0) {
+                    graphRepo.searchStopGroups("", limit = 1)
+                    val tomorrow = LocalDate.now(ZoneId.of("Europe/Warsaw")).plusDays(1)
+                    graphRepo.buildGraphForDate(tomorrow)
+                } else {
+                    preferencesRepository.clearScheduleSyncMetadata()
+                }
             }
         }
     }

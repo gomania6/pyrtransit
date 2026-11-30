@@ -24,6 +24,8 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.DigestOutputStream
 import java.security.MessageDigest
+import java.time.LocalDate
+import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
 
@@ -133,22 +135,39 @@ class PrebuiltDbDownloader(
     ): Flow<GtfsImportProgress> = flow {
         val binFile = databaseHolder.getRaptorBinFile()
         val uiFile = databaseHolder.getUiMetaDbFile()
+        val todayEpochDay = LocalDate.now(ZoneId.of("Europe/Warsaw")).toEpochDay()
+        if (remote.baseEpochDay > 0 && todayEpochDay < remote.baseEpochDay.toLong()) {
+            throw IOException(
+                "Сборка расписания на GitHub не покрывает сегодняшнюю дату " +
+                    "(baseEpochDay=${remote.baseEpochDay}, today=$todayEpochDay)"
+            )
+        }
         val localHash = preferencesRepository.getSyncMetadata().prebuiltDbSha256
         val remoteBinSha = remote.raptorBinSha256.orEmpty()
         val remoteUiSha = remote.uiMetaSha256.orEmpty()
 
-        val localBinValid = binFile.exists() &&
-            uiFile.exists() &&
-            uiFile.length() > 0L &&
-            RaptorBinaryStore.validateFile(binFile, verifyCrc = false).isValid
+        val localBinValid = transitGraphRepository?.hasDatabaseData()
+            ?: (binFile.exists() &&
+                uiFile.exists() &&
+                uiFile.length() > 0L &&
+                RaptorBinaryStore.validateFile(binFile, verifyCrc = true).isValid)
 
         if (!forceDownload && localBinValid && localHash != null && localHash.equals(remoteBinSha, ignoreCase = true)) {
-            emit(GtfsImportProgress("База расписания уже актуальна (${remote.buildDate.take(10)})", 1f, isFinished = true))
+            emit(
+                GtfsImportProgress(
+                    stage = "База расписания уже актуальна (${remote.buildDate.take(10)})",
+                    progress = 1f,
+                    rowsImported = remote.tripsCount,
+                    isFinished = true
+                )
+            )
             return@flow
         }
 
-        val binTmp = File(context.filesDir, "${AppConfig.LOCAL_RAPTOR_BIN_FILENAME}.tmp")
-        val uiTmp = File(context.filesDir, "${AppConfig.LOCAL_UI_META_FILENAME}.tmp")
+        binFile.parentFile?.mkdirs()
+        uiFile.parentFile?.mkdirs()
+        val binTmp = File(binFile.parentFile, "${binFile.name}.tmp")
+        val uiTmp = File(uiFile.parentFile, "${uiFile.name}.tmp")
         val baseDir = AppConfig.SCHEDULE_VERSION_URL.substringBeforeLast('/')
         val binUrl = remote.raptorBinFilename?.let { "$baseDir/$it" } ?: AppConfig.SCHEDULE_RAPTOR_BIN_GZ_URL
         val uiUrl = remote.uiMetaFilename?.let { "$baseDir/$it" } ?: AppConfig.SCHEDULE_UI_META_GZ_URL
@@ -210,11 +229,11 @@ class PrebuiltDbDownloader(
             }
 
             transitGraphRepository?.closeBinaryStoreForAtomicReplace()
-            atomicReplace(binTmp, binFile)
-            atomicReplace(uiTmp, uiFile)
+            DatabaseHolder.atomicReplaceFile(binTmp, binFile)
+            DatabaseHolder.atomicReplaceFile(uiTmp, uiFile)
 
-            // Гарантированно удаляем старую Room-базу (~150 МБ), кэши и .tmp/.zip/.txt
-            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true)
+            // Гарантированно удаляем старую Room-базу (~150 МБ) и legacy-кэши, НЕ трогая активные .tmp-файлы карты
+            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true, includeTmpFiles = false)
 
             preferencesRepository.updatePrebuiltDbMetadata(
                 sha256 = remoteBinSha,
@@ -264,20 +283,24 @@ class PrebuiltDbDownloader(
                     var lastEmit = 0L
                     val buffer = ByteArray(128 * 1024)
 
+                    destTmp.parentFile?.mkdirs()
                     GZIPInputStream(BufferedInputStream(body.byteStream(), 256 * 1024), 256 * 1024).use { gzis ->
-                        DigestOutputStream(BufferedOutputStream(FileOutputStream(destTmp), 256 * 1024), digest).use { out ->
-                            while (true) {
-                                val read = gzis.read(buffer)
-                                if (read == -1) break
-                                out.write(buffer, 0, read)
-                                writtenBytes += read
-                                val now = System.currentTimeMillis()
-                                if (now - lastEmit >= 120L) {
-                                    lastEmit = now
-                                    onProgress((writtenBytes.toFloat() / expectedBytes.toFloat()).coerceIn(0f, 1f))
+                        FileOutputStream(destTmp).use { fos ->
+                            DigestOutputStream(BufferedOutputStream(fos, 256 * 1024), digest).use { out ->
+                                while (true) {
+                                    val read = gzis.read(buffer)
+                                    if (read == -1) break
+                                    out.write(buffer, 0, read)
+                                    writtenBytes += read
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastEmit >= 120L) {
+                                        lastEmit = now
+                                        onProgress((writtenBytes.toFloat() / expectedBytes.toFloat()).coerceIn(0f, 1f))
+                                    }
                                 }
+                                out.flush()
+                                fos.fd.sync()
                             }
-                            out.flush()
                         }
                     }
 
@@ -292,17 +315,5 @@ class PrebuiltDbDownloader(
             }
         }
         throw lastError ?: IOException("Не удалось скачать $url")
-    }
-
-    private fun atomicReplace(tmp: File, target: File) {
-        try {
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: Exception) {
-            if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
-        }
     }
 }

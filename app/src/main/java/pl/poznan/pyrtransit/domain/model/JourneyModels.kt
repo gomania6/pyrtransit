@@ -1,6 +1,7 @@
 package pl.poznan.pyrtransit.domain.model
 
 import androidx.compose.runtime.Immutable
+import java.time.LocalDate
 import pl.poznan.pyrtransit.config.ZtmTariffConfig
 
 enum class CatchabilityStatus {
@@ -128,7 +129,9 @@ data class TransitJourney(
     val ticketRecommendation: TicketRecommendation,
     val catchability: CatchabilityInfo?,
     val searchDurationMs: Long = 0L,
-    val alternativeTag: JourneyAlternativeTag = JourneyAlternativeTag.STANDARD
+    val alternativeTag: JourneyAlternativeTag = JourneyAlternativeTag.STANDARD,
+    /** Абсолютная календарная дата отправления первого транспортного сегмента (или маршрута). */
+    val departureDate: LocalDate? = null
 ) {
     val totalDurationMinutes: Int
         get() = ((arrivalTimeSec - departureTimeSec).coerceAtLeast(0) + 59) / 60
@@ -139,6 +142,13 @@ data class TransitJourney(
     /** Время отправления первого автобуса/трамвая (без учёта пешего подхода до остановки) */
     val transitDepartureTimeSec: Int
         get() = transitLegs.firstOrNull()?.startTimeSec ?: departureTimeSec
+
+    /**
+     * Возвращает абсолютную дату отправления рейса: если [departureDate] задана явно — использует её,
+     * иначе вычисляет по абсолютному сдвигу суток относительно [todayDate].
+     */
+    fun resolveDepartureDate(todayDate: LocalDate): LocalDate =
+        departureDate ?: todayDate.plusDays(Math.floorDiv(transitDepartureTimeSec, 86_400).coerceAtLeast(0).toLong())
 
     val isAllLowFloor: Boolean
         get() = transitLegs.isNotEmpty() && transitLegs.all { it.isLowFloor }

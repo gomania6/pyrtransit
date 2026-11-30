@@ -56,12 +56,24 @@ object GeneralizedCostRanker {
     ): Double {
         val coeff = coefficientsFor(preference)
         val totalDurationMinutes = (journey.arrivalTimeSec - journey.departureTimeSec).coerceAtLeast(0) / 60.0
-        val walkMinutes = journey.legs.filterIsInstance<JourneyLeg.WalkLeg>().sumOf { it.durationSec } / 60.0
+        val hasTransit = journey.transitLegs.isNotEmpty()
+        val finalWalkSec = finalWalkSec(journey)
+        val totalWalkSec = journey.legs.filterIsInstance<JourneyLeg.WalkLeg>().sumOf { it.durationSec }
+        val nonFinalWalkMinutes = (totalWalkSec - finalWalkSec).coerceAtLeast(0) / 60.0
+        val finalWalkMinutes = finalWalkSec / 60.0
+        val walkMinutes = totalWalkSec / 60.0
         val inVehicleMinutes = journey.transitLegs.sumOf { (it.endTimeSec - it.startTimeSec).coerceAtLeast(0) } / 60.0
         val waitMinutes = (totalDurationMinutes - walkMinutes - inVehicleMinutes).coerceAtLeast(0.0)
+        val finalWalkMultiplier = when {
+            !hasTransit -> coeff.walkMultiplier
+            preference == RoutePreference.BEST -> RoutingConfig.FINAL_WALK_WEIGHT
+            preference == RoutePreference.CONVENIENT -> maxOf(coeff.walkMultiplier, RoutingConfig.FINAL_WALK_WEIGHT)
+            else -> coeff.walkMultiplier
+        }
         val weightedTime = inVehicleMinutes * RoutingConfig.IN_VEHICLE_WEIGHT +
             waitMinutes * RoutingConfig.WAITING_AT_STOP_WEIGHT +
-            walkMinutes * coeff.walkMultiplier
+            nonFinalWalkMinutes * coeff.walkMultiplier +
+            finalWalkMinutes * finalWalkMultiplier
         return weightedTime + coeff.transferPenaltyMinutes * journey.transferCount
     }
 
@@ -353,8 +365,8 @@ object GeneralizedCostRanker {
      * Сравнивает два маршрута с одинаковой цепочкой рейсов (`tripId`):
      * приоритет 1 — минимальный начальный пеший подход (`initialWalkSec`),
      * приоритет 2 — более поздний выход из дома (`departureTimeSec`),
-     * приоритет 3 — более раннее прибытие (`arrivalTimeSec`),
-     * приоритет 4 — меньшая суммарная пешая дистанция (`totalWalkMeters`).
+     * приоритет 3 — лучшая взвешенная оценка прибытия с учётом штрафа за финальную ходьбу (`FINAL_WALK_WEIGHT`),
+     * приоритет 4 — более раннее прибытие (`arrivalTimeSec`) и меньшая пешая дистанция (`totalWalkMeters`).
      */
     fun isBetterSameTripChainCandidate(
         candidate: TransitJourney,
@@ -366,6 +378,12 @@ object GeneralizedCostRanker {
         if (candidate.departureTimeSec != existing.departureTimeSec) {
             return candidate.departureTimeSec > existing.departureTimeSec
         }
+        val extraWeight = (RoutingConfig.FINAL_WALK_WEIGHT - 1.0).coerceAtLeast(0.0)
+        val candEffArr = candidate.arrivalTimeSec + (finalWalkSec(candidate) * extraWeight).toInt()
+        val existEffArr = existing.arrivalTimeSec + (finalWalkSec(existing) * extraWeight).toInt()
+        if (candEffArr != existEffArr) {
+            return candEffArr < existEffArr
+        }
         if (candidate.arrivalTimeSec != existing.arrivalTimeSec) {
             return candidate.arrivalTimeSec < existing.arrivalTimeSec
         }
@@ -375,6 +393,12 @@ object GeneralizedCostRanker {
     fun initialWalkSec(journey: TransitJourney): Int {
         val firstLeg = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg ?: return 0
         return firstLeg.durationSec.coerceAtLeast(0)
+    }
+
+    fun finalWalkSec(journey: TransitJourney): Int {
+        if (journey.legs.size < 2) return 0
+        val lastLeg = journey.legs.lastOrNull() as? JourneyLeg.WalkLeg ?: return 0
+        return lastLeg.durationSec.coerceAtLeast(0)
     }
 
     fun tripChainSignature(journey: TransitJourney): String =

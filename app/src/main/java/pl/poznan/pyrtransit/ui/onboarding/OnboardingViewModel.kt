@@ -77,14 +77,23 @@ class OnboardingViewModel(
     private fun checkInitialStatus() {
         viewModelScope.launch {
             val mapExists = mapDownloader.isMapDownloaded()
-            val dbHasData = transitGraphRepository.hasDatabaseData()
+            val status = transitGraphRepository.verifyLocalScheduleStatus()
+            val loadedGraph = if (status.isReady) transitGraphRepository.ensureLoadedForToday() else null
+            val dbHasData = status.isReady &&
+                loadedGraph != null &&
+                loadedGraph.stopCount > 0 &&
+                transitGraphRepository.isReady.value
+            if (!dbHasData) {
+                preferencesRepository.clearScheduleSyncMetadata()
+            }
             _uiState.update {
                 it.copy(
                     mapDownloaded = mapExists,
                     mapPercent = if (mapExists) 100 else 0,
                     gtfsReady = dbHasData,
                     gtfsProgress = if (dbHasData) 1f else 0f,
-                    gtfsStageType = if (dbHasData) OnboardingGtfsStage.ALREADY_LOADED else it.gtfsStageType
+                    gtfsRowsImported = if (dbHasData) it.gtfsRowsImported else 0,
+                    gtfsStageType = if (dbHasData) OnboardingGtfsStage.ALREADY_LOADED else OnboardingGtfsStage.WAITING
                 )
             }
             if (!mapExists) {
@@ -94,9 +103,8 @@ class OnboardingViewModel(
             if (!dbHasData) {
                 startGtfsSync(alsoDownloadMapIfMissing = false)
             } else {
-                // Прогреваем граф и индекс остановок пока пользователь на экране ознакомления
+                // Прогреваем индекс остановок пока пользователь на экране ознакомления
                 viewModelScope.launch {
-                    transitGraphRepository.ensureLoadedForToday()
                     transitGraphRepository.searchStopGroups("", limit = 1)
                 }
             }
@@ -195,7 +203,7 @@ class OnboardingViewModel(
 
             var prebuiltSucceeded = false
             var prebuiltError: String? = null
-            val hadExistingData = transitGraphRepository.hasDatabaseData()
+            val hadExistingData = transitGraphRepository.isReady.value && transitGraphRepository.hasDatabaseData()
             if (AppConfig.isPrebuiltScheduleConfigured()) {
                 try {
                     prebuiltDbDownloader.syncFromGitHubReleases(forceDownload = forceDownload).collect { progress ->
@@ -279,7 +287,30 @@ class OnboardingViewModel(
                 gtfsStageCustom = ""
             )
         }
-        transitGraphRepository.reloadForToday(preferDiskCache = preferPrebuiltCache)
+        val reloaded = transitGraphRepository.reloadForToday(preferDiskCache = false)
+        val isActuallyReady = reloaded != null &&
+            reloaded.stopCount > 0 &&
+            transitGraphRepository.isReady.value
+        if (!isActuallyReady) {
+            val detailError = transitGraphRepository.lastLoadError
+            preferencesRepository.clearScheduleSyncMetadata()
+            _uiState.update {
+                it.copy(
+                    gtfsSyncing = false,
+                    gtfsReady = false,
+                    gtfsProgress = 0f,
+                    gtfsRowsImported = 0,
+                    gtfsStageType = OnboardingGtfsStage.WAITING,
+                    gtfsStageCustom = "",
+                    gtfsError = detailError,
+                    gtfsErrorIsDefault = detailError.isNullOrBlank()
+                )
+            }
+            return
+        }
+        preferencesRepository.syncLocalSchedulePresenceIfNeeded(
+            dbLastModifiedMs = transitGraphRepository.getDatabaseLastModifiedMs()
+        )
         if (_uiState.value.mapDownloaded || _uiState.value.mapSkipped) {
             preferencesRepository.setOnboardingCompleted(true)
         }

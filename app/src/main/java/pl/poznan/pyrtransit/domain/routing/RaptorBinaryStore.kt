@@ -233,6 +233,13 @@ class RaptorBinaryStore private constructor(
                     if (totalSize != len) {
                         return ValidationResult(false, error = "Size mismatch: header=$totalSize, actual=$len")
                     }
+                    if (todayEpochDay < baseEpochDay.toLong()) {
+                        return ValidationResult(
+                            false,
+                            baseEpochDay = baseEpochDay,
+                            error = "Schedule starts in future (baseEpochDay=$baseEpochDay, today=$todayEpochDay)"
+                        )
+                    }
                     if (todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS) {
                         return ValidationResult(false, baseEpochDay = baseEpochDay, error = "Schedule expired")
                     }
@@ -291,6 +298,9 @@ class RaptorBinaryStore private constructor(
 
                 if (totalSize != len) {
                     throw IOException("PYRT size mismatch: header=$totalSize actual=$len")
+                }
+                if (todayEpochDay < baseEpochDay.toLong()) {
+                    throw IOException("PYRT schedule starts in future (baseEpochDay=$baseEpochDay, today=$todayEpochDay)")
                 }
                 if (todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS) {
                     throw IOException("PYRT schedule expired (baseEpochDay=$baseEpochDay, today=$todayEpochDay)")

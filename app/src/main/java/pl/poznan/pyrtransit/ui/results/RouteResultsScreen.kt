@@ -95,6 +95,7 @@ import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -630,13 +631,11 @@ fun RouteResultsScreen(
 
                             val todayDate = LocalDate.now(ZoneId.of("Europe/Warsaw"))
                             itemsIndexed(state.journeys, key = { _, j -> j.id }) { idx, journey ->
-                                val dayOffset = (journey.transitDepartureTimeSec / 86_400).coerceAtLeast(0)
-                                val prevDayOffset = if (idx > 0) {
-                                    (state.journeys[idx - 1].transitDepartureTimeSec / 86_400).coerceAtLeast(0)
-                                } else {
-                                    0
-                                }
-                                val showDayDivider = (idx == 0 && dayOffset > 0) || (idx > 0 && dayOffset != prevDayOffset)
+                                val dividerDate = resolveJourneyDayDivider(
+                                    journeys = state.journeys,
+                                    index = idx,
+                                    todayDate = todayDate
+                                )
 
                                 Column(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -645,15 +644,13 @@ fun RouteResultsScreen(
                                         placementSpec = tween(240, easing = FastOutSlowInEasing)
                                     )
                                 ) {
-                                    if (showDayDivider) {
-                                        val date = todayDate.plusDays(dayOffset.toLong())
-                                        val prefix = when (dayOffset) {
-                                            1 -> "${s.tomorrowLabel}, "
-                                            2 -> "${s.dayAfterTomorrowLabel}, "
-                                            else -> ""
-                                        }
-                                        val formatted = date.format(
-                                            DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag(s.localeTag))
+                                    if (dividerDate != null) {
+                                        val dividerTitle = formatDayDividerTitle(
+                                            date = dividerDate,
+                                            todayDate = todayDate,
+                                            tomorrowLabel = s.tomorrowLabel,
+                                            dayAfterTomorrowLabel = s.dayAfterTomorrowLabel,
+                                            localeTag = s.localeTag
                                         )
                                         Row(
                                             modifier = Modifier
@@ -667,7 +664,7 @@ fun RouteResultsScreen(
                                                 color = MaterialTheme.colorScheme.outlineVariant
                                             )
                                             Text(
-                                                text = "$prefix$formatted",
+                                                text = dividerTitle,
                                                 style = MaterialTheme.typography.labelMedium,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1256,4 +1253,45 @@ private fun PyrTransitWatermark(
         colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface, BlendMode.SrcIn),
         modifier = modifier.graphicsLayer { this.alpha = alpha }
     )
+}
+
+/**
+ * Определяет абсолютную дату разделителя для элемента [index] в списке маршрутов.
+ * Дата каждого элемента вычисляется строго по его абсолютной [LocalDate] отправления
+ * относительно [todayDate], без накопительного сдвига между элементами при скролле.
+ */
+internal fun resolveJourneyDayDivider(
+    journeys: List<TransitJourney>,
+    index: Int,
+    todayDate: LocalDate
+): LocalDate? {
+    val journey = journeys.getOrNull(index) ?: return null
+    val journeyDate = journey.resolveDepartureDate(todayDate)
+    if (index == 0) {
+        return journeyDate.takeIf { it != todayDate }
+    }
+    val prevDate = journeys[index - 1].resolveDepartureDate(todayDate)
+    return journeyDate.takeIf { it != prevDate }
+}
+
+/**
+ * Форматирует заголовок разделителя даты строго по абсолютной разнице дней между [todayDate] и [date].
+ */
+internal fun formatDayDividerTitle(
+    date: LocalDate,
+    todayDate: LocalDate,
+    tomorrowLabel: String,
+    dayAfterTomorrowLabel: String,
+    localeTag: String
+): String {
+    val daysFromToday = ChronoUnit.DAYS.between(todayDate, date)
+    val prefix = when (daysFromToday) {
+        1L -> "$tomorrowLabel, "
+        2L -> "$dayAfterTomorrowLabel, "
+        else -> ""
+    }
+    val formatted = date.format(
+        DateTimeFormatter.ofPattern("EEE d MMM", Locale.forLanguageTag(localeTag))
+    )
+    return "$prefix$formatted"
 }

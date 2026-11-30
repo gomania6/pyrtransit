@@ -43,6 +43,17 @@ class TransitGraphRepository(
     private val _graph = MutableStateFlow<RaptorSchedule?>(null)
     val graph: StateFlow<RaptorSchedule?> = _graph.asStateFlow()
 
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
+
+    @Volatile
+    var lastLoadError: String? = null
+        private set
+
+    @Volatile
+    var todayUncoveredByHybrid: Boolean = false
+        private set
+
     @Volatile
     private var binaryStore: RaptorBinaryStore? = null
 
@@ -109,6 +120,11 @@ class TransitGraphRepository(
             uiFile.exists() && uiFile.length() > 0L
     }
 
+    private fun updateGraphState(schedule: RaptorSchedule?) {
+        _graph.value = schedule
+        _isReady.value = schedule != null && schedule.stopCount > 0
+    }
+
     @Synchronized
     fun closeBinaryStoreForAtomicReplace() {
         realtimeRepository?.bindBinaryStore(null)
@@ -118,7 +134,11 @@ class TransitGraphRepository(
         uiMetaDatabase?.close()
         cachedStopGroups = null
         cachedAlternateDayGraph = null
+        cachedActiveTripIdsForDate = null
         cachedRouteResults = null
+        _graph.value = null
+        _isReady.value = false
+        _localScheduleStatus.value = null
     }
 
     @Synchronized
@@ -126,27 +146,46 @@ class TransitGraphRepository(
         val existingStore = binaryStore
         val existingUi = uiCache
         if (existingStore != null && existingUi != null && !existingStore.isExpired()) {
+            lastLoadError = null
             return existingStore to existingUi
         }
         val binFile = databaseHolder.getRaptorBinFile()
-        val uiDb = uiMetaDatabase ?: return null
-        if (!binFile.exists() || binFile.length() <= RaptorBinaryStore.HEADER_SIZE_BYTES || !uiDb.isAvailable()) {
+        val uiDb = uiMetaDatabase ?: run {
+            lastLoadError = "UiMetaDatabase не инициализирована"
             return null
         }
-        val validation = RaptorBinaryStore.validateFile(binFile, verifyCrc = true)
-        if (!validation.isValid || validation.numStops <= 0 || validation.numTrips <= 0 ||
-            !uiDb.validateIntegrity(expectedStopsCount = validation.numStops)
-        ) {
-            // Файлы от старой схемы, повреждены или рассинхронизированы — атомарно удаляем до инициализации
+        if (!binFile.exists() || binFile.length() <= RaptorBinaryStore.HEADER_SIZE_BYTES || !uiDb.isAvailable()) {
+            lastLoadError = "Файлы графа отсутствуют (bin=${binFile.exists()}/${binFile.length()}, ui=${uiDb.isAvailable()})"
+            return null
+        }
+        uiDb.reload()
+        val todayEpochDay = LocalDate.now(WARSAW_ZONE).toEpochDay()
+        val validation = RaptorBinaryStore.validateFile(binFile, verifyCrc = true, todayEpochDay = todayEpochDay)
+        if (validation.baseEpochDay > 0 && todayEpochDay < validation.baseEpochDay.toLong()) {
+            todayUncoveredByHybrid = true
+            lastLoadError = "База расписания не покрывает сегодняшнюю дату (today=$todayEpochDay, base=${validation.baseEpochDay})"
+            closeBinaryStoreForAtomicReplace()
+            databaseHolder.deleteHybridFilesAtomically()
+            return null
+        }
+        if (!validation.isValid || validation.numStops <= 0 || validation.numTrips <= 0) {
+            lastLoadError = "Ошибка валидации raptor_engine.bin: ${validation.error ?: "stops=${validation.numStops}, trips=${validation.numTrips}"}"
+            closeBinaryStoreForAtomicReplace()
+            databaseHolder.deleteHybridFilesAtomically()
+            return null
+        }
+        if (!uiDb.validateIntegrity(expectedStopsCount = validation.numStops)) {
+            lastLoadError = uiDb.lastValidationError ?: "Ошибка целостности ui_meta.db"
             closeBinaryStoreForAtomicReplace()
             databaseHolder.deleteHybridFilesAtomically()
             return null
         }
         return runCatching {
-            val store = RaptorBinaryStore.open(binFile, verifyCrc = false)
+            val store = RaptorBinaryStore.open(binFile, verifyCrc = false, todayEpochDay = todayEpochDay)
             val stops = uiDb.getAllStops()
             val routesUi = uiDb.getAllRoutesUi()
             if (stops.size != store.numStops || routesUi.isEmpty()) {
+                lastLoadError = "Несовпадение метаданных UI (stops=${stops.size}/${store.numStops}, routes=${routesUi.size})"
                 runCatching { store.close() }
                 closeBinaryStoreForAtomicReplace()
                 databaseHolder.deleteHybridFilesAtomically()
@@ -158,10 +197,13 @@ class TransitGraphRepository(
             )
             binaryStore = store
             uiCache = cache
+            lastLoadError = null
+            todayUncoveredByHybrid = false
             realtimeRepository?.bindBinaryStore(store)
-            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true)
+            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true, includeTmpFiles = false)
             store to cache
-        }.getOrElse {
+        }.getOrElse { e ->
+            lastLoadError = "Ошибка открытия графа: ${e.message ?: e.javaClass.simpleName}"
             closeBinaryStoreForAtomicReplace()
             databaseHolder.deleteHybridFilesAtomically()
             null
@@ -169,9 +211,23 @@ class TransitGraphRepository(
     }
 
     suspend fun hasDatabaseData(): Boolean = withContext(Dispatchers.IO) {
-        if (isHybridFilesPresent()) {
-            val v = RaptorBinaryStore.validateFile(databaseHolder.getRaptorBinFile(), verifyCrc = false)
-            if (v.isValid && v.numStops > 0 && v.numTrips > 0) return@withContext true
+        val binFile = databaseHolder.getRaptorBinFile()
+        val uiFile = databaseHolder.getUiMetaDbFile()
+        if (binFile.exists() || uiFile.exists()) {
+            if (isHybridFilesPresent()) {
+                val todayEpochDay = LocalDate.now(WARSAW_ZONE).toEpochDay()
+                val v = RaptorBinaryStore.validateFile(binFile, verifyCrc = true, todayEpochDay = todayEpochDay)
+                if (v.baseEpochDay > 0 && todayEpochDay < v.baseEpochDay.toLong()) {
+                    todayUncoveredByHybrid = true
+                }
+                val uiOk = uiMetaDatabase?.validateIntegrity(expectedStopsCount = v.numStops) ?: true
+                if (v.isValid && v.numStops > 0 && v.numTrips > 0 && todayEpochDay >= v.baseEpochDay.toLong() && uiOk) {
+                    todayUncoveredByHybrid = false
+                    return@withContext true
+                }
+            }
+            closeBinaryStoreForAtomicReplace()
+            databaseHolder.deleteHybridFilesAtomically()
         }
         databaseHolder.hasNonEmptyDatabaseFile() && dao.getStopCount() > 0 && dao.getTripCount() > 0
     }
@@ -195,26 +251,49 @@ class TransitGraphRepository(
     ): LocalScheduleStatus = withContext(Dispatchers.IO) {
         val binFile = databaseHolder.getRaptorBinFile()
         val uiFile = databaseHolder.getUiMetaDbFile()
-        if (binFile.exists() && binFile.length() > RaptorBinaryStore.HEADER_SIZE_BYTES &&
-            uiFile.exists() && uiFile.length() > 0L
-        ) {
-            val validation = RaptorBinaryStore.validateFile(
-                file = binFile,
-                verifyCrc = true,
-                todayEpochDay = today.toEpochDay()
-            )
-            if (validation.isValid && validation.numStops > 0 && validation.numTrips > 0) {
-                val maxValidDate = LocalDate.ofEpochDay(validation.baseEpochDay.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
-                val maxYyyymmdd = ServiceCalendarResolver.toYyyymmdd(maxValidDate)
-                return@withContext evaluateScheduleValidity(
-                    fileExists = true,
-                    fileSizeBytes = binFile.length(),
-                    stopsCount = validation.numStops,
-                    tripsCount = validation.numTrips,
-                    maxCalendarEndDateYyyymmdd = maxYyyymmdd,
-                    todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
-                ).also { _localScheduleStatus.value = it }
+        if (binFile.exists() || uiFile.exists()) {
+            if (binFile.exists() && binFile.length() > RaptorBinaryStore.HEADER_SIZE_BYTES &&
+                uiFile.exists() && uiFile.length() > 0L
+            ) {
+                val todayEpochDay = today.toEpochDay()
+                val validation = RaptorBinaryStore.validateFile(
+                    file = binFile,
+                    verifyCrc = true,
+                    todayEpochDay = todayEpochDay
+                )
+                if (validation.baseEpochDay > 0 && todayEpochDay < validation.baseEpochDay.toLong()) {
+                    todayUncoveredByHybrid = true
+                }
+                val uiOk = if (validation.isValid && validation.numStops > 0 && validation.numTrips > 0) {
+                    uiMetaDatabase?.validateIntegrity(expectedStopsCount = validation.numStops) ?: true
+                } else {
+                    false
+                }
+                if (validation.isValid &&
+                    validation.numStops > 0 &&
+                    validation.numTrips > 0 &&
+                    todayEpochDay >= validation.baseEpochDay.toLong() &&
+                    uiOk
+                ) {
+                    todayUncoveredByHybrid = false
+                    val maxValidDate = LocalDate.ofEpochDay(validation.baseEpochDay.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
+                    val maxYyyymmdd = ServiceCalendarResolver.toYyyymmdd(maxValidDate)
+                    return@withContext evaluateScheduleValidity(
+                        fileExists = true,
+                        fileSizeBytes = binFile.length(),
+                        stopsCount = validation.numStops,
+                        tripsCount = validation.numTrips,
+                        maxCalendarEndDateYyyymmdd = maxYyyymmdd,
+                        todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
+                    ).also { status ->
+                        _localScheduleStatus.value = status
+                        if (!status.isReady) _isReady.value = false
+                    }
+                }
             }
+            // Гибридные файлы присутствуют частично или повреждены — удаляем до инициализации
+            closeBinaryStoreForAtomicReplace()
+            databaseHolder.deleteHybridFilesAtomically()
         }
 
         val dbFile = databaseHolder.getDatabaseFile()
@@ -228,7 +307,10 @@ class TransitGraphRepository(
                 tripsCount = 0,
                 maxCalendarEndDateYyyymmdd = null,
                 todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
-            ).also { _localScheduleStatus.value = it }
+            ).also { status ->
+                _localScheduleStatus.value = status
+                _isReady.value = false
+            }
         }
         val stopsCount = runCatching { dao.getStopCount() }.getOrDefault(0)
         val tripsCount = runCatching { dao.getTripCount() }.getOrDefault(0)
@@ -242,7 +324,10 @@ class TransitGraphRepository(
             tripsCount = tripsCount,
             maxCalendarEndDateYyyymmdd = maxEnd,
             todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
-        ).also { _localScheduleStatus.value = it }
+        ).also { status ->
+            _localScheduleStatus.value = status
+            if (!status.isReady) _isReady.value = false
+        }
     }
 
     suspend fun hasRailData(): Boolean = withContext(Dispatchers.IO) {
@@ -257,20 +342,23 @@ class TransitGraphRepository(
         val todayInt = ServiceCalendarResolver.toYyyymmdd(today)
         val existing = _graph.value
         if (existing != null && existing.serviceDateYyyymmdd == todayInt && existing.stopCount > 0) {
+            _isReady.value = true
             return existing
         }
         return loadOrRebuildForDate(date = today, forceRebuild = false)
     }
 
     suspend fun reloadForToday(preferDiskCache: Boolean = false): RaptorSchedule? {
-        if (preferDiskCache) {
-            cachedStopGroups = null
-            cachedAlternateDayGraph = null
-            cachedRouteResults = null
-            _graph.value = null
-            return loadOrRebuildForDate(date = LocalDate.now(WARSAW_ZONE), forceRebuild = false)
-        }
-        return loadOrRebuildForDate(date = LocalDate.now(WARSAW_ZONE), forceRebuild = true)
+        cachedStopGroups = null
+        cachedAlternateDayGraph = null
+        cachedActiveTripIdsForDate = null
+        cachedRouteResults = null
+        _graph.value = null
+        _isReady.value = false
+        val today = LocalDate.now(WARSAW_ZONE)
+        val reloaded = loadOrRebuildForDate(date = today, forceRebuild = !preferDiskCache)
+        verifyLocalScheduleStatus(today)
+        return reloaded
     }
 
     /**
@@ -379,8 +467,16 @@ class TransitGraphRepository(
                     if (dayOffset in 0..RaptorBinaryStore.VALIDITY_WINDOW_DAYS.toInt()) {
                         val mmapSchedule = MmapRaptorSchedule(store, dayOffset, cache, dateInt)
                         cachedStopGroups = groupStopsFromRaptorData(mmapSchedule)
-                        _graph.value = mmapSchedule
+                        cachedAlternateDayGraph = null
+                        cachedRouteResults = null
+                        todayUncoveredByHybrid = false
+                        updateGraphState(mmapSchedule)
                         return@withContext mmapSchedule
+                    } else {
+                        if (dayOffset < 0) {
+                            todayUncoveredByHybrid = true
+                        }
+                        lastLoadError = "База расписания не покрывает выбранную дату (dayOffset=$dayOffset)"
                     }
                 }
                 // 1. Сверхбыстрый путь: бинарный кэш графа на диске (~50–120 мс вместо 4–6 сек из SQLite)
@@ -398,7 +494,7 @@ class TransitGraphRepository(
                             cached.warmUpInMemoryIndexes()
                             cachedStopGroups = groupStopsFromRaptorData(cached)
                             cachedActiveTripIdsForDate = dateInt to cached.tripIdToIndex.keys
-                            _graph.value = cached
+                            updateGraphState(cached)
                             databaseHolder.pruneOldGraphCaches(dateInt)
                             return@withContext cached
                         }
@@ -410,7 +506,7 @@ class TransitGraphRepository(
                 val stops = dao.getAllStops()
                 if (stops.isEmpty()) {
                     cachedStopGroups = null
-                    _graph.value = null
+                    updateGraphState(null)
                     return@withContext null
                 }
                 val serviceIdsToLoad = resolveActiveServicesForDate(date)
@@ -442,7 +538,7 @@ class TransitGraphRepository(
                 cachedStopGroups = groupStopsByName(stops)
                 cachedAlternateDayGraph = null
                 cachedActiveTripIdsForDate = dateInt to built.tripIdToIndex.keys
-                _graph.value = built
+                updateGraphState(built)
 
                 // Сохраняем бинарный кэш на диск асинхронно в фоне, не задерживая пользователя!
                 if (dbFingerprint != 0L && built.stopCount > 0) {
@@ -898,8 +994,12 @@ class TransitGraphRepository(
 
     suspend fun getDatabaseCounts(): Pair<Int, Int> = withContext(Dispatchers.IO) {
         if (isHybridFilesPresent()) {
-            val v = RaptorBinaryStore.validateFile(databaseHolder.getRaptorBinFile(), verifyCrc = false)
-            if (v.isValid) return@withContext v.numStops to v.numTrips
+            val todayEpochDay = LocalDate.now(WARSAW_ZONE).toEpochDay()
+            val v = RaptorBinaryStore.validateFile(databaseHolder.getRaptorBinFile(), verifyCrc = false, todayEpochDay = todayEpochDay)
+            val uiOk = uiMetaDatabase?.validateIntegrity(expectedStopsCount = v.numStops) ?: true
+            if (v.isValid && todayEpochDay >= v.baseEpochDay.toLong() && uiOk) {
+                return@withContext v.numStops to v.numTrips
+            }
         }
         dao.getStopCount() to dao.getTripCount()
     }

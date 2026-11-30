@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.domain.model
 
+import pl.poznan.pyrtransit.config.RoutingConfig
 import java.util.Locale
 
 enum class AppLanguage(val code: String, val nativeName: String) {
@@ -63,7 +64,7 @@ enum class RoutePreference(val key: String) {
 
 enum class WalkingPace(val key: String, val speedMps: Double) {
     SLOW("slow", 0.95),
-    NORMAL("normal", 1.25),
+    NORMAL("normal", RoutingConfig.WALK_SPEED_MPS),
     FAST("fast", 1.55);
 
     companion object {

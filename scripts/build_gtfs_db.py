@@ -1157,9 +1157,11 @@ def build_hybrid_artifacts(
     pedestrian_graph_path: Path | None = None,
     next_ztm_zip_path: Path | None = None,
     transition_date: dt.date | None = None,
+    today_override: dt.date | None = None,
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
-    today = get_warsaw_today()
+    today = today_override or get_warsaw_today()
+    # base_epoch_day всегда выставляется не позже сегодняшней даты по Варшаве (dayOffset == 0 -> today)
     base_epoch_day = (today - dt.date(1970, 1, 1)).days
 
     stops: dict[str, StopRec] = {}
@@ -1170,8 +1172,11 @@ def build_hybrid_artifacts(
 
     if next_ztm_zip_path is not None and next_ztm_zip_path.exists() and transition_date is not None:
         cutoff_date = transition_date - dt.timedelta(days=1)
+        assert cutoff_date >= today or transition_date <= today, (
+            f"Unexpected transition cutoff: today={today}, cutoff={cutoff_date}, transition={transition_date}"
+        )
         print(
-            f"Transition-day ZTM merge: current ({zip_path.name}, <= {cutoff_date.isoformat()}) "
+            f"Transition-day ZTM merge: current ({zip_path.name}, <= {cutoff_date.isoformat()} inclusive) "
             f"+ next ({next_ztm_zip_path.name}, >= {transition_date.isoformat()})..."
         )
         cur_names = parse_ztm_feed(
@@ -1200,6 +1205,10 @@ def build_hybrid_artifacts(
     else:
         ztm_short_names = parse_ztm_feed(zip_path, today, stops, routes, trips, shapes, raw_transfers)
     ztm_trips_count = len(trips)
+    day0_ztm_trips = sum(1 for t in trips if (t.service_mask & 1) != 0)
+    print(f"ZTM trips merged: total={ztm_trips_count}, active today ({today.isoformat()}, bit 0)={day0_ztm_trips}")
+    if day0_ztm_trips == 0:
+        print(f"WARNING: No active ZTM trips found for today ({today.isoformat()}) in merged feed!")
 
     rail_stops_count = 0
     rail_trips_count = 0
@@ -1915,6 +1924,7 @@ def main() -> None:
     existing_last_modified = None
     existing_feed_version = "n/a"
     existing_format_version = 0
+    existing_base_epoch_day = 0
     if args.existing_version_json is not None and args.existing_version_json.exists():
         try:
             existing_meta = json.loads(args.existing_version_json.read_text(encoding="utf-8"))
@@ -1923,10 +1933,17 @@ def main() -> None:
             existing_last_modified = existing_meta.get("ztm_last_modified")
             existing_feed_version = existing_meta.get("feed_version") or "n/a"
             existing_format_version = int(existing_meta.get("format_version") or 0)
+            existing_base_epoch_day = int(existing_meta.get("base_epoch_day") or 0)
         except Exception as exc:
             print(f"WARNING: Could not parse existing version.json: {exc}")
 
-    can_skip_unchanged = not args.force_rebuild and existing_format_version == HYBRID_FORMAT_VERSION
+    today_epoch_day = (get_warsaw_today() - dt.date(1970, 1, 1)).days
+    existing_covers_today = existing_base_epoch_day > 0 and existing_base_epoch_day <= today_epoch_day
+    can_skip_unchanged = (
+        not args.force_rebuild
+        and existing_format_version == HYBRID_FORMAT_VERSION
+        and existing_covers_today
+    )
 
     with tempfile.TemporaryDirectory() as tmp:
         zip_path = args.zip

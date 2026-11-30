@@ -763,6 +763,22 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Сбрасывает метаданные последней синхронизации расписания, если локальные файлы
+     * `raptor_engine.bin` / `ui_meta.db` отсутствуют или были удалены проверкой целостности.
+     */
+    suspend fun clearScheduleSyncMetadata() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.LAST_PREBUILT_SHA256)
+            prefs.remove(Keys.LAST_PREBUILT_BUILD_DATE)
+            prefs.remove(Keys.LAST_FEED_VERSION)
+            prefs.remove(Keys.LAST_GTFS_SYNC_MS)
+            prefs.remove(Keys.LAST_GTFS_ETAG)
+            prefs.remove(Keys.LAST_GTFS_MODIFIED)
+            prefs.remove(Keys.LAST_GTFS_ARCHIVE_NAME)
+        }
+    }
+
     suspend fun updateMapMetadata(
         mapVersion: String,
         mapSha256: String,

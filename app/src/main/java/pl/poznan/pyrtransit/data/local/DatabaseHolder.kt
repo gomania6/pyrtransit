@@ -7,7 +7,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.local.dao.GtfsDao
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 
 /**
  * Потокобезопасный контейнер для [GtfsDatabase], позволяющий безопасно
@@ -107,8 +111,14 @@ class DatabaseHolder(private val context: Context) {
     /**
      * Удаляет временные файлы (`.tmp`, `.zip`, `.txt`), старые версии БД и кэши после краша или обновления
      * в `filesDir`, `databases` и `cacheDir`, сохраняя актуальные офлайн-данные.
+     *
+     * ВАЖНО: `includeTmpFiles` должен быть `true` ТОЛЬКО при холодном старте приложения (до начала загрузок),
+     * чтобы не удалить `.tmp`-файлы параллельно идущего скачивания карты (`poznan.pmtiles.tmp`) или расписания!
      */
-    fun cleanupTemporaryAndJunkFiles(hybridIsValid: Boolean = false) {
+    fun cleanupTemporaryAndJunkFiles(
+        hybridIsValid: Boolean = false,
+        includeTmpFiles: Boolean = false
+    ) {
         runCatching {
             val databasesDir = context.getDatabasePath(AppConfig.DATABASE_NAME).parentFile
             val dirs = listOfNotNull(context.filesDir, databasesDir, context.cacheDir).distinctBy { it.absolutePath }
@@ -124,7 +134,7 @@ class DatabaseHolder(private val context: Context) {
                         name.endsWith(".pmtiles", ignoreCase = true)
                     if (isPreserved) return@forEach
 
-                    val isTempOrLegacy = name.endsWith(".tmp", ignoreCase = true) ||
+                    val isTempOrLegacy = (includeTmpFiles && name.endsWith(".tmp", ignoreCase = true)) ||
                         name.endsWith(".zip", ignoreCase = true) ||
                         name.endsWith(".txt", ignoreCase = true) ||
                         name.startsWith("poznan_schedule.db") ||
@@ -278,6 +288,75 @@ class DatabaseHolder(private val context: Context) {
     }
 
     companion object {
+        /**
+         * Надёжная атомарная подмена целевого файла из временного `.tmp`-файла на Android:
+         * 1. Проверяет, что `.tmp` существует и не пуст, и создаёт родительскую директорию цели.
+         * 2. Пытается выполнить `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` → `Files.move(..., REPLACE_EXISTING)`.
+         * 3. При неудаче удаляет старый `targetFile` и пробует `renameTo()`.
+         * 4. Fallback: потоковое копирование с `flush()` + `fd.sync()`, проверкой размера и удалением `.tmp`.
+         */
+        fun atomicReplaceFile(tmpFile: File, targetFile: File) {
+            if (!tmpFile.exists() || tmpFile.length() <= 0L) {
+                throw IOException("Временный файл ${tmpFile.name} отсутствует или пуст")
+            }
+            targetFile.parentFile?.mkdirs()
+
+            val expectedLen = tmpFile.length()
+
+            // 1. POSIX atomic move (если в одной файловой системе)
+            val atomicMoved = runCatching {
+                Files.move(
+                    tmpFile.toPath(),
+                    targetFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+                true
+            }.getOrDefault(false)
+            if (atomicMoved && targetFile.exists() && targetFile.length() == expectedLen) return
+
+            // 2. Standard Files.move с REPLACE_EXISTING
+            val standardMoved = runCatching {
+                Files.move(
+                    tmpFile.toPath(),
+                    targetFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
+                true
+            }.getOrDefault(false)
+            if (standardMoved && targetFile.exists() && targetFile.length() == expectedLen) return
+
+            // 3. Явное удаление цели + renameTo
+            if (targetFile.exists()) {
+                runCatching { targetFile.delete() }
+            }
+            if (tmpFile.renameTo(targetFile) && targetFile.exists() && targetFile.length() == expectedLen) {
+                return
+            }
+
+            // 4. Fallback: потоковое копирование с fsync и последующим удалением .tmp
+            try {
+                FileInputStream(tmpFile).use { input ->
+                    FileOutputStream(targetFile).use { fos ->
+                        val buf = ByteArray(128 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read == -1) break
+                            fos.write(buf, 0, read)
+                        }
+                        fos.flush()
+                        fos.fd.sync()
+                    }
+                }
+                if (!targetFile.exists() || targetFile.length() != expectedLen) {
+                    throw IOException("Размер сохранённого файла ${targetFile.name} не совпал ($expectedLen байт)")
+                }
+                runCatching { tmpFile.delete() }
+            } catch (e: Exception) {
+                throw IOException("Не удалось атомарно сохранить ${targetFile.name}: ${e.message}", e)
+            }
+        }
+
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(

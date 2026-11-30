@@ -167,6 +167,10 @@ class RaptorBinaryStoreTest {
         val expiredVal = RaptorBinaryStore.validateFile(file, verifyCrc = true, todayEpochDay = baseDay + 61L)
         assertFalse(expiredVal.isValid)
 
+        val futureStartVal = RaptorBinaryStore.validateFile(file, verifyCrc = true, todayEpochDay = baseDay - 1L)
+        assertFalse(futureStartVal.isValid)
+        assertEquals(baseDay, futureStartVal.baseEpochDay)
+
         val uiCache = createSampleUiCache()
         RaptorBinaryStore.open(file, verifyCrc = true, todayEpochDay = baseDay.toLong()).use { store ->
             // RT hash lookup

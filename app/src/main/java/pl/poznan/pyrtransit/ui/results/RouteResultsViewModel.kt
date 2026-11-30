@@ -160,6 +160,13 @@ class RouteResultsViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            transitGraphRepository.isReady.collect { ready ->
+                if (ready && _uiState.value.error == RouteSearchError.SCHEDULE_NOT_LOADED && activeRequest != null) {
+                    searchActiveRequest(forceRefresh = true)
+                }
+            }
+        }
     }
 
     private fun revalidateCurrentJourneysWithRealtime() {
@@ -465,7 +472,7 @@ class RouteResultsViewModel(
                         targetName = targetAddr?.displayName
                     )
                 }
-                raw.map { shiftJourneyByDays(it, initialDayOffset) }
+                raw.map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
             }
 
             // Если на выбранный день рейсов уже нет (например, поздно ночью) — сразу подгружаем рейсы на следующий день с 00:00
@@ -478,21 +485,22 @@ class RouteResultsViewModel(
                     loadedDayOffset = nextOffset
                     activeDayGraph = nextGraph
                     results = withContext(Dispatchers.Default) {
-                        raptorEngine.searchUpcomingJourneys(
+                        searchUpcomingAcrossDay(
                             data = nextGraph,
                             originStopId = originStopId,
                             originLat = cachedOriginLat,
                             originLon = cachedOriginLon,
                             targetStopId = targetStopId,
-                            departureTimeSec = 0,
+                            initialDepartureTimeSec = 0,
                             tripDelays = emptyMap(),
                             tripSettings = settings,
                             limit = INITIAL_RESULTS_LIMIT,
+                            excludeIds = emptySet(),
                             originName = originName,
                             targetLat = targetAddr?.latitude,
                             targetLon = targetAddr?.longitude,
                             targetName = targetAddr?.displayName
-                        ).map { shiftJourneyByDays(it, nextOffset) }
+                        ).map { shiftJourneyByDays(it, nextOffset, nextDate) }
                     }
                 }
             }
@@ -603,16 +611,17 @@ class RouteResultsViewModel(
                     targetLon = targetAddr?.longitude,
                     targetName = targetAddr?.displayName,
                     existingJourneys = current.journeys.filter { (it.departureTimeSec / 86_400).coerceAtLeast(0) == earliestDayOffset }
-                ).map { shiftJourneyByDays(it, earliestDayOffset) }
+                ).map { shiftJourneyByDays(it, earliestDayOffset, today.plusDays(earliestDayOffset.toLong())) }
             }
 
             // Если на этом дне раньше 00:00 рейсов нет, а это день > 0 — подгружаем конец предыдущего дня
             if (earlier.isEmpty() && earliestDayOffset > 0) {
                 val prevOffset = earliestDayOffset - 1
+                val prevDate = today.plusDays(prevOffset.toLong())
                 val prevGraph = if (prevOffset == 0) {
                     transitGraphRepository.ensureLoadedForToday()
                 } else {
-                    transitGraphRepository.buildGraphForDate(today.plusDays(prevOffset.toLong()))
+                    transitGraphRepository.buildGraphForDate(prevDate)
                 }
                 if (prevGraph != null) {
                     val prevDelays = if (prevOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
@@ -634,7 +643,7 @@ class RouteResultsViewModel(
                             targetLon = targetAddr?.longitude,
                             targetName = targetAddr?.displayName,
                             existingJourneys = emptyList()
-                        ).map { shiftJourneyByDays(it, prevOffset) }
+                        ).map { shiftJourneyByDays(it, prevOffset, prevDate) }
                     }
                 }
             }
@@ -681,19 +690,21 @@ class RouteResultsViewModel(
             val targetStopId = (request.to as? RouteEndpoint.Stop)?.group?.primaryStopId
             val targetAddr = request.to as? RouteEndpoint.Address
 
+            val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+            val currentDayDate = today.plusDays(loadedDayOffset.toLong())
             val dayShiftSec = loadedDayOffset * 86_400
             val localStartSec = (lastDepSec - dayShiftSec + 60).coerceAtLeast(0)
             val delaysForDay = if (loadedDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
             val existingLocalIds = unshiftedIdsForDay(current.journeys, loadedDayOffset)
 
             var later = withContext(Dispatchers.Default) {
-                raptorEngine.searchUpcomingJourneys(
+                searchUpcomingAcrossDay(
                     data = currentGraph,
                     originStopId = originStopId,
                     originLat = cachedOriginLat,
                     originLon = cachedOriginLon,
                     targetStopId = targetStopId,
-                    departureTimeSec = localStartSec,
+                    initialDepartureTimeSec = localStartSec,
                     tripDelays = delaysForDay,
                     tripSettings = currentTripSettings,
                     limit = 5,
@@ -702,26 +713,26 @@ class RouteResultsViewModel(
                     targetLat = targetAddr?.latitude,
                     targetLon = targetAddr?.longitude,
                     targetName = targetAddr?.displayName
-                ).map { shiftJourneyByDays(it, loadedDayOffset) }
+                ).map { shiftJourneyByDays(it, loadedDayOffset, currentDayDate) }
             }
 
-            // Если рейсы на текущий день закончились — переходим к следующему дню (с 00:00)
+            // Если рейсы на текущий день действительно закончились — переходим к следующему дню,
+            // начиная после последнего уже показанного рейса (не дублируя ночные 24:00+ и не перескакивая через сутки).
             if (later.isEmpty() && loadedDayOffset < maxDayOffset) {
                 val nextOffset = loadedDayOffset + 1
-                val nextDate = LocalDate.now(ZoneId.of("Europe/Warsaw")).plusDays(nextOffset.toLong())
+                val nextDate = today.plusDays(nextOffset.toLong())
                 val nextGraph = transitGraphRepository.buildGraphForDate(nextDate)
                 if (nextGraph != null) {
-                    loadedDayOffset = nextOffset
-                    activeDayGraph = nextGraph
+                    val nextLocalStartSec = (lastDepSec - nextOffset * 86_400 + 60).coerceAtLeast(0)
                     val nextExistingIds = unshiftedIdsForDay(current.journeys, nextOffset)
-                    later = withContext(Dispatchers.Default) {
-                        raptorEngine.searchUpcomingJourneys(
+                    val nextDayLater = withContext(Dispatchers.Default) {
+                        searchUpcomingAcrossDay(
                             data = nextGraph,
                             originStopId = originStopId,
                             originLat = cachedOriginLat,
                             originLon = cachedOriginLon,
                             targetStopId = targetStopId,
-                            departureTimeSec = 0,
+                            initialDepartureTimeSec = nextLocalStartSec,
                             tripDelays = emptyMap(),
                             tripSettings = currentTripSettings,
                             limit = 5,
@@ -730,8 +741,11 @@ class RouteResultsViewModel(
                             targetLat = targetAddr?.latitude,
                             targetLon = targetAddr?.longitude,
                             targetName = targetAddr?.displayName
-                        ).map { shiftJourneyByDays(it, nextOffset) }
+                        ).map { shiftJourneyByDays(it, nextOffset, nextDate) }
                     }
+                    loadedDayOffset = nextOffset
+                    activeDayGraph = nextGraph
+                    later = nextDayLater
                 }
             }
 
@@ -867,13 +881,68 @@ class RouteResultsViewModel(
     private fun walkPairKey(leg: JourneyLeg.WalkLeg): String =
         "${leg.fromLat},${leg.fromLon}->${leg.toLat},${leg.toLon}|${leg.fromName == leg.toName}"
 
-    private fun shiftJourneyByDays(journey: TransitJourney, dayOffset: Int): TransitJourney {
-        if (dayOffset <= 0) return journey
+    /**
+     * Сканирует оставшуюся часть суток в пределах одного [RaptorSchedule]: если ночной пробел
+     * (например, `00:00–05:00` на крупном узле) исчерпал лимит итераций до первого утреннего рейса,
+     * шагает дальше по тому же дню (`+4 ч`), не перепрыгивая преждевременно на следующие сутки.
+     */
+    private fun searchUpcomingAcrossDay(
+        data: RaptorSchedule,
+        originStopId: String?,
+        originLat: Double,
+        originLon: Double,
+        targetStopId: String?,
+        initialDepartureTimeSec: Int,
+        tripDelays: Map<String, Int>,
+        tripSettings: TripSettings,
+        limit: Int,
+        excludeIds: Set<String>,
+        originName: String,
+        targetLat: Double?,
+        targetLon: Double?,
+        targetName: String?
+    ): List<TransitJourney> {
+        var cursorSec = initialDepartureTimeSec.coerceAtLeast(0)
+        while (true) {
+            val found = raptorEngine.searchUpcomingJourneys(
+                data = data,
+                originStopId = originStopId,
+                originLat = originLat,
+                originLon = originLon,
+                targetStopId = targetStopId,
+                departureTimeSec = cursorSec,
+                tripDelays = tripDelays,
+                tripSettings = tripSettings,
+                limit = limit,
+                excludeIds = excludeIds,
+                originName = originName,
+                targetLat = targetLat,
+                targetLon = targetLon,
+                targetName = targetName
+            )
+            if (found.isNotEmpty() || cursorSec >= 22 * 3600) {
+                return found
+            }
+            cursorSec = (cursorSec + 4 * 3600).coerceAtMost(22 * 3600)
+        }
+    }
+
+    private fun shiftJourneyByDays(
+        journey: TransitJourney,
+        dayOffset: Int,
+        serviceDate: LocalDate
+    ): TransitJourney {
+        val localOvernightDays = Math.floorDiv(journey.transitDepartureTimeSec, 86_400).coerceAtLeast(0).toLong()
+        val absoluteDepartureDate = serviceDate.plusDays(localOvernightDays)
+        if (dayOffset <= 0) {
+            return journey.copy(departureDate = absoluteDepartureDate)
+        }
         val shift = dayOffset * 86_400
         return journey.copy(
             id = "d${dayOffset}_${journey.id}",
             departureTimeSec = journey.departureTimeSec + shift,
             arrivalTimeSec = journey.arrivalTimeSec + shift,
+            departureDate = absoluteDepartureDate,
             legs = journey.legs.map { leg ->
                 when (leg) {
                     is JourneyLeg.WalkLeg -> leg.copy(
