@@ -58,45 +58,6 @@ Projekt wykorzystuje architekturę **Clean Architecture (`data` / `domain` / `ui
 
 ---
 
-## Budowanie projektu lokalnie
-
-Projekt **nie wymaga żadnych kluczy API ani plików Firebase** — kompiluje się od razu po sklonowaniu.
-
-### Wymagania
-* **JDK 21** (kompilacja JVM target 17)
-* **Android SDK** (`compileSdk 35`, `minSdk 26`)
-* **Android Studio** Ladybug lub nowsze (opcjonalnie)
-
-### Krok po kroku
-
-1. **Sklonuj repozytorium:**
-   ```bash
-   git clone https://github.com/gomania6/pyrtransit.git
-   cd pyrtransit
-   ```
-
-2. **(Opcjonalnie) Skonfiguruj podpis wersji Release:**
-   Jeśli chcesz podpisać paczkę własnym kluczem, utwórz plik `keystore.properties` w katalogu głównym projektu (w przeciwnym razie Gradle użyje klucza debug):
-   ```properties
-   storeFile=pyrtransit-release.jks
-   storePassword=TWOJE_HASLO_KEYSTORE
-   keyAlias=TWOJ_ALIAS
-   keyPassword=TWOJE_HASLO_KLUCZA
-   ```
-
-3. **Uruchom testy jednostkowe:**
-   ```bash
-   ./gradlew testDebugUnitTest
-   ```
-
-4. **Zbuduj zoptymalizowany plik APK (R8 + shrinkResources):**
-   ```bash
-   ./gradlew assembleRelease
-   ```
-   Gotowy plik APK znajdziesz w ścieżce: `app/build/outputs/apk/release/app-release.apk`.
-
----
-
 ## Źródła danych i licencja
 
 * **Rozkłady jazdy i dane na żywo:** ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie oraz Polregio (za pośrednictwem agregatora `mkuran.pl`).
