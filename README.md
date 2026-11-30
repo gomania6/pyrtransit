@@ -105,6 +105,6 @@ Projekt **nie wymaga żadnych kluczy API ani plików Firebase** — kompiluje si
 * **Rozkłady jazdy i dane na żywo:** ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie oraz Polregio (za pośrednictwem agregatora `mkuran.pl`).
 * **Mapy i geodane:** © OpenStreetMap contributors (ODbL), Protomaps (PMTiles), MapLibre Native.
 * **Geometria piesza i geokodowanie:** OSRM, Photon, Nominatim.
-* **Licencja aplikacji:** udostępniana na licencji [MIT](LICENSE).
+* **Licencja aplikacji:** udostępniana na licencji [PolyForm Noncommercial 1.0.0](LICENSE).
 
 > **Zastrzeżenie:** PyrTransit jest niezależnym, niekomercyjnym projektem open-source i nie jest powiązany z ZTM Poznań ani żadnym innym przewoźnikiem.
