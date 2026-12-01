@@ -319,7 +319,7 @@ class ZtmTicketCalculatorTest {
         assertTrue(mixedInPoznan.hasRailLeg)
         assertTrue(mixedInPoznan.hasZtmLegs)
         assertTrue(mixedInPoznan.isRailWithinPoznan)
-        assertFalse(mixedInPoznan.showSeparateRailTicketOnlyInResults)
+        assertTrue(mixedInPoznan.showSeparateRailTicketOnlyInResults)
         assertEquals(5, mixedInPoznan.totalStopsPassed)
         assertEquals(10, mixedInPoznan.pureDurationMinutes)
         assertEquals(3.26, mixedInPoznan.pekaCostPln, 0.001)
@@ -354,5 +354,156 @@ class ZtmTicketCalculatorTest {
         assertTrue(mixedOutside.showSeparateRailTicketOnlyInResults)
         assertEquals(4, mixedOutside.totalStopsPassed)
         assertEquals(2.78, mixedOutside.pekaCostPln, 0.001)
+    }
+
+    @Test
+    fun isRailLeg_recognizesAllPkmAndRailPrefixesAndRouteTypes100To117() {
+        val pkm2AsBusType = makeLeg(id = "PKM2", stopCount = 2, startMin = 300, endMin = 310, routeType = 3)
+        val prLine = makeLeg(id = "PR77", stopCount = 2, startMin = 300, endMin = 310, routeType = 3)
+        val icLine = makeLeg(id = "IC123", stopCount = 2, startMin = 300, endMin = 310, routeType = 3)
+        val tlkLine = makeLeg(id = "TLK45", stopCount = 2, startMin = 300, endMin = 310, routeType = 3)
+        val extRailType = makeLeg(id = "S1", stopCount = 2, startMin = 300, endMin = 310, routeType = 106)
+        val regularBus = makeLeg(id = "701", stopCount = 4, startMin = 300, endMin = 310, routeType = 3)
+
+        assertTrue(ZtmTicketCalculator.isRailLeg(pkm2AsBusType))
+        assertTrue(ZtmTicketCalculator.isRailLeg(prLine))
+        assertTrue(ZtmTicketCalculator.isRailLeg(icLine))
+        assertTrue(ZtmTicketCalculator.isRailLeg(tlkLine))
+        assertTrue(ZtmTicketCalculator.isRailLeg(extRailType))
+        assertTrue(ZtmTicketCalculator.isRailLeg(regularBus, agency = "Koleje Wielkopolskie"))
+        assertFalse(ZtmTicketCalculator.isRailLeg(regularBus))
+    }
+
+    @Test
+    fun limitVariantsPerFirstTrip_keepsAtMostTwoBestVariantsIncludingUrbanAndFastestRail() {
+        val bus701 = makeLeg(id = "701", stopCount = 6, startMin = 245, endMin = 265, routeType = 3)
+        val tram6 = makeLeg(id = "6", stopCount = 8, startMin = 270, endMin = 290, routeType = 0)
+        val pkm2Fast = makeLeg(id = "PKM2", stopCount = 2, startMin = 270, endMin = 278, routeType = 2)
+        val tram6AfterPkm = makeLeg(id = "6", stopCount = 3, startMin = 282, endMin = 288, routeType = 0)
+        val bus911AfterPkm = makeLeg(id = "911", stopCount = 3, startMin = 282, endMin = 289, routeType = 3)
+        val pkm3Slow = makeLeg(id = "PKM3", stopCount = 2, startMin = 270, endMin = 282, routeType = 2)
+        val tram6AfterPkm3 = makeLeg(id = "6", stopCount = 3, startMin = 286, endMin = 292, routeType = 0)
+
+        fun buildJourney(id: String, legs: List<JourneyLeg.TransitLeg>) =
+            pl.poznan.pyrtransit.domain.model.TransitJourney(
+                id = id,
+                legs = legs,
+                departureTimeSec = legs.first().startTimeSec,
+                arrivalTimeSec = legs.last().endTimeSec,
+                transferCount = legs.size - 1,
+                ticketRecommendation = ZtmTicketCalculator.calculateForLegs(legs),
+                catchability = null
+            )
+
+        val urban = buildJourney("j_urban", listOf(bus701, tram6))
+        val rail1 = buildJourney("j_rail_pkm2_6", listOf(bus701, pkm2Fast, tram6AfterPkm))
+        val rail2 = buildJourney("j_rail_pkm2_911", listOf(bus701, pkm2Fast, bus911AfterPkm))
+        val rail3 = buildJourney("j_rail_pkm3_6", listOf(bus701, pkm3Slow, tram6AfterPkm3))
+
+        val limited = pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker.limitVariantsPerFirstTrip(
+            journeys = listOf(urban, rail1, rail2, rail3),
+            settings = pl.poznan.pyrtransit.domain.model.TripSettings()
+        )
+
+        assertEquals(2, limited.size)
+        assertTrue("Должен остаться городской вариант ZTM", limited.any { it.id == "j_urban" })
+        assertTrue("Должен остаться самый быстрый ж/д вариант (PKM2 -> 6)", limited.any { it.id == "j_rail_pkm2_6" })
+    }
+
+    @Test
+    fun railBetweenTwoZtmLegs_usesThroughTimeAndSplitsPekaOver20Min() {
+        // 701 [04:05–04:22] (17 мин, 6 ост.) → PKM2 [04:28–04:55] (27 мин) → 6 [05:00–05:12] (12 мин, 5 ост.)
+        val legs = listOf(
+            makeLeg(
+                id = "701",
+                stopCount = 6,
+                startMin = 4 * 60 + 5,
+                endMin = 4 * 60 + 22,
+                routeType = 3,
+                boardStopName = "Kórnik",
+                alightStopName = "Poznań Starołęka",
+                zoneId = "A"
+            ),
+            makeLeg(
+                id = "PKM2",
+                stopCount = 4,
+                startMin = 4 * 60 + 28,
+                endMin = 4 * 60 + 55,
+                routeType = 2,
+                boardStopName = "Poznań Starołęka",
+                alightStopName = "Poznań Główny",
+                zoneId = "A"
+            ),
+            makeLeg(
+                id = "6",
+                stopCount = 5,
+                startMin = 5 * 60,
+                endMin = 5 * 60 + 12,
+                routeType = 0,
+                boardStopName = "Dworzec Zachodni",
+                alightStopName = "Junikowo",
+                zoneId = "A"
+            )
+        )
+
+        val rec = ZtmTicketCalculator.calculateForLegs(legs, isUlgowy = false)
+        assertTrue(rec.hasRailLeg)
+        assertTrue(rec.hasZtmLegs)
+        // Реальное сквозное время 04:05 -> 05:12 = 67 мин (НЕ 17 + 12 = 29 мин!)
+        assertEquals(67, rec.pureDurationMinutes)
+        assertEquals(72, rec.totalEstimatedMinutes)
+        // 45-минутный билет сгорел бы в поезде; нужен единый Czasowy 90 min (9.00 zł < 2 × 7.00 = 14.00 zł)
+        assertEquals("t90", rec.recommendedTimeTicket.id)
+        assertFalse(rec.usesSplitTimeTickets)
+        assertEquals(9.00, rec.recommendedTimeTicketPricePln, 0.001)
+        // Разрыв между выходом из 701 (04:22) и входом в 6 (05:00) = 38 мин > 20 мин -> две отдельные поездки tPortmonetka
+        assertEquals(11, rec.totalStopsPassed)
+        assertEquals(listOf(6, 5), rec.pekaStopGroups)
+        // 6 ост. (3.48) + 5 ост. (3.26) = 6.74 zł (а не непрерывные 11 ост. = 4.10 zł)
+        assertEquals(6.74, rec.pekaCostPln, 0.001)
+        assertEquals(CheapestTicketChoice.PEKA_TPORTMONETKA, rec.cheapestChoice)
+
+        // Проверка Ulgowy 50% на том же маршруте: t90 = 4.50 zł, tPortmonetka = 1.74 + 1.63 = 3.37 zł
+        val recUlgowy = ZtmTicketCalculator.calculateForLegs(legs, isUlgowy = true)
+        assertEquals("t90", recUlgowy.recommendedTimeTicket.id)
+        assertEquals(4.50, recUlgowy.recommendedTimeTicketPricePln, 0.001)
+        assertEquals(listOf(6, 5), recUlgowy.pekaStopGroups)
+        assertEquals(3.37, recUlgowy.pekaCostPln, 0.001)
+    }
+
+    @Test
+    fun railBetweenTwoZtmLegs_prefersTwoSeparateTimeTicketsWhenCheaperThanSingle24hTicket() {
+        // 171 [10:00–10:10] (10 мин, 4 ост.) → PKM2 [10:15–11:30] (75 мин) → 6 [11:35–11:45] (10 мин, 4 ост.)
+        // Сквозное время = 105 мин (+5 буфер = 110 мин > 90 мин) -> один билет это 24h (18.00 zł),
+        // но два отдельных билета 15 мин стоят 5.00 + 5.00 = 10.00 zł, что дешевле!
+        val legs = listOf(
+            makeLeg(id = "171", stopCount = 4, startMin = 600, endMin = 610, routeType = 3),
+            makeLeg(
+                id = "PKM2",
+                stopCount = 8,
+                startMin = 615,
+                endMin = 690,
+                routeType = 2,
+                boardStopName = "Poznań Główny",
+                alightStopName = "Gniezno"
+            ),
+            makeLeg(id = "6", stopCount = 4, startMin = 695, endMin = 705, routeType = 0)
+        )
+
+        val rec = ZtmTicketCalculator.calculateForLegs(legs, isUlgowy = false)
+        assertEquals(105, rec.pureDurationMinutes)
+        assertEquals(110, rec.totalEstimatedMinutes)
+        assertTrue(rec.usesSplitTimeTickets)
+        assertEquals(listOf("t15", "t15"), rec.splitTimeTickets.map { it.id })
+        assertEquals(10.00, rec.recommendedTimeTicketPricePln, 0.001)
+        assertNull(rec.tightFitWarning)
+        assertEquals(listOf(4, 4), rec.pekaStopGroups)
+        assertEquals(5.56, rec.pekaCostPln, 0.001) // 2.78 + 2.78
+
+        // Ulgowy 50%: 2 × 2.50 = 5.00 zł (< 9.00 zł за 24h ulgowy)
+        val recUlgowy = ZtmTicketCalculator.calculateForLegs(legs, isUlgowy = true)
+        assertTrue(recUlgowy.usesSplitTimeTickets)
+        assertEquals(5.00, recUlgowy.recommendedTimeTicketPricePln, 0.001)
+        assertEquals(2.78, recUlgowy.pekaCostPln, 0.001)
     }
 }

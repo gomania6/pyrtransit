@@ -412,7 +412,8 @@ class RaptorEngine(
             cappedTransfers
         }
         val ordered = orderUpcomingByWaveAndScore(filtered, tripSettings)
-        return GeneralizedCostRanker.pruneStrictTemporalDominance(ordered).take(limit)
+        val temporalClean = GeneralizedCostRanker.pruneStrictTemporalDominance(ordered)
+        return GeneralizedCostRanker.limitVariantsPerFirstTrip(temporalClean, tripSettings).take(limit)
     }
 
     /**

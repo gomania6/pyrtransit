@@ -9,6 +9,7 @@ import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TripSettings
+import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import kotlin.math.abs
 
 /**
@@ -309,6 +310,79 @@ object GeneralizedCostRanker {
             }
         }
         return kept
+    }
+
+    /**
+     * Ограничивает количество маршрутов с **одним и тем же конкретным рейсом первого транспорта**
+     * (например, один и тот же автобус `701` в `04:05`): оставляет не более [maxPerFirstTrip] лучших
+     * вариантов (при наличии обоих типов — 1 лучший чисто городской ZTM без поезда и 1 самый быстрый с поездом),
+     * чтобы похожие хвосты (`PKM2 → 911` и `PKM2 → 6`) не забивали выдачу.
+     */
+    fun limitVariantsPerFirstTrip(
+        journeys: List<TransitJourney>,
+        settings: TripSettings,
+        maxPerFirstTrip: Int = 2
+    ): List<TransitJourney> {
+        if (journeys.size <= 1 || maxPerFirstTrip <= 0) return journeys
+
+        val groupedIndices = LinkedHashMap<String, MutableList<Int>>(journeys.size)
+        for (idx in journeys.indices) {
+            val j = journeys[idx]
+            val firstLeg = j.transitLegs.firstOrNull()
+            val key = if (firstLeg != null) {
+                val dayPrefix = if (j.id.startsWith("d")) j.id.substringBefore('_') else "d0"
+                "$dayPrefix|${firstLeg.tripId}"
+            } else {
+                "walk|${j.id}"
+            }
+            groupedIndices.getOrPut(key) { ArrayList(2) }.add(idx)
+        }
+
+        val keptIndexSet = HashSet<Int>(journeys.size)
+        for (indices in groupedIndices.values) {
+            if (indices.size <= maxPerFirstTrip) {
+                keptIndexSet.addAll(indices)
+                continue
+            }
+            val railIndices = ArrayList<Int>()
+            val urbanIndices = ArrayList<Int>()
+            for (idx in indices) {
+                val hasRail = journeys[idx].transitLegs.any { ZtmTicketCalculator.isRailLeg(it) }
+                if (hasRail) railIndices.add(idx) else urbanIndices.add(idx)
+            }
+            val byScore = compareBy<Int>(
+                { score(journeys[it], settings) },
+                { journeys[it].arrivalTimeSec },
+                { journeys[it].transferCount },
+                { journeys[it].totalWalkMeters }
+            )
+            if (urbanIndices.isNotEmpty() && railIndices.isNotEmpty() && maxPerFirstTrip >= 2) {
+                val bestUrban = urbanIndices.minWith(byScore)
+                val bestRail = railIndices.minWith(
+                    compareBy<Int>(
+                        { journeys[it].arrivalTimeSec },
+                        { score(journeys[it], settings) },
+                        { journeys[it].transferCount },
+                        { journeys[it].totalWalkMeters }
+                    )
+                )
+                keptIndexSet.add(bestUrban)
+                keptIndexSet.add(bestRail)
+                if (maxPerFirstTrip > 2) {
+                    indices.asSequence()
+                        .filter { it != bestUrban && it != bestRail }
+                        .sortedWith(byScore)
+                        .take(maxPerFirstTrip - 2)
+                        .forEach { keptIndexSet.add(it) }
+                }
+            } else {
+                indices.sortedWith(byScore)
+                    .take(maxPerFirstTrip)
+                    .forEach { keptIndexSet.add(it) }
+            }
+        }
+
+        return journeys.filterIndexed { idx, _ -> idx in keptIndexSet }
     }
 
     /**

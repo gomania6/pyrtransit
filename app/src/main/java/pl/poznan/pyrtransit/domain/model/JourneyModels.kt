@@ -49,11 +49,20 @@ data class TicketRecommendation(
     /** true, если в маршруте есть участки ZTM (автобусы/трамваи), для которых считаются разовый билет и tPortmonetka */
     val hasZtmLegs: Boolean = totalStopsPassed > 0 || !hasRailLeg,
     /** true, если все ж/д участки маршрута проходят строго в границах Познани (станции Poznań* или Kiekrz) */
-    val isRailWithinPoznan: Boolean = false
+    val isRailWithinPoznan: Boolean = false,
+    /**
+     * Если маршрут разбит поездом на 2+ отдельных участка ZTM и покупка отдельных временных билетов
+     * на каждый участок дешевле одного сквозного билета, здесь перечислены эти билеты; иначе пусто.
+     */
+    val splitTimeTickets: List<ZtmTariffConfig.TimeTicketOption> = emptyList()
 ) {
+    /** true, если вместо одного сквозного временного билета выгоднее купить отдельные билеты на участки ZTM */
+    val usesSplitTimeTickets: Boolean
+        get() = splitTimeTickets.size >= 2
+
     /** true, если в карточке маршрута вместо цены ZTM нужно показать «Bilet KW / POLREGIO» */
     val showSeparateRailTicketOnlyInResults: Boolean
-        get() = hasRailLeg && (!hasZtmLegs || !isRailWithinPoznan)
+        get() = hasRailLeg
 
     val zonesBadgeText: String
         get() = if (zones.isEmpty()) "Зона: A" else "Зоны: ${zones.joinToString(" + ")}"
@@ -111,7 +120,7 @@ sealed interface JourneyLeg {
         val wheelchairAccessible: Int = 0
     ) : JourneyLeg {
         val isTram: Boolean get() = routeType == 0 || routeType == 900
-        val isRail: Boolean get() = routeType == 2 || routeType == 100 || routeType == 109
+        val isRail: Boolean get() = routeType == 2 || routeType in 100..117
         val isLowFloor: Boolean get() = wheelchairAccessible == 1
         /** Количество проезжаемых остановок (интервалов между посадкой и высадкой) */
         val stopsPassed: Int get() = (stops.size - 1).coerceAtLeast(0)

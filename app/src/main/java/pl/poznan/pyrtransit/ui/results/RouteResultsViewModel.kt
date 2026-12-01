@@ -215,8 +215,10 @@ class RouteResultsViewModel(
         }
     }
 
-    private fun applyFinalParetoCleanup(journeys: List<TransitJourney>): List<TransitJourney> =
-        GeneralizedCostRanker.pruneStrictTemporalDominance(journeys.distinctBy { it.id })
+    private fun applyFinalParetoCleanup(journeys: List<TransitJourney>): List<TransitJourney> {
+        val temporalClean = GeneralizedCostRanker.pruneStrictTemporalDominance(journeys.distinctBy { it.id })
+        return GeneralizedCostRanker.limitVariantsPerFirstTrip(temporalClean, currentTripSettings)
+    }
 
     suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
 

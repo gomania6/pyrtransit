@@ -17,15 +17,27 @@ import kotlin.math.round
  */
 object ZtmTicketCalculator {
 
-    fun isRailLeg(leg: JourneyLeg.TransitLeg): Boolean {
-        if (leg.isRail) return true
+    fun isRailLeg(leg: JourneyLeg.TransitLeg, agency: String? = null): Boolean {
+        if (leg.isRail || leg.routeType == 2 || leg.routeType in 100..117) return true
+        val normAgency = agency?.trim()?.uppercase(Locale.ROOT).orEmpty()
+        if (normAgency.isNotEmpty() && (
+                normAgency.contains("KW") ||
+                    normAgency.contains("KOLEJE") ||
+                    normAgency.contains("POLREGIO") ||
+                    normAgency.contains("PKP")
+                )
+        ) {
+            return true
+        }
         val line = leg.routeShortName.trim().uppercase(Locale.ROOT)
         return line.startsWith("PKM") ||
-            line == "REG" ||
-            line.startsWith("REG ") ||
-            line == "KW" ||
-            line.startsWith("KW ") ||
+            line.startsWith("KW") ||
+            line.startsWith("PR") ||
+            line.startsWith("REG") ||
+            line.startsWith("IC") ||
+            line.startsWith("TLK") ||
             line.contains("POLREGIO") ||
+            line.contains("PKP") ||
             leg.tripId.startsWith("rail_", ignoreCase = true)
     }
 
@@ -78,26 +90,45 @@ object ZtmTicketCalculator {
             )
         }
 
-        // Чистое время поездки ZTM по расписанию (без ж/д плеч и без положительных опозданий):
-        // суммируем длительность каждого участка ZTM и пересадки между смежными участками ZTM.
-        var pureSec = 0
-        for (i in ztmLegs.indices) {
-            val leg = ztmLegs[i]
-            val legDur = (leg.alightingStop.scheduledTimeSec - leg.boardingStop.scheduledTimeSec)
-                .coerceAtLeast(60)
-            pureSec += legDur
-            if (i > 0) {
-                val prevZtm = ztmLegs[i - 1]
-                val prevIdx = transitLegs.indexOf(prevZtm)
-                val curIdx = transitLegs.indexOf(leg)
-                if (curIdx == prevIdx + 1) {
-                    val gap = (leg.boardingStop.scheduledTimeSec - prevZtm.alightingStop.scheduledTimeSec)
-                        .coerceAtLeast(0)
-                    pureSec += gap
+        // Реальное сквозное календарное время для единого временного билета ZTM:
+        // от первой посадки в транспорт ZTM до последней высадки из транспорта ZTM,
+        // включая промежуточные пересадки и возможный ж/д сегмент между участками ZTM.
+        val firstZtm = ztmLegs.first()
+        val lastZtm = ztmLegs.last()
+        val pureSec = (lastZtm.alightingStop.scheduledTimeSec - firstZtm.boardingStop.scheduledTimeSec)
+            .coerceAtLeast(60)
+        val pureMinutes = ceil(pureSec / 60.0).toInt()
+
+        // Разбиваем маршрут на отдельные участки ZTM, разделённые ж/д сегментами (например, до поезда и после поезда),
+        // чтобы сравнить стоимость одного сквозного билета с суммой отдельных билетов на каждый участок ZTM.
+        val ztmSegments = mutableListOf<MutableList<JourneyLeg.TransitLeg>>()
+        var currentZtmSegment: MutableList<JourneyLeg.TransitLeg>? = null
+        for (leg in transitLegs) {
+            if (isRailLeg(leg)) {
+                currentZtmSegment = null
+            } else {
+                if (currentZtmSegment == null) {
+                    currentZtmSegment = mutableListOf()
+                    ztmSegments.add(currentZtmSegment)
                 }
+                currentZtmSegment.add(leg)
             }
         }
-        val pureMinutes = ceil(pureSec.coerceAtLeast(60) / 60.0).toInt()
+        val candidateSplitTickets = if (ztmSegments.size >= 2) {
+            ztmSegments.map { segment ->
+                val segPureSec = (
+                    segment.last().alightingStop.scheduledTimeSec -
+                        segment.first().boardingStop.scheduledTimeSec
+                    ).coerceAtLeast(60)
+                val segPureMin = ceil(segPureSec / 60.0).toInt()
+                val segDelayMin = ceil(segment.sumOf { it.delaySeconds.coerceAtLeast(0) } / 60.0).toInt()
+                val segEstimatedMin = segPureMin + segDelayMin + ZtmTariffConfig.SAFETY_BUFFER_MINUTES
+                ZtmTariffConfig.TIME_TICKETS.firstOrNull { segEstimatedMin <= it.maxMinutes }
+                    ?: ZtmTariffConfig.TIME_TICKETS.last()
+            }
+        } else {
+            emptyList()
+        }
 
         // Суммарное положительное опоздание только на участках ZTM
         val totalPositiveDelaySec = ztmLegs
@@ -107,8 +138,9 @@ object ZtmTicketCalculator {
         val totalStopsPassed = ztmLegs.sumOf { it.stopsPassed }
 
         // Группируем остановки ZTM по правилу PEKA tPortmonetka:
-        // пересадка <= 20 мин (и до 3 пересадок) продолжает дегрессивный тариф;
-        // если пересадка > 20 мин или > 3 пересадок — начинается новый отсчёт с 1-й остановки.
+        // пересадка <= 20 мин между выходом из одного транспорта ZTM и входом в следующий (включая время
+        // в поезде KW/POLREGIO и пешие переходы) и до 3 пересадок продолжает дегрессивный тариф;
+        // если разрыв > 20 мин или > 3 пересадок — начинается новая поездка с 1-й остановки (0.86 / 0.43 zł).
         val pekaStopGroups = ArrayList<Int>(ztmLegs.size)
         var currentGroupStops = ztmLegs.first().stopsPassed
         var transfersInGroup = 0
@@ -147,7 +179,8 @@ object ZtmTicketCalculator {
             hasNonZtmPksLeg = hasPksLeg,
             hasRailLeg = hasRailLeg,
             hasZtmLegs = true,
-            isRailWithinPoznan = isRailWithinPoznan
+            isRailWithinPoznan = isRailWithinPoznan,
+            splitTimeTicketOptions = candidateSplitTickets
         )
     }
 
@@ -161,7 +194,8 @@ object ZtmTicketCalculator {
         hasNonZtmPksLeg: Boolean = false,
         hasRailLeg: Boolean = false,
         hasZtmLegs: Boolean = totalStopsPassed > 0 || !hasRailLeg,
-        isRailWithinPoznan: Boolean = false
+        isRailWithinPoznan: Boolean = false,
+        splitTimeTicketOptions: List<ZtmTariffConfig.TimeTicketOption> = emptyList()
     ): TicketRecommendation {
         val safePure = pureTransitMinutes.coerceAtLeast(0)
         val safeDelay = delayMinutes.coerceAtLeast(0)
@@ -179,13 +213,30 @@ object ZtmTicketCalculator {
         val tickets = ZtmTariffConfig.TIME_TICKETS
         val pureTicket = tickets.firstOrNull { safePure <= it.maxMinutes } ?: tickets.last()
         val recommendedTicket = tickets.firstOrNull { totalEstimated <= it.maxMinutes } ?: tickets.last()
-        val recommendedPrice = if (hasZtmLegs) {
+        val singleTicketPrice = if (hasZtmLegs) {
             recommendedTicket.priceFor(isUlgowy = isUlgowy, requiresAbcdZones = requiresAbcd)
         } else {
             0.0
         }
 
-        val tightFitWarning = if (hasZtmLegs && recommendedTicket.maxMinutes > pureTicket.maxMinutes) {
+        val splitTicketsPrice = if (hasZtmLegs && splitTimeTicketOptions.size >= 2) {
+            round(
+                splitTimeTicketOptions.sumOf { option ->
+                    option.priceFor(isUlgowy = isUlgowy, requiresAbcdZones = requiresAbcd)
+                } * 100.0
+            ) / 100.0
+        } else {
+            Double.POSITIVE_INFINITY
+        }
+
+        val useSplitTickets = hasZtmLegs &&
+            splitTimeTicketOptions.size >= 2 &&
+            splitTicketsPrice < singleTicketPrice - 0.005
+
+        val recommendedPrice = if (useSplitTickets) splitTicketsPrice else singleTicketPrice
+        val effectiveSplitTickets = if (useSplitTickets) splitTimeTicketOptions else emptyList()
+
+        val tightFitWarning = if (hasZtmLegs && !useSplitTickets && recommendedTicket.maxMinutes > pureTicket.maxMinutes) {
             val delayPart = if (safeDelay > 0) "опоздания +$safeDelay мин и " else ""
             "Чистое время $safePure мин, но с учетом ${delayPart}буфера +$buffer мин ($totalEstimated мин) " +
                 "билет на ${pureTicket.label} впритык — рекомендуем ${recommendedTicket.label} " +
@@ -232,7 +283,8 @@ object ZtmTicketCalculator {
             hasNonZtmPksLeg = hasNonZtmPksLeg,
             hasRailLeg = hasRailLeg,
             hasZtmLegs = hasZtmLegs,
-            isRailWithinPoznan = isRailWithinPoznan
+            isRailWithinPoznan = isRailWithinPoznan,
+            splitTimeTickets = effectiveSplitTickets
         )
     }
 

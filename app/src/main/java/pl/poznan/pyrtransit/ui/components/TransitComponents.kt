@@ -485,7 +485,8 @@ fun TicketRecommendationCard(
                 hasNonZtmPksLeg = ticket.hasNonZtmPksLeg,
                 hasRailLeg = ticket.hasRailLeg,
                 hasZtmLegs = ticket.hasZtmLegs,
-                isRailWithinPoznan = ticket.isRailWithinPoznan
+                isRailWithinPoznan = ticket.isRailWithinPoznan,
+                splitTimeTicketOptions = ticket.splitTimeTickets
             )
         }
     }
@@ -580,9 +581,14 @@ fun TicketRecommendationCard(
                     val isPekaWinner = activeTicket.cheapestChoice == CheapestTicketChoice.PEKA_TPORTMONETKA
                     val isTimeWinner = activeTicket.cheapestChoice == CheapestTicketChoice.TIME_TICKET
 
+                    val pekaStopsLabel = if (activeTicket.pekaStopGroups.size > 1) {
+                        activeTicket.pekaStopGroups.joinToString("+")
+                    } else {
+                        activeTicket.totalStopsPassed.toString()
+                    }
                     TicketOptionTile(
                         title = "PEKA tPortmonetka",
-                        subtitle = "${activeTicket.totalStopsPassed} ${s.stopsShort}",
+                        subtitle = "$pekaStopsLabel ${s.stopsShort}",
                         price = ZtmTicketCalculator.formatPln(activeTicket.pekaCostPln),
                         isBest = isPekaWinner,
                         bestBadge = s.cheaperBadge,
@@ -591,12 +597,27 @@ fun TicketRecommendationCard(
                             .fillMaxHeight()
                     )
 
-                    val localizedTicketDuration = s.ticketDurationLabel(
-                        activeTicket.recommendedTimeTicket.id,
-                        activeTicket.recommendedTimeTicket.maxMinutes
-                    )
+                    val timeTicketTitle = if (activeTicket.usesSplitTimeTickets) {
+                        val split = activeTicket.splitTimeTickets
+                        val allSame = split.all { it.id == split.first().id }
+                        if (allSame) {
+                            val dur = s.ticketDurationLabel(split.first().id, split.first().maxMinutes)
+                            "${split.size} × ${s.timeTicketLabel(dur)}"
+                        } else {
+                            val joined = split.joinToString(" + ") { opt ->
+                                s.ticketDurationLabel(opt.id, opt.maxMinutes)
+                            }
+                            s.timeTicketLabel(joined)
+                        }
+                    } else {
+                        val localizedTicketDuration = s.ticketDurationLabel(
+                            activeTicket.recommendedTimeTicket.id,
+                            activeTicket.recommendedTimeTicket.maxMinutes
+                        )
+                        s.timeTicketLabel(localizedTicketDuration)
+                    }
                     TicketOptionTile(
-                        title = s.timeTicketLabel(localizedTicketDuration),
+                        title = timeTicketTitle,
                         subtitle = s.estimateMinutes(activeTicket.totalEstimatedMinutes),
                         price = ZtmTicketCalculator.formatPln(activeTicket.recommendedTimeTicketPricePln),
                         isBest = isTimeWinner,
@@ -726,7 +747,7 @@ private fun TicketOptionTile(
                     text = title,
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
