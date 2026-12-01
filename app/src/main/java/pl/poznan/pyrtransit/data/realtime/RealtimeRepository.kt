@@ -14,6 +14,8 @@ import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import pl.poznan.pyrtransit.domain.routing.TransitGraphBuilder
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
+import java.time.Instant
+import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
 sealed interface RealtimeStatus {
@@ -40,8 +42,11 @@ data class LiveVehicle(
     val currentStopId: String? = null,
     val currentStopSequence: Int? = null,
     val directionId: Int? = null,
+    val speedMps: Float? = null,
     /** Внутренний ключ `idx:<tripIdx>` из [RaptorBinaryStore] для строгого сопоставления с mmap-графом */
-    val resolvedTripIdxKey: String? = null
+    val resolvedTripIdxKey: String? = null,
+    /** Фактическое отставание (сек), вычисленное по GPS-позиции (`timestamp` - плановое время остановки) */
+    val inferredDelaySeconds: Int? = null
 )
 
 data class StopTimeDelayEntry(
@@ -63,14 +68,18 @@ data class TripRealtimeUpdate(
      */
     fun resolveDelayForStop(stopId: String? = null, stopSequence: Int? = null): Int? {
         if (!stopId.isNullOrBlank()) {
-            stopUpdates.firstOrNull { it.stopId == stopId }?.let { return it.delaySeconds }
+            val normalizedStopId = RealtimeRepository.stripSchedulePrefixes(stopId)
+            stopUpdates.firstOrNull {
+                it.stopId == stopId ||
+                    (it.stopId != null && RealtimeRepository.stripSchedulePrefixes(it.stopId) == normalizedStopId)
+            }?.let { return it.delaySeconds }
         }
         if (stopSequence != null) {
             stopUpdates.firstOrNull { it.stopSequence == stopSequence }?.let { return it.delaySeconds }
             // В GTFS-RT задержка распространяется вперёд от последнего известного StopTimeUpdate с меньшим stop_sequence
             stopUpdates
                 .filter { it.stopSequence != null && it.stopSequence <= stopSequence }
-                .maxByOrNull { it.stopSequence!! }
+                .maxByOrNull { it.stopSequence ?: Int.MIN_VALUE }
                 ?.let { return it.delaySeconds }
         }
         return tripDelaySeconds ?: stopUpdates.lastOrNull()?.delaySeconds
@@ -111,22 +120,32 @@ class RealtimeRepository(
 
     fun bindBinaryStore(store: RaptorBinaryStore?) {
         binaryStore = store
-        if (store != null && tripDelaysSec.isNotEmpty()) {
-            for ((rawId, delay) in tripDelaysSec) {
-                if (rawId.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX)) continue
-                val idx = store.findTripIndexByGtfsId(rawId)
-                if (idx >= 0) {
-                    store.liveDelaysSec[idx] = delay
-                    val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
-                    tripDelaysSec[idxKey] = delay
-                    tripUpdates[rawId]?.let { tripUpdates[idxKey] = it }
+        // Всегда сбрасываем старые idx:-ключи от предыдущего бинарного графа перед пересчётом
+        tripDelaysSec.keys.removeIf { it.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX) }
+        tripUpdates.keys.removeIf { it.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX) }
+
+        if (store != null) {
+            store.clearLiveDelays()
+            if (tripDelaysSec.isNotEmpty()) {
+                val rawEntries = tripDelaysSec.entries
+                    .filter { !it.key.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX) }
+                    .map { it.key to it.value }
+                for ((rawId, delay) in rawEntries) {
+                    val idx = store.findTripIndexByGtfsId(rawId)
+                    if (idx >= 0) {
+                        store.liveDelaysSec[idx] = delay
+                        val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
+                        tripDelaysSec[idxKey] = delay
+                        tripUpdates[rawId]?.let { tripUpdates[idxKey] = it }
+                    }
                 }
             }
         }
-        if (store != null && _vehicles.value.isNotEmpty()) {
+
+        if (_vehicles.value.isNotEmpty()) {
             _vehicles.value = _vehicles.value.map { v ->
                 val rawTrip = v.tripId
-                val idxKey = if (!rawTrip.isNullOrBlank()) {
+                val idxKey = if (store != null && !rawTrip.isNullOrBlank()) {
                     val idx = store.findTripIndexByGtfsId(rawTrip)
                     if (idx >= 0) "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx" else null
                 } else {
@@ -151,6 +170,9 @@ class RealtimeRepository(
     val lastUpdatedTimestamp: StateFlow<Long> = _lastUpdatedTimestamp.asStateFlow()
 
     private val _corridorTrafficSnapshot = MutableStateFlow(CorridorTrafficSnapshot())
+    /** Краткосрочная память `vehicleId -> (tripId, routeId, lastSeenMs)` для удержания привязки при переходе между остановками */
+    private val lastVehicleTripBinding = ConcurrentHashMap<String, Triple<String, String?, Long>>()
+
     val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> = _corridorTrafficSnapshot.asStateFlow()
 
     /**
@@ -192,6 +214,7 @@ class RealtimeRepository(
                 val updatedCore = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size + 32)
                 val seenInFeed = HashSet<String>(tripFeed.entity.size * 2)
                 val store = binaryStore
+                store?.clearLiveDelays()
 
                 for (entity in tripFeed.entity) {
                     val tu = entity.trip_update ?: continue
@@ -302,7 +325,6 @@ class RealtimeRepository(
                 tripUpdates.putAll(updatedDetail)
                 coreTripUpdates.clear()
                 coreTripUpdates.putAll(updatedCore)
-                _corridorTrafficSnapshot.value = CorridorTrafficAnalyzer.buildSnapshot(updatedDetail.values)
                 anySuccess = true
             } else {
                 // 304 Not Modified или идентичный SHA-256 тела — данные актуальны, парсинг пропущен
@@ -317,10 +339,38 @@ class RealtimeRepository(
                         vehicleRes.feed.entity.mapNotNull { entity ->
                             val vp = entity.vehicle ?: return@mapNotNull null
                             val pos = vp.position ?: return@mapNotNull null
-                            val rawTripId = vp.trip?.trip_id?.takeIf { it.isNotBlank() }
-                            val resolvedIdxKey = if (store != null && rawTripId != null) {
-                                val idx = store.findTripIndexByGtfsId(rawTripId)
-                                if (idx >= 0) "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx" else null
+                            val vehicleKey = vp.vehicle?.id?.takeIf { it.isNotBlank() } ?: entity.id
+                            val routeId = vp.trip?.route_id?.takeIf { it.isNotBlank() }
+                            val directTripId = vp.trip?.trip_id?.takeIf { it.isNotBlank() }
+                            val rawTripId = if (directTripId != null) {
+                                lastVehicleTripBinding[vehicleKey] = Triple(directTripId, routeId, nowFetchMs)
+                                directTripId
+                            } else {
+                                // При проезде остановки GTFS-RT иногда на 1 пакет очищает trip_id при том же vehicle_id:
+                                // удерживаем последнюю привязку до 90 сек, если совпадает линия (или линия не указана).
+                                val cached = lastVehicleTripBinding[vehicleKey]
+                                if (cached != null &&
+                                    (nowFetchMs - cached.third) <= VEHICLE_TRIP_BINDING_TTL_MS &&
+                                    (routeId == null || cached.second == null || routeId == cached.second)
+                                ) {
+                                    cached.first
+                                } else {
+                                    null
+                                }
+                            }
+                            val tripIdx = if (store != null && rawTripId != null) {
+                                store.findTripIndexByGtfsId(rawTripId)
+                            } else {
+                                -1
+                            }
+                            val resolvedIdxKey = if (tripIdx >= 0) "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$tripIdx" else null
+                            val inferredDelay = if (store != null && tripIdx >= 0) {
+                                inferVehicleDelayFromSchedule(
+                                    store = store,
+                                    tripIdx = tripIdx,
+                                    stopSequence = vp.current_stop_sequence,
+                                    timestampEpochSec = vp.timestamp
+                                )
                             } else {
                                 null
                             }
@@ -336,8 +386,16 @@ class RealtimeRepository(
                                 currentStopId = vp.stop_id,
                                 currentStopSequence = vp.current_stop_sequence,
                                 directionId = vp.trip?.direction_id,
-                                resolvedTripIdxKey = resolvedIdxKey
+                                speedMps = pos.speed,
+                                resolvedTripIdxKey = resolvedIdxKey,
+                                inferredDelaySeconds = inferredDelay
                             )
+                        }.also {
+                            if (lastVehicleTripBinding.size > 2048) {
+                                lastVehicleTripBinding.entries.removeIf { (_, v) ->
+                                    nowFetchMs - v.third > VEHICLE_TRIP_BINDING_TTL_MS
+                                }
+                            }
                         }
                     }
                     GtfsRtFetchResult.NotModified -> {
@@ -354,10 +412,18 @@ class RealtimeRepository(
             if (anySuccess) {
                 val nowMs = System.currentTimeMillis()
                 _vehicles.value = vehicleList
+                val uniqueTripUpdates = tripUpdates.entries
+                    .filter { !it.key.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX) }
+                    .map { it.value }
+                _corridorTrafficSnapshot.value = CorridorTrafficAnalyzer.buildSnapshot(
+                    tripUpdates = uniqueTripUpdates,
+                    vehicles = vehicleList
+                )
+                val uniqueTrackedTrips = tripDelaysSec.keys.count { !it.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX) }
                 _lastUpdatedTimestamp.value = nowMs
                 _status.value = RealtimeStatus.Live(
                     lastUpdatedEpochMs = nowMs,
-                    trackedTrips = tripDelaysSec.size,
+                    trackedTrips = uniqueTrackedTrips,
                     activeVehicles = vehicleList.size
                 )
             }
@@ -383,19 +449,21 @@ class RealtimeRepository(
         stopSequence: Int? = null
     ): Int? {
         if (tripId.isNullOrBlank()) return null
-        val lookupId = TransitGraphBuilder.stripOvernightPrefix(tripId)
-        val update = tripUpdates[lookupId] ?: tripUpdates[tripId] ?: run {
+        val lookupId = stripSchedulePrefixes(tripId)
+        val update = tripUpdates[tripId] ?: tripUpdates[lookupId] ?: run {
             val core = lookupId.substringAfter('_', "")
             if (core.isNotEmpty()) coreTripUpdates[core] else null
         }
         if (update != null) {
             update.resolveDelayForStop(stopId = stopId, stopSequence = stopSequence)?.let { return it }
         }
-        tripDelaysSec[lookupId]?.let { return it }
         tripDelaysSec[tripId]?.let { return it }
+        tripDelaysSec[lookupId]?.let { return it }
         val core = lookupId.substringAfter('_', "")
         if (core.isNotEmpty()) {
-            tripDelaysSec.entries.firstOrNull { it.key.substringAfter('_', "") == core }?.let { return it.value }
+            tripDelaysSec.entries.firstOrNull {
+                stripSchedulePrefixes(it.key).substringAfter('_', "") == core
+            }?.let { return it.value }
         }
         return null
     }
@@ -403,7 +471,7 @@ class RealtimeRepository(
     fun getDelaySeconds(tripId: String): Int = getDelayForStop(tripId) ?: 0
 
     fun isTripTracked(tripId: String): Boolean {
-        val lookupId = TransitGraphBuilder.stripOvernightPrefix(tripId)
+        val lookupId = stripSchedulePrefixes(tripId)
         if (tripUpdates.containsKey(lookupId) || tripDelaysSec.containsKey(lookupId) ||
             tripUpdates.containsKey(tripId) || tripDelaysSec.containsKey(tripId)
         ) {
@@ -414,6 +482,43 @@ class RealtimeRepository(
     }
 
     companion object {
+        private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+
+        /**
+         * Вычисляет фактическое отставание транспорта (`timestamp - плановое время ближайшей остановки`)
+         * по [RaptorBinaryStore], когда `TripUpdates` не содержит поля `delay`.
+         */
+        fun inferVehicleDelayFromSchedule(
+            store: RaptorBinaryStore,
+            tripIdx: Int,
+            stopSequence: Int?,
+            timestampEpochSec: Long?
+        ): Int? {
+            if (tripIdx < 0 || stopSequence == null || timestampEpochSec == null || timestampEpochSec <= 0L) return null
+            val patternIdx = store.tripPatternIdx(tripIdx)
+            val stopCount = store.patternStopCount(patternIdx)
+            if (stopCount <= 0) return null
+            val pos = (stopSequence - 1).coerceIn(0, stopCount - 1)
+            val schedSec = store.tripDepartureSec(tripIdx, pos)
+            val localTime = Instant.ofEpochSecond(timestampEpochSec).atZone(WARSAW_ZONE).toLocalTime()
+            var vehicleSec = localTime.toSecondOfDay()
+            if (schedSec >= 86_400 && vehicleSec < 18_000) {
+                vehicleSec += 86_400
+            }
+            val diff = vehicleSec - schedSec
+            return if (diff in 0..(45 * 60)) diff else null
+        }
+
+        fun stripSchedulePrefixes(id: String): String {
+            var current = TransitGraphBuilder.stripOvernightPrefix(id)
+            while (true) {
+                current = when {
+                    current.startsWith("cur_") -> current.removePrefix("cur_")
+                    current.startsWith("next_") -> current.removePrefix("next_")
+                    else -> return current
+                }
+            }
+        }
         /**
          * Зона нечувствительности (гистерезис) для обновлений задержки GTFS-RT (18 сек — в диапазоне 15–20 с).
          * Предотвращает перескакивание обратного отсчёта «2 мин → 1 мин → 2 мин» из-за шума GPS ±5–10 сек.
@@ -425,6 +530,12 @@ class RealtimeRepository(
          * при временном пропадании `trip_id` из очередного пакета `TripUpdates`.
          */
         const val MISSING_TRIP_GRACE_TTL_MS: Long = 40_000L
+
+        /**
+         * Время удержания привязки `vehicleId -> tripId` при временном обнулении `trip_id`
+         * в `VehiclePositions` в момент проезда/переключения остановки (90 сек).
+         */
+        const val VEHICLE_TRIP_BINDING_TTL_MS: Long = 90_000L
 
         /**
          * Применяет гистерезис [hysteresisSec] к новому значению задержки GTFS-RT:

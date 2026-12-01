@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Tram
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -106,6 +107,7 @@ import pl.poznan.pyrtransit.domain.routing.StaticDepartureEntry
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.domain.routing.StaticVariantKind
 import pl.poznan.pyrtransit.domain.routing.TimetableDayType
+import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer
 import pl.poznan.pyrtransit.ui.components.LineBadge
 import pl.poznan.pyrtransit.ui.components.TimetableStopsMapView
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
@@ -126,8 +128,11 @@ fun TimetablesScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ztmAlerts by viewModel.ztmAlerts.collectAsStateWithLifecycle()
+    val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
     val s = LocalStrings.current
     var showAlertsSheet by remember { mutableStateOf(false) }
+
+    val selectedRouteTrafficWarning: pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning? = null
 
     val isNested = state.selectedStop != null || state.selectedRoute != null
     val handleBack: () -> Unit = {
@@ -165,6 +170,37 @@ fun TimetablesScreen(
                     )
                 },
                 actions = {
+                    if (selectedRouteTrafficWarning != null) {
+                        val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                        val warnFg = if (isDarkHeader) DelayAmber else Color(0xFF9A5B00)
+                        Surface(
+                            modifier = Modifier.padding(end = 6.dp),
+                            shape = RoundedCornerShape(50),
+                            color = DelayAmber.copy(alpha = if (isDarkHeader) 0.18f else 0.14f),
+                            border = BorderStroke(0.8.dp, DelayAmber.copy(alpha = 0.55f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = s.trafficBadgeShort,
+                                    tint = warnFg,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "${s.trafficBadgeShort} ${selectedRouteTrafficWarning.compactRangeText} ${s.minShort}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = warnFg,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
                     ZtmAlertsHeaderPill(
                         alertsCount = ztmAlerts.size,
                         compact = isNested,
@@ -594,6 +630,7 @@ private fun RouteStopsView(
             }
             TimetableStopsMapView(
                 stops = currentDir.stops,
+                routePolyline = currentDir.routeShapePoints,
                 lineColorHex = lineColorHex,
                 localMapFile = localMapFile,
                 onSelectStop = onSelectStop,

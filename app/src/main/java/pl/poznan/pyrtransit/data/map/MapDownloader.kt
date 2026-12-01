@@ -108,7 +108,9 @@ class MapDownloader(
             forceDownload -> true
             !mapFile.exists() || mapFile.length() == 0L -> false // Первичную загрузку карты запускает онбординг/пользователь
             remote == null -> false
-            remote.sha256.isNotBlank() && !remote.sha256.equals(localMeta.mapSha256, ignoreCase = true) -> true
+            remote.sha256.isNotBlank() && !localMeta.mapSha256.isNullOrBlank() ->
+                !remote.sha256.equals(localMeta.mapSha256, ignoreCase = true)
+            remote.sha256.isNotBlank() -> true
             remote.mapVersion.isNotBlank() && remote.mapVersion != localMeta.mapVersion -> true
             else -> false
         }

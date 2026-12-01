@@ -133,11 +133,17 @@ class RouteResultsViewModel(
     private var cachedOriginLat: Double = AppConfig.POZNAN_CENTER_LAT
     private var cachedOriginLon: Double = AppConfig.POZNAN_CENTER_LON
     private var hasResolvedGpsOrigin: Boolean = false
+    private var userLoadedEarlier: Boolean = false
     private var currentTripSettings: TripSettings = TripSettings()
     private var activeRequest: RouteSearchRequest? = null
     private var loadedDayOffset: Int = 0
     private var maxDayOffset: Int = 2
     private var activeDayGraph: RaptorSchedule? = null
+    private var hasReceivedInitialSettings: Boolean = false
+    private var searchJob: kotlinx.coroutines.Job? = null
+    private var earlierJob: kotlinx.coroutines.Job? = null
+    private var laterJob: kotlinx.coroutines.Job? = null
+    private var swapJob: kotlinx.coroutines.Job? = null
 
     init {
         viewModelScope.launch {
@@ -145,7 +151,9 @@ class RouteResultsViewModel(
                 .map { it.tripSettings }
                 .distinctUntilChanged()
                 .collect { tripSettings ->
-                    val changed = tripSettings != currentTripSettings
+                    val isFirst = !hasReceivedInitialSettings
+                    hasReceivedInitialSettings = true
+                    val changed = !isFirst && tripSettings != currentTripSettings
                     currentTripSettings = tripSettings
                     _uiState.update { it.copy(hasActiveFilters = tripSettings.hasActiveFilters) }
                     if (changed && activeRequest != null) {
@@ -191,8 +199,13 @@ class RouteResultsViewModel(
                 )
             }
         }
-        val cutoffFiltered = if (request.plannedTime.isNow) {
-            GeneralizedCostRanker.filterDepartedInNowMode(revalidated, nowSec)
+        val cutoffFiltered = if (request.plannedTime.isNow && !userLoadedEarlier) {
+            GeneralizedCostRanker.filterDepartedInNowMode(
+                journeys = revalidated,
+                nowSec = nowSec,
+                delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                vehicles = realtimeRepository.vehicles.value
+            )
         } else {
             revalidated
         }
@@ -228,11 +241,15 @@ class RouteResultsViewModel(
         }
 
         // Исходная точка была «Моё местоположение» (GPS) -> разворачиваем к текущим координатам пользователя
-        viewModelScope.launch {
+        swapJob?.cancel()
+        earlierJob?.cancel()
+        laterJob?.cancel()
+        swapJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    fromStopName = currentReq.to.displayName,
                     isLoading = true,
+                    isLoadingEarlier = false,
+                    isLoadingLater = false,
                     error = null
                 )
             }
@@ -272,8 +289,14 @@ class RouteResultsViewModel(
     fun searchActiveRequest(forceRefresh: Boolean = false) {
         val request = transitGraphRepository.activeSearchRequest.value ?: activeRequest ?: return
         activeRequest = request
+        if (forceRefresh) {
+            userLoadedEarlier = false
+        }
 
-        viewModelScope.launch {
+        searchJob?.cancel()
+        earlierJob?.cancel()
+        laterJob?.cancel()
+        searchJob = viewModelScope.launch {
             val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
             val settings = preferencesRepository.getAppSettings().tripSettings
             currentTripSettings = settings
@@ -281,7 +304,12 @@ class RouteResultsViewModel(
             if (!forceRefresh) {
                 val cached = transitGraphRepository.cachedRouteResults
                 val cachedValid = if (cached != null && request.plannedTime.isNow) {
-                    GeneralizedCostRanker.filterDepartedInNowMode(cached.journeys, nowSec)
+                    GeneralizedCostRanker.filterDepartedInNowMode(
+                        journeys = cached.journeys,
+                        nowSec = nowSec,
+                        delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                        vehicles = realtimeRepository.vehicles.value
+                    )
                 } else {
                     cached?.journeys.orEmpty()
                 }
@@ -435,7 +463,12 @@ class RouteResultsViewModel(
                 Double.MAX_VALUE
             }
 
-            val queryTimeSec = planned.timeSec ?: if (initialDayOffset == 0) nowSec else 8 * 3600
+            val queryTimeSec = planned.timeSec ?: if (initialDayOffset == 0) {
+                (nowSec - pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.STATIC_DEPARTURE_GRACE_SEC)
+                    .coerceAtLeast(0)
+            } else {
+                8 * 3600
+            }
             val activeDelays = if (initialDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
 
             var results = withContext(Dispatchers.Default) {
@@ -523,7 +556,12 @@ class RouteResultsViewModel(
                 }
             }
             if (planned.isNow) {
-                results = GeneralizedCostRanker.filterDepartedInNowMode(results, nowSec)
+                results = GeneralizedCostRanker.filterDepartedInNowMode(
+                    journeys = results,
+                    nowSec = nowSec,
+                    delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                    vehicles = realtimeRepository.vehicles.value
+                )
             }
             results = applyFinalParetoCleanup(results)
 
@@ -568,11 +606,15 @@ class RouteResultsViewModel(
         val current = _uiState.value
         val request = activeRequest ?: return
         if (current.isLoading || current.isLoadingEarlier || current.noMoreEarlier) return
+        // Синхронно выставляем флаг до launch, чтобы исключить двойные запросы от свайпа/кликов
+        _uiState.update { it.copy(isLoadingEarlier = true) }
+        userLoadedEarlier = true
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingEarlier = true) }
-            val anchorSec = current.journeys.minOfOrNull { it.departureTimeSec } ?: current.referenceNowSec
-            val earliestDayOffset = (anchorSec / 86_400).coerceAtLeast(0)
+        earlierJob?.cancel()
+        earlierJob = viewModelScope.launch {
+            val earliestJourney = current.journeys.minByOrNull { it.departureTimeSec }
+            val anchorSec = earliestJourney?.departureTimeSec ?: current.referenceNowSec
+            val earliestDayOffset = earliestJourney?.let { extractDayOffset(it) } ?: 0
             val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
             val dayGraph = if (earliestDayOffset == 0) {
                 transitGraphRepository.ensureLoadedForToday()
@@ -588,6 +630,9 @@ class RouteResultsViewModel(
             val localAnchorSec = (anchorSec - dayShiftSec).coerceAtLeast(0)
             val delaysForDay = if (earliestDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
             val existingLocalIds = unshiftedIdsForDay(current.journeys, earliestDayOffset)
+            val existingLocalJourneys = current.journeys
+                .filter { extractDayOffset(it) == earliestDayOffset }
+                .map { unshiftJourneyByDays(it, earliestDayOffset) }
 
             val originStopId = (request.from as? RouteEndpoint.Stop)?.group?.primaryStopId
             val originName = request.from?.displayName ?: "GPS"
@@ -610,7 +655,7 @@ class RouteResultsViewModel(
                     targetLat = targetAddr?.latitude,
                     targetLon = targetAddr?.longitude,
                     targetName = targetAddr?.displayName,
-                    existingJourneys = current.journeys.filter { (it.departureTimeSec / 86_400).coerceAtLeast(0) == earliestDayOffset }
+                    existingJourneys = existingLocalJourneys
                 ).map { shiftJourneyByDays(it, earliestDayOffset, today.plusDays(earliestDayOffset.toLong())) }
             }
 
@@ -680,9 +725,11 @@ class RouteResultsViewModel(
         val request = activeRequest ?: return
         if (current.isLoading || current.isLoadingLater || current.noMoreLater) return
         val currentGraph = activeDayGraph ?: transitGraphRepository.graph.value ?: return
+        // Синхронно выставляем флаг до launch, чтобы исключить двойные запросы от свайпа/кликов
+        _uiState.update { it.copy(isLoadingLater = true) }
 
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoadingLater = true) }
+        laterJob?.cancel()
+        laterJob = viewModelScope.launch {
             val lastDepSec = current.journeys.maxOfOrNull { it.departureTimeSec } ?: current.referenceNowSec
 
             val originStopId = (request.from as? RouteEndpoint.Stop)?.group?.primaryStopId
@@ -718,6 +765,7 @@ class RouteResultsViewModel(
 
             // Если рейсы на текущий день действительно закончились — переходим к следующему дню,
             // начиная после последнего уже показанного рейса (не дублируя ночные 24:00+ и не перескакивая через сутки).
+            var nextDayGraphUnavailable = false
             if (later.isEmpty() && loadedDayOffset < maxDayOffset) {
                 val nextOffset = loadedDayOffset + 1
                 val nextDate = today.plusDays(nextOffset.toLong())
@@ -746,6 +794,8 @@ class RouteResultsViewModel(
                     loadedDayOffset = nextOffset
                     activeDayGraph = nextGraph
                     later = nextDayLater
+                } else {
+                    nextDayGraphUnavailable = true
                 }
             }
 
@@ -753,7 +803,7 @@ class RouteResultsViewModel(
 
             _uiState.update { state ->
                 val merged = applyFinalParetoCleanup(state.journeys + later)
-                val noMore = later.isEmpty() && loadedDayOffset >= maxDayOffset
+                val noMore = later.isEmpty() && (loadedDayOffset >= maxDayOffset || nextDayGraphUnavailable)
                 persistCache(
                     request = request,
                     settings = currentTripSettings,
@@ -1005,6 +1055,42 @@ class RouteResultsViewModel(
             }
         }
         return fallbackLat to fallbackLon
+    }
+
+    private fun extractDayOffset(journey: TransitJourney): Int {
+        if (!journey.id.startsWith("d")) return 0
+        val underscoreIdx = journey.id.indexOf('_')
+        if (underscoreIdx <= 1) return 0
+        return journey.id.substring(1, underscoreIdx).toIntOrNull()?.coerceAtLeast(0) ?: 0
+    }
+
+    private fun unshiftJourneyByDays(journey: TransitJourney, dayOffset: Int): TransitJourney {
+        if (dayOffset <= 0) return journey
+        val prefix = "d${dayOffset}_"
+        val shift = dayOffset * 86_400
+        return journey.copy(
+            id = journey.id.removePrefix(prefix),
+            departureTimeSec = (journey.departureTimeSec - shift).coerceAtLeast(0),
+            arrivalTimeSec = (journey.arrivalTimeSec - shift).coerceAtLeast(0),
+            legs = journey.legs.map { leg ->
+                when (leg) {
+                    is JourneyLeg.WalkLeg -> leg.copy(
+                        startTimeSec = (leg.startTimeSec - shift).coerceAtLeast(0),
+                        endTimeSec = (leg.endTimeSec - shift).coerceAtLeast(0)
+                    )
+                    is JourneyLeg.TransitLeg -> leg.copy(
+                        startTimeSec = (leg.startTimeSec - shift).coerceAtLeast(0),
+                        endTimeSec = (leg.endTimeSec - shift).coerceAtLeast(0),
+                        stops = leg.stops.map { stop ->
+                            stop.copy(
+                                scheduledTimeSec = (stop.scheduledTimeSec - shift).coerceAtLeast(0),
+                                effectiveTimeSec = (stop.effectiveTimeSec - shift).coerceAtLeast(0)
+                            )
+                        }
+                    )
+                }
+            }
+        )
     }
 
     private fun unshiftedIdsForDay(journeys: List<TransitJourney>, dayOffset: Int): Set<String> {

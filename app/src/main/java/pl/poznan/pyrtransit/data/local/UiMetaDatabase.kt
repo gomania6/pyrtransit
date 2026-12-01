@@ -157,8 +157,8 @@ class UiMetaDatabase(private val context: Context) : Closeable {
                 database.rawQuery(
                     """
                     SELECT s.stop_id, s.stop_code, s.stop_name, s.lat, s.lon, s.zone_id, s.platform_code
-                    FROM stops_fts f
-                    JOIN stops_ui s ON s.raptor_stop_idx = f.rowid
+                    FROM stops_fts
+                    JOIN stops_ui s ON s.raptor_stop_idx = stops_fts.rowid
                     WHERE stops_fts MATCH ?
                     LIMIT ?
                     """.trimIndent(),

@@ -483,7 +483,9 @@ fun TicketRecommendationCard(
                 isUlgowy = showUlgowy,
                 pekaStopGroups = ticket.pekaStopGroups,
                 hasNonZtmPksLeg = ticket.hasNonZtmPksLeg,
-                hasRailLeg = ticket.hasRailLeg
+                hasRailLeg = ticket.hasRailLeg,
+                hasZtmLegs = ticket.hasZtmLegs,
+                isRailWithinPoznan = ticket.isRailWithinPoznan
             )
         }
     }
@@ -524,75 +526,51 @@ fun TicketRecommendationCard(
                     modifier = Modifier.weight(1f)
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Surface(
-                    onClick = { showUlgowy = !showUlgowy },
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (showUlgowy) {
-                        MaterialTheme.colorScheme.tertiaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    }
+            if (activeTicket.hasZtmLegs) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (showUlgowy) s.tariffUlgowy else s.tariffNormal,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
+                    Surface(
+                        onClick = { showUlgowy = !showUlgowy },
+                        shape = RoundedCornerShape(6.dp),
                         color = if (showUlgowy) {
-                            MaterialTheme.colorScheme.onTertiaryContainer
+                            MaterialTheme.colorScheme.tertiaryContainer
                         } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Text(
-                        text = zonesBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-
-            if (activeTicket.hasRailLeg) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            MaterialTheme.colorScheme.surface
+                        }
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Train,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
                         Text(
-                            text = s.railTicketNotice,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = if (showUlgowy) s.tariffUlgowy else s.tariffNormal,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            color = if (showUlgowy) {
+                                MaterialTheme.colorScheme.onTertiaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = zonesBadge,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
-            } else {
+
+                Spacer(Modifier.height(8.dp))
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -628,43 +606,74 @@ fun TicketRecommendationCard(
                             .fillMaxHeight()
                     )
                 }
+
+                if (activeTicket.tightFitWarning != null) {
+                    val pureTicket = pl.poznan.pyrtransit.config.ZtmTariffConfig.TIME_TICKETS
+                        .firstOrNull { activeTicket.pureDurationMinutes <= it.maxMinutes }
+                        ?: pl.poznan.pyrtransit.config.ZtmTariffConfig.TIME_TICKETS.last()
+                    val localizedWarning = s.tightFitWarningText(
+                        activeTicket.pureDurationMinutes,
+                        activeTicket.delayMinutes,
+                        activeTicket.bufferMinutes,
+                        activeTicket.totalEstimatedMinutes,
+                        s.ticketDurationLabel(pureTicket.id, pureTicket.maxMinutes),
+                        s.ticketDurationLabel(
+                            activeTicket.recommendedTimeTicket.id,
+                            activeTicket.recommendedTimeTicket.maxMinutes
+                        ),
+                        ZtmTicketCalculator.formatPln(activeTicket.recommendedTimeTicketPricePln)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = DelayAmber.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(8.dp),
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = DelayAmber,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = localizedWarning,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
             }
 
-            if (!activeTicket.hasRailLeg && activeTicket.tightFitWarning != null) {
-                val pureTicket = pl.poznan.pyrtransit.config.ZtmTariffConfig.TIME_TICKETS
-                    .firstOrNull { activeTicket.pureDurationMinutes <= it.maxMinutes }
-                    ?: pl.poznan.pyrtransit.config.ZtmTariffConfig.TIME_TICKETS.last()
-                val localizedWarning = s.tightFitWarningText(
-                    activeTicket.pureDurationMinutes,
-                    activeTicket.delayMinutes,
-                    activeTicket.bufferMinutes,
-                    activeTicket.totalEstimatedMinutes,
-                    s.ticketDurationLabel(pureTicket.id, pureTicket.maxMinutes),
-                    s.ticketDurationLabel(
-                        activeTicket.recommendedTimeTicket.id,
-                        activeTicket.recommendedTimeTicket.maxMinutes
-                    ),
-                    ZtmTicketCalculator.formatPln(activeTicket.recommendedTimeTicketPricePln)
-                )
+            if (activeTicket.hasRailLeg) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = DelayAmber.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
-                        modifier = Modifier.padding(8.dp),
+                        modifier = Modifier.padding(10.dp),
                         verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Warning,
+                            imageVector = Icons.Rounded.Train,
                             contentDescription = null,
-                            tint = DelayAmber,
-                            modifier = Modifier.size(16.dp)
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
                         )
                         Text(
-                            text = localizedWarning,
+                            text = if (activeTicket.isRailWithinPoznan) {
+                                s.railTicketNoticeWithinPoznan
+                            } else {
+                                s.railTicketNoticeOutsidePoznan
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )

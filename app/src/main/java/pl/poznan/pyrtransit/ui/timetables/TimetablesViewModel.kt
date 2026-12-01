@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.ui.timetables
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -10,10 +11,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.local.RecentTimetableLine
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
+import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
+import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmServiceAlert
 import java.io.File
@@ -22,6 +26,7 @@ import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.domain.routing.TextSearchUtils
 import pl.poznan.pyrtransit.domain.routing.TimetableDayType
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
+import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 
 enum class LineCategoryFilter {
     TRAMS,
@@ -101,7 +106,9 @@ class TimetablesViewModel(
     private val transitGraphRepository: TransitGraphRepository,
     private val mapDownloader: MapDownloader,
     private val ztmAlertsRepository: ZtmAlertsRepository,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val pedestrianRouter: PedestrianRouter,
+    private val realtimeRepository: RealtimeRepository
 ) : ViewModel() {
 
     fun getLocalMapFile(): File? =
@@ -112,6 +119,9 @@ class TimetablesViewModel(
 
     val ztmAlerts: StateFlow<List<ZtmServiceAlert>> = ztmAlertsRepository.alerts
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> =
+        realtimeRepository.corridorTrafficSnapshot
 
     private var timetableJob: Job? = null
 
@@ -183,9 +193,11 @@ class TimetablesViewModel(
     }
 
     fun clearSelectedRoute() {
+        timetableJob?.cancel()
         _uiState.update {
             it.copy(
                 selectedRoute = null,
+                isLoadingTimetable = false,
                 directions = emptyList(),
                 selectedStop = null
             )
@@ -227,19 +239,32 @@ class TimetablesViewModel(
         timetableJob?.cancel()
         timetableJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingTimetable = true, directions = emptyList()) }
-            val dirs = transitGraphRepository.loadStaticTimetableForRoute(route, dayType)
+            val rawDirs = transitGraphRepository.loadStaticTimetableForRoute(route, dayType)
+            val dirs = withContext(Dispatchers.IO) {
+                rawDirs.map { dir ->
+                    if (dir.routeShapePoints.size >= 2 || dir.referenceStopPoints.size < 2) {
+                        dir
+                    } else {
+                        dir.copy(routeShapePoints = buildRoadGraphFallbackPolyline(dir.referenceStopPoints))
+                    }
+                }
+            }
             val safeDirIdx = preferredDirectionIdx.coerceIn(0, (dirs.lastIndex).coerceAtLeast(0))
-            val matchedStop = if (preferredStopId != null) {
+            val preferredDirStop = if (preferredStopId != null) {
                 dirs.getOrNull(safeDirIdx)?.stops?.firstOrNull { it.stopId == preferredStopId }
-                    ?: dirs.firstNotNullOfOrNull { d -> d.stops.firstOrNull { it.stopId == preferredStopId } }
             } else {
                 null
             }
-            val resolvedDirIdx = if (matchedStop != null) {
-                dirs.indexOfFirst { d -> d.stops.any { it.stopId == matchedStop.stopId } }
-                    .takeIf { it >= 0 } ?: safeDirIdx
+            val matchedStop = preferredDirStop ?: if (preferredStopId != null) {
+                dirs.firstNotNullOfOrNull { d -> d.stops.firstOrNull { it.stopId == preferredStopId } }
             } else {
-                safeDirIdx
+                null
+            }
+            val resolvedDirIdx = when {
+                preferredDirStop != null -> safeDirIdx
+                matchedStop != null -> dirs.indexOfFirst { d -> d.stops.any { it.stopId == matchedStop.stopId } }
+                    .takeIf { it >= 0 } ?: safeDirIdx
+                else -> safeDirIdx
             }
             _uiState.update {
                 it.copy(
@@ -250,5 +275,32 @@ class TimetablesViewModel(
                 )
             }
         }
+    }
+
+    private suspend fun buildRoadGraphFallbackPolyline(
+        stopCoords: List<Pair<Double, Double>>
+    ): List<Pair<Double, Double>> {
+        if (stopCoords.size < 2) return stopCoords
+        val out = ArrayList<Pair<Double, Double>>(stopCoords.size * 6)
+        for (i in 0 until stopCoords.lastIndex) {
+            val from = stopCoords[i]
+            val to = stopCoords[i + 1]
+            val segment = runCatching {
+                pedestrianRouter.findPath(
+                    fromLat = from.first,
+                    fromLon = from.second,
+                    toLat = to.first,
+                    toLon = to.second,
+                    allowOnlineFallback = false
+                ).points
+            }.getOrNull().orEmpty()
+            val pts = if (segment.size >= 2) segment else listOf(from, to)
+            for (pt in pts) {
+                if (out.isEmpty() || out.last() != pt) {
+                    out.add(pt)
+                }
+            }
+        }
+        return out
     }
 }

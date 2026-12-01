@@ -635,7 +635,8 @@ fun TimetableStopsMapView(
     lineColorHex: String,
     localMapFile: File?,
     onSelectStop: (StaticStopTimetable) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    routePolyline: List<Pair<Double, Double>> = emptyList()
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -685,6 +686,9 @@ fun TimetableStopsMapView(
     val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
+    val styleKey = remember(styleJson, showLandmarks) { "$styleJson|$showLandmarks" }
+    val latestShowLandmarks by rememberUpdatedState(showLandmarks)
+    val latestIsDarkTheme by rememberUpdatedState(isDarkTheme)
     val density = LocalDensity.current
     val hitRadiusPx = remember(density) { with(density) { 24.dp.toPx() } }
     var appliedStyleJson by remember { mutableStateOf<String?>(null) }
@@ -726,7 +730,12 @@ fun TimetableStopsMapView(
                     }
 
                     fun updateOverlay(style: Style) {
-                        val linePoints = validStops.map { Point.fromLngLat(it.longitude, it.latitude) }
+                        val lineSourceCoords = if (routePolyline.size >= 2) {
+                            routePolyline
+                        } else {
+                            validStops.map { it.latitude to it.longitude }
+                        }
+                        val linePoints = lineSourceCoords.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
                         val lineCollection = if (linePoints.size >= 2) {
                             FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(linePoints)))
                         } else {
@@ -792,15 +801,15 @@ fun TimetableStopsMapView(
                     }
 
                     val currentStyle = map.style
-                    if (currentStyle == null || !currentStyle.isFullyLoaded || appliedStyleJson != styleJson) {
-                        appliedStyleJson = styleJson
+                    if (appliedStyleJson != styleKey) {
+                        appliedStyleJson = styleKey
                         map.setStyle(Style.Builder().fromJson(styleJson)) { loadedStyle ->
-                            if (showLandmarks) {
-                                OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, isDarkTheme, density.density)
+                            if (latestShowLandmarks) {
+                                OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, latestIsDarkTheme, density.density)
                             }
                             updateOverlay(loadedStyle)
                         }
-                    } else {
+                    } else if (currentStyle != null && currentStyle.isFullyLoaded) {
                         updateOverlay(currentStyle)
                     }
                 }

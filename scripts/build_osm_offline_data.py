@@ -413,15 +413,20 @@ def write_addresses_sqlite(
             """
         )
 
-        # Дедупликация по (display_name.lower(), city.lower(), kind)
+        # Дедупликация по (display_name.lower(), city.lower(), kind);
+        # для пространственных опорных точек длинных улиц (kind=2) учитываем сетку ~200 м, чтобы не схлопывать их
         seen = set()
         deduped = []
         for row in rows:
-            key = (row[5].lower(), row[3].lower(), row[9])
+            clean_display = row[5].strip()
+            if row[9] == 2:
+                key = (clean_display.lower(), row[3].lower(), row[9], int(round(row[7] * 500)), int(round(row[8] * 500)))
+            else:
+                key = (clean_display.lower(), row[3].lower(), row[9])
             if key in seen:
                 continue
             seen.add(key)
-            deduped.append(row)
+            deduped.append((row[0], row[1], row[2], row[3], row[4], clean_display, row[6], row[7], row[8], row[9]))
 
         conn.executemany(
             """

@@ -191,7 +191,7 @@ object RoutingConfig {
      * - **Уменьшение:** находит более быстрые стыковки, но повышает риск не успеть при задержке на 1 мин.
      * - **Рекомендуемый диапазон:** `120 .. 240` сек (оптимально `180` сек = 3 мин).
      */
-    const val MIN_TRANSFER_BUFFER_SEC: Int = 3 * 60
+    const val MIN_TRANSFER_BUFFER_SEC: Int = 2 * 60
 
     /**
      * Абсолютный минимальный запас на пересадку на той же платформе (или при включённых рискованных пересадках), в секундах.
@@ -495,7 +495,7 @@ object RoutingConfig {
     const val EVENING_SEARCH_HORIZON_SEC: Int = 10 * 3600
 
     /** Минимальное число простых вариантов (0–1 пересадка), при котором скрываются 2-пересадочные маршруты днём. */
-    const val MIN_SIMPLE_ROUTES_TO_HIDE_TWO_TRANSFERS: Int = 3
+    const val MIN_SIMPLE_ROUTES_TO_HIDE_TWO_TRANSFERS: Int = 5
 
     /** Минимальный выигрыш по прибытию (в секундах) для сохранения 2-пересадочного варианта в режиме `FASTEST`. */
     const val FASTEST_TWO_TRANSFER_MIN_SAVING_SEC: Int = 8 * 60

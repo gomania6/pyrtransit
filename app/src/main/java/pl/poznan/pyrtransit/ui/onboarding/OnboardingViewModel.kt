@@ -30,6 +30,12 @@ enum class OnboardingGtfsStage {
     CUSTOM
 }
 
+enum class OnboardingStep {
+    MAP,
+    GTFS,
+    COMPLETED
+}
+
 data class OnboardingUiState(
     val mapDownloaded: Boolean = false,
     val mapDownloading: Boolean = false,
@@ -49,8 +55,27 @@ data class OnboardingUiState(
     val gtfsError: String? = null,
     val gtfsErrorIsDefault: Boolean = false
 ) {
+    val mapReadyOrSkipped: Boolean
+        get() = mapDownloaded || mapSkipped
+
+    val currentStep: OnboardingStep
+        get() = when {
+            mapDownloading -> OnboardingStep.MAP
+            gtfsSyncing -> OnboardingStep.GTFS
+            mapReadyOrSkipped && gtfsReady -> OnboardingStep.COMPLETED
+            mapReadyOrSkipped -> OnboardingStep.GTFS
+            else -> OnboardingStep.MAP
+        }
+
+    val overallProgress: Float
+        get() = when (currentStep) {
+            OnboardingStep.COMPLETED -> 1f
+            OnboardingStep.GTFS -> (0.60f + gtfsProgress.coerceIn(0f, 1f) * 0.40f).coerceIn(0.60f, 1f)
+            OnboardingStep.MAP -> ((mapPercent.coerceIn(0, 100) / 100f) * 0.60f).coerceIn(0f, 0.60f)
+        }
+
     val canContinue: Boolean
-        get() = gtfsReady && (mapDownloaded || mapSkipped || !mapDownloading)
+        get() = gtfsReady && mapReadyOrSkipped
 }
 
 class OnboardingViewModel(
@@ -97,13 +122,14 @@ class OnboardingViewModel(
                 )
             }
             if (!mapExists) {
-                // Офлайн-карта скачивается сразу вместе с расписанием
-                startMapDownload()
-            }
-            if (!dbHasData) {
+                // Шаг 1: скачиваем и проверяем офлайн-карту (0% .. 60%), затем переходим к расписанию
+                startMapDownload(thenSyncGtfsIfNeeded = !dbHasData)
+            } else if (!dbHasData) {
+                // Карта уже есть -> сразу переходим ко второму шагу (60% .. 100%)
                 startGtfsSync(alsoDownloadMapIfMissing = false)
             } else {
-                // Прогреваем индекс остановок пока пользователь на экране ознакомления
+                // Оба компонента готовы — прогреваем индекс остановок
+                preferencesRepository.setOnboardingCompleted(true)
                 viewModelScope.launch {
                     transitGraphRepository.searchStopGroups("", limit = 1)
                 }
@@ -111,7 +137,7 @@ class OnboardingViewModel(
         }
     }
 
-    fun startMapDownload() {
+    fun startMapDownload(thenSyncGtfsIfNeeded: Boolean = !_uiState.value.gtfsReady) {
         if (mapJob?.isActive == true) return
         mapJob = viewModelScope.launch {
             _uiState.update {
@@ -133,18 +159,19 @@ class OnboardingViewModel(
                     }
                 }
                 .collect { progress ->
+                    val verifiedReady = progress.isCompleted && mapDownloader.isMapDownloaded()
                     _uiState.update {
                         it.copy(
                             mapDownloading = !progress.isCompleted,
-                            mapDownloaded = progress.isCompleted,
-                            mapPercent = progress.percent,
+                            mapDownloaded = verifiedReady,
+                            mapPercent = if (verifiedReady) 100 else progress.percent.coerceIn(0, 99),
                             mapDownloadedMb = progress.downloadedMb,
                             mapTotalMb = progress.totalMb,
-                            mapError = progress.errorMessage,
-                            mapErrorIsDefault = false
+                            mapError = progress.errorMessage ?: if (progress.isCompleted && !verifiedReady) " " else null,
+                            mapErrorIsDefault = progress.isCompleted && !verifiedReady && progress.errorMessage.isNullOrBlank()
                         )
                     }
-                    if (progress.isCompleted) {
+                    if (verifiedReady) {
                         viewModelScope.launch {
                             mapDownloader.syncOfflineOsmPacksIfMissing(
                                 onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
@@ -154,7 +181,10 @@ class OnboardingViewModel(
                                 }
                             )
                         }
-                        if (_uiState.value.gtfsReady) {
+                        if (thenSyncGtfsIfNeeded && !_uiState.value.gtfsReady) {
+                            // Строго последовательный переход к Шагу 2 (GTFS) после проверки карты
+                            startGtfsSync(alsoDownloadMapIfMissing = false)
+                        } else if (_uiState.value.gtfsReady) {
                             preferencesRepository.setOnboardingCompleted(true)
                         }
                     }
@@ -168,8 +198,16 @@ class OnboardingViewModel(
             it.copy(
                 mapDownloading = false,
                 mapSkipped = true,
-                mapError = null
+                mapError = null,
+                mapErrorIsDefault = false
             )
+        }
+        if (!_uiState.value.gtfsReady) {
+            startGtfsSync(alsoDownloadMapIfMissing = false)
+        } else {
+            viewModelScope.launch {
+                preferencesRepository.setOnboardingCompleted(true)
+            }
         }
     }
 
@@ -177,12 +215,10 @@ class OnboardingViewModel(
         alsoDownloadMapIfMissing: Boolean = true,
         forceDownload: Boolean = false
     ) {
-        if (alsoDownloadMapIfMissing &&
-            !_uiState.value.mapDownloaded &&
-            !_uiState.value.mapDownloading &&
-            !_uiState.value.mapSkipped
-        ) {
-            startMapDownload()
+        val current = _uiState.value
+        if (alsoDownloadMapIfMissing && !current.mapReadyOrSkipped) {
+            startMapDownload(thenSyncGtfsIfNeeded = true)
+            return
         }
         if (gtfsJob?.isActive == true) return
         gtfsJob = viewModelScope.launch {
@@ -219,6 +255,8 @@ class OnboardingViewModel(
                             prebuiltSucceeded = true
                         }
                     }
+                } catch (ce: kotlinx.coroutines.CancellationException) {
+                    throw ce
                 } catch (e: Exception) {
                     prebuiltError = e.localizedMessage
                     if (!hadExistingData) {
@@ -287,7 +325,7 @@ class OnboardingViewModel(
                 gtfsStageCustom = ""
             )
         }
-        val reloaded = transitGraphRepository.reloadForToday(preferDiskCache = false)
+        val reloaded = transitGraphRepository.reloadForToday(preferDiskCache = preferPrebuiltCache)
         val isActuallyReady = reloaded != null &&
             reloaded.stopCount > 0 &&
             transitGraphRepository.isReady.value

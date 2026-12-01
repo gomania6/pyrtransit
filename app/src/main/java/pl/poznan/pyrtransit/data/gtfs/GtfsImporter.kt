@@ -127,6 +127,9 @@ class GtfsImporter(
                     emit(GtfsImportProgress(stage = stage, progress = progress, rowsImported = rows))
                 }
             }
+            // Удаляем возможные устаревшие файлы гибридного mmap-графа, чтобы fallback-импорт Room
+            // не перекрывался старым/просроченным raptor_engine.bin
+            databaseHolder.deleteHybridFilesAtomically()
             databaseHolder.clearGraphCaches()
 
             preferencesRepository.updateSyncMetadata(

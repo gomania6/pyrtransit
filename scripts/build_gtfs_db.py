@@ -327,7 +327,7 @@ def download_gtfs_zip_conditional(
 class PtwgPedestrianGraph:
     """Читалка компактного бинарного графа тротуаров PTWG v1 (OSM) для предрасчёта пеших пересадок."""
 
-    MAGIC = 0x50545747  # "PTWG"
+    MAGIC = b"PTWG"
 
     def __init__(self, path: Path):
         if path.suffix == ".gz":
@@ -338,38 +338,41 @@ class PtwgPedestrianGraph:
 
         if len(raw) < 40:
             raise ValueError("Invalid PTWG file: too small")
-        magic, version, node_count, edge_count, min_lat, max_lat, min_lon, max_lon, grid_rows, grid_cols = struct.unpack_from(
-            "<IIIIffffII", raw, 0
+        magic = raw[0:4]
+        version, node_count, edge_count, _reserved, min_lat_e6, min_lon_e6, cell_size_e6, grid_rows, grid_cols = struct.unpack_from(
+            "<IIIIiiiII", raw, 4
         )
         if magic != self.MAGIC or version != 1:
-            raise ValueError(f"Unsupported PTWG header: magic={magic:#x}, version={version}")
+            raise ValueError(f"Unsupported PTWG header: magic={magic!r}, version={version}")
 
         self.node_count = node_count
         self.edge_count = edge_count
-        self.min_lat = min_lat
-        self.max_lat = max_lat
-        self.min_lon = min_lon
-        self.max_lon = max_lon
+        self.min_lat = min_lat_e6 / 1_000_000.0
+        self.min_lon = min_lon_e6 / 1_000_000.0
+        self.cell_lat = cell_size_e6 / 1_000_000.0
+        self.cell_lon = cell_size_e6 / 1_000_000.0
         self.grid_rows = grid_rows
         self.grid_cols = grid_cols
-        self.cell_lat = (max_lat - min_lat) / grid_rows
-        self.cell_lon = (max_lon - min_lon) / grid_cols
+        self.max_lat = self.min_lat + self.cell_lat * grid_rows
+        self.max_lon = self.min_lon + self.cell_lon * grid_cols
 
         off = 40
-        self.node_lats = struct.unpack_from(f"<{node_count}f", raw, off)
+        lat_e6 = struct.unpack_from(f"<{node_count}i", raw, off)
         off += node_count * 4
-        self.node_lons = struct.unpack_from(f"<{node_count}f", raw, off)
+        lon_e6 = struct.unpack_from(f"<{node_count}i", raw, off)
         off += node_count * 4
-        self.edge_offsets = struct.unpack_from(f"<{node_count + 1}i", raw, off)
+        self.node_lats = tuple(v / 1_000_000.0 for v in lat_e6)
+        self.node_lons = tuple(v / 1_000_000.0 for v in lon_e6)
+        self.edge_offsets = struct.unpack_from(f"<{node_count + 1}I", raw, off)
         off += (node_count + 1) * 4
-        self.edge_targets = struct.unpack_from(f"<{edge_count}i", raw, off)
+        self.edge_targets = struct.unpack_from(f"<{edge_count}I", raw, off)
         off += edge_count * 4
         self.edge_weights = struct.unpack_from(f"<{edge_count}H", raw, off)
         off += edge_count * 2
         grid_cells = grid_rows * grid_cols
-        self.cell_offsets = struct.unpack_from(f"<{grid_cells + 1}i", raw, off)
+        self.cell_offsets = struct.unpack_from(f"<{grid_cells + 1}I", raw, off)
         off += (grid_cells + 1) * 4
-        self.cell_nodes = struct.unpack_from(f"<{node_count}i", raw, off)
+        self.cell_nodes = struct.unpack_from(f"<{node_count}I", raw, off)
 
     def find_nearest_node(self, lat: float, lon: float, max_snap_m: float = 90.0) -> tuple[int, float] | None:
         if lat < self.min_lat or lat > self.max_lat or lon < self.min_lon or lon > self.max_lon:
@@ -488,6 +491,8 @@ def poznan_hub_min_transfer_sec(
     if fn in gorczyn_set and tn in gorczyn_set:
         if from_id == to_id:
             return None
+        if not f_rail and not t_rail and dist_m <= 90:
+            return 60 if dist_m <= 50 else 75
         return 240 if (f_rail != t_rail or dist_m >= 120) else 180
 
     med_hubs = {"rondo srodka", "glogowska/hetmanska", "glogowska / hetmanska", "hetmanska/glogowska", "most teatralny", "ogrody"}
@@ -1938,7 +1943,11 @@ def main() -> None:
             print(f"WARNING: Could not parse existing version.json: {exc}")
 
     today_epoch_day = (get_warsaw_today() - dt.date(1970, 1, 1)).days
-    existing_covers_today = existing_base_epoch_day > 0 and existing_base_epoch_day <= today_epoch_day
+    existing_covers_today = (
+        existing_base_epoch_day > 0
+        and existing_base_epoch_day <= today_epoch_day
+        and (today_epoch_day - existing_base_epoch_day) < CALENDAR_WINDOW_DAYS
+    )
     can_skip_unchanged = (
         not args.force_rebuild
         and existing_format_version == HYBRID_FORMAT_VERSION

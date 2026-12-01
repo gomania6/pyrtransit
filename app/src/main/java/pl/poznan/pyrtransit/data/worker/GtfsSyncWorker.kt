@@ -95,6 +95,8 @@ class GtfsSyncWorker(
             }
 
             if (scheduleOk) Result.success() else Result.retry()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             Result.retry()
         } finally {

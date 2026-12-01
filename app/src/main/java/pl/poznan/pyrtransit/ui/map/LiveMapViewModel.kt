@@ -116,13 +116,29 @@ class LiveMapViewModel(
                     val filtered = applyFilter(enriched, state.filter, state.lineQuery)
                     val refreshedSelected = if (currentSelectedId != null) {
                         val updatedVeh = enriched.firstOrNull { it.vehicleId == currentSelectedId }
-                        if (updatedVeh != null && state.selectedVehicle != null) {
-                            state.selectedVehicle.copy(
-                                vehicle = updatedVeh,
+                        val prevSel = state.selectedVehicle
+                        if (updatedVeh != null && prevSel != null) {
+                            val mergedVeh = updatedVeh.copy(
+                                isTram = prevSel.vehicle.isTram,
+                                headsign = prevSel.vehicle.headsign.ifBlank { updatedVeh.headsign }
+                            )
+                            val updatedSnap = transitGraphRepository.resolveVehicleRouteSnapshot(
+                                tripId = updatedVeh.tripId,
+                                routeId = updatedVeh.routeId,
+                                label = updatedVeh.lineLabel,
+                                currentStopId = updatedVeh.currentStopId,
+                                vehicleLat = updatedVeh.latitude,
+                                vehicleLon = updatedVeh.longitude,
+                                bearing = updatedVeh.bearing
+                            )
+                            prevSel.copy(
+                                vehicle = mergedVeh,
+                                currentStopName = updatedSnap?.currentStopName ?: prevSel.currentStopName,
+                                nextStopName = updatedSnap?.nextStopName ?: prevSel.nextStopName,
                                 lastUpdatedEpochMs = effectiveSyncMs
                             )
                         } else {
-                            state.selectedVehicle
+                            prevSel
                         }
                     } else {
                         null

@@ -45,8 +45,16 @@ data class TicketRecommendation(
     /** true, если маршрут содержит линии PKS (тариф ZTM не применяется — цену скрываем) */
     val hasNonZtmPksLeg: Boolean = false,
     /** true, если маршрут содержит пригородную электричку (Koleje Wielkopolskie / Polregio) */
-    val hasRailLeg: Boolean = false
+    val hasRailLeg: Boolean = false,
+    /** true, если в маршруте есть участки ZTM (автобусы/трамваи), для которых считаются разовый билет и tPortmonetka */
+    val hasZtmLegs: Boolean = totalStopsPassed > 0 || !hasRailLeg,
+    /** true, если все ж/д участки маршрута проходят строго в границах Познани (станции Poznań* или Kiekrz) */
+    val isRailWithinPoznan: Boolean = false
 ) {
+    /** true, если в карточке маршрута вместо цены ZTM нужно показать «Bilet KW / POLREGIO» */
+    val showSeparateRailTicketOnlyInResults: Boolean
+        get() = hasRailLeg && (!hasZtmLegs || !isRailWithinPoznan)
+
     val zonesBadgeText: String
         get() = if (zones.isEmpty()) "Зона: A" else "Зоны: ${zones.joinToString(" + ")}"
 }

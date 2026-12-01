@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
@@ -346,10 +347,13 @@ private fun SelectedLiveVehicleCard(
     var nowMs by remember(info.vehicle.vehicleId, info.lastUpdatedEpochMs) {
         mutableLongStateOf(System.currentTimeMillis())
     }
-    LaunchedEffect(info.vehicle.vehicleId, info.lastUpdatedEpochMs) {
-        while (true) {
-            nowMs = System.currentTimeMillis()
-            delay(1_000L)
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner, info.vehicle.vehicleId, info.lastUpdatedEpochMs) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                nowMs = System.currentTimeMillis()
+                delay(1_000L)
+            }
         }
     }
 
@@ -550,6 +554,12 @@ private fun LiveVehiclesMapView(
     var initializedCamera by remember { mutableStateOf(false) }
     var clickListenerAttached by remember { mutableStateOf(false) }
 
+    val latestVehicles by rememberUpdatedState(vehicles)
+    val latestSelectedVehicle by rememberUpdatedState(selectedVehicle)
+    val latestUserLocation by rememberUpdatedState(userLocation)
+    val latestShowLandmarks by rememberUpdatedState(showLandmarks)
+    val latestIsDarkTheme by rememberUpdatedState(isDarkTheme)
+
     AndroidView(
         factory = { mapView },
         modifier = modifier,
@@ -594,22 +604,22 @@ private fun LiveVehiclesMapView(
                 }
 
                 val currentStyle = map.style
-                if (currentStyle == null || !currentStyle.isFullyLoaded || appliedStyleJson != styleKey) {
+                if (appliedStyleJson != styleKey) {
                     appliedStyleJson = styleKey
                     map.setStyle(Style.Builder().fromJson(styleJson)) { loadedStyle ->
-                        if (showLandmarks) {
-                            OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, isDarkTheme, density.density)
+                        if (latestShowLandmarks) {
+                            OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, latestIsDarkTheme, density.density)
                         }
                         renderLiveMapOverlay(
                             style = loadedStyle,
-                            isDarkTheme = isDarkTheme,
-                            vehicles = vehicles,
-                            selected = selectedVehicle,
-                            userLocation = userLocation,
+                            isDarkTheme = latestIsDarkTheme,
+                            vehicles = latestVehicles,
+                            selected = latestSelectedVehicle,
+                            userLocation = latestUserLocation,
                             density = density.density
                         )
                     }
-                } else {
+                } else if (currentStyle != null && currentStyle.isFullyLoaded) {
                     renderLiveMapOverlay(
                         style = currentStyle,
                         isDarkTheme = isDarkTheme,

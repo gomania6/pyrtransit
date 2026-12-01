@@ -1,6 +1,9 @@
 package pl.poznan.pyrtransit.domain.routing
 
 import pl.poznan.pyrtransit.config.RoutingConfig
+import pl.poznan.pyrtransit.data.realtime.DepartureStatus
+import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
+import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.domain.model.JourneyAlternativeTag
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.RoutePreference
@@ -104,14 +107,39 @@ object GeneralizedCostRanker {
 
     /**
      * Скрывает уже ушедшие рейсы в режиме «Сейчас» (по умолчанию всё, что отправилось > 5 минут назад).
+     * Учитывает живые задержки GTFS-RT и GPS Spatial/Sequence Lock: если рейс задерживается или
+     * транспорт ещё не прошёл остановку посадки, он не считается ушедшим и остаётся в выдаче.
      */
     fun filterDepartedInNowMode(
         journeys: List<TransitJourney>,
         nowSec: Int,
-        maxPastSec: Int = DEFAULT_DEPARTED_CUTOFF_SEC
+        maxPastSec: Int = DEFAULT_DEPARTED_CUTOFF_SEC,
+        delayLookup: ((tripId: String, stopId: String) -> Int?)? = null,
+        vehicles: List<LiveVehicle> = emptyList()
     ): List<TransitJourney> {
         val cutoffSec = nowSec - maxPastSec
-        return journeys.filter { it.transitDepartureTimeSec >= cutoffSec }
+        return journeys.filter { journey ->
+            if (journey.isFutureDay) return@filter true
+            val firstLeg = journey.transitLegs.firstOrNull()
+                ?: return@filter journey.transitDepartureTimeSec >= cutoffSec
+            val liveDelay = delayLookup?.invoke(firstLeg.tripId, firstLeg.boardingStop.stopId)
+            val matchedVehicle = if (vehicles.isNotEmpty()) {
+                DepartureStatusResolver.findVehicleForLeg(firstLeg, vehicles)
+            } else {
+                null
+            }
+            val resolved = DepartureStatusResolver.resolve(
+                firstLeg = firstLeg,
+                referenceNowSec = nowSec,
+                liveDelaySec = liveDelay,
+                matchedVehicle = matchedVehicle,
+                isFutureDay = false
+            )
+            if (resolved.status !is DepartureStatus.Departed) {
+                return@filter true
+            }
+            resolved.predictedDepartureSec >= cutoffSec
+        }
     }
 
     /**
@@ -399,6 +427,33 @@ object GeneralizedCostRanker {
         if (journey.legs.size < 2) return 0
         val lastLeg = journey.legs.lastOrNull() as? JourneyLeg.WalkLeg ?: return 0
         return lastLeg.durationSec.coerceAtLeast(0)
+    }
+
+    /**
+     * Определяет, должен ли 2-пересадочный маршрут сохраняться вопреки скрытию при наличии 0–1 пересадочных:
+     * никогда не скрываем, если он прибывает раньше, прибывает не позже (+2 мин) при выезде >= 6 мин позже,
+     * либо короче по чистому времени в пути минимум на 8 мин.
+     */
+    fun shouldPreserveTwoTransferRoute(
+        candidate: TransitJourney,
+        simpleRoutes: List<TransitJourney>
+    ): Boolean {
+        if (simpleRoutes.isEmpty()) return true
+        val bestSimpleArrival = simpleRoutes.minOf { it.arrivalTimeSec }
+        if (candidate.arrivalTimeSec <= bestSimpleArrival - RoutingConfig.FASTEST_TWO_TRANSFER_MIN_SAVING_SEC) {
+            return true
+        }
+
+        val candidateDurationSec = (candidate.arrivalTimeSec - candidate.departureTimeSec).coerceAtLeast(0)
+        val bestSimpleDurationSec = simpleRoutes.minOf { (it.arrivalTimeSec - it.departureTimeSec).coerceAtLeast(0) }
+        if (candidateDurationSec <= bestSimpleDurationSec - RoutingConfig.FASTEST_TWO_TRANSFER_MIN_SAVING_SEC) {
+            return true
+        }
+
+        return simpleRoutes.any { simple ->
+            candidate.arrivalTimeSec <= simple.arrivalTimeSec + 120 &&
+                candidate.departureTimeSec >= simple.departureTimeSec + 6 * 60
+        }
     }
 
     fun tripChainSignature(journey: TransitJourney): String =

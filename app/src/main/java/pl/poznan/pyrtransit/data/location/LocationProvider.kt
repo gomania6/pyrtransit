@@ -179,12 +179,16 @@ class LocationProvider(private val context: Context) {
                     UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
                 )
             }
-            val fresh = withTimeoutOrNull(4_500L) {
-                val cts = CancellationTokenSource()
-                fusedClient.getCurrentLocation(
-                    preferredPriority,
-                    cts.token
-                ).await()
+            val cts = CancellationTokenSource()
+            val fresh = try {
+                withTimeoutOrNull(4_500L) {
+                    fusedClient.getCurrentLocation(
+                        preferredPriority,
+                        cts.token
+                    ).await()
+                }
+            } finally {
+                cts.cancel()
             }
             when {
                 fresh != null -> StrictLocationResult.Success(
@@ -210,12 +214,16 @@ class LocationProvider(private val context: Context) {
             return fallbackLocation()
         }
         return try {
-            val fresh = withTimeoutOrNull(3_500L) {
-                val cts = CancellationTokenSource()
-                fusedClient.getCurrentLocation(
-                    preferredPriority,
-                    cts.token
-                ).await()
+            val cts = CancellationTokenSource()
+            val fresh = try {
+                withTimeoutOrNull(3_500L) {
+                    fusedClient.getCurrentLocation(
+                        preferredPriority,
+                        cts.token
+                    ).await()
+                }
+            } finally {
+                cts.cancel()
             }
             if (fresh != null) {
                 UserLocation(fresh.latitude, fresh.longitude, isFallbackCenter = false)
@@ -242,12 +250,16 @@ class LocationProvider(private val context: Context) {
             if (last != null && (System.currentTimeMillis() - last.time) < 180_000L) {
                 UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
             } else {
-                val fresh = withTimeoutOrNull(1_200L) {
-                    val cts = CancellationTokenSource()
-                    fusedClient.getCurrentLocation(
-                        Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-                        cts.token
-                    ).await()
+                val cts = CancellationTokenSource()
+                val fresh = try {
+                    withTimeoutOrNull(1_200L) {
+                        fusedClient.getCurrentLocation(
+                            Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                            cts.token
+                        ).await()
+                    }
+                } finally {
+                    cts.cancel()
                 }
                 when {
                     fresh != null -> UserLocation(fresh.latitude, fresh.longitude, isFallbackCenter = false)

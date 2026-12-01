@@ -9,6 +9,7 @@ import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import pl.poznan.pyrtransit.data.local.entity.StopTimeEntity
+import pl.poznan.pyrtransit.data.local.entity.TransferEntity
 import pl.poznan.pyrtransit.data.local.entity.TripEntity
 import pl.poznan.pyrtransit.data.location.CoordinateParser
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
@@ -169,9 +170,27 @@ class ComprehensiveUpdateTest {
         val oppositeDir = exactApproaching.copy(bearing = 180f)
         assertNull(DepartureStatusResolver.findVehicleForRouteMap(leg, listOf(oppositeDir)))
 
-        // Точный trip_id, но уже проехал остановку посадки -> не рисуется
+        // Точный trip_id, уже проехал остановку посадки и движется к следующей остановке маршрута ->
+        // маркер ДОЛЖЕН оставаться видимым на карте деталей на всём протяжении поездки!
         val alreadyPassed = exactApproaching.copy(latitude = 52.3860, currentStopId = "S_NEXT")
-        assertNull(DepartureStatusResolver.findVehicleForRouteMap(leg, listOf(alreadyPassed)))
+        assertEquals("V_EXACT", DepartureStatusResolver.findVehicleForRouteMap(leg, listOf(alreadyPassed))?.vehicleId)
+
+        // Стоит на светофоре/конечной (speedMps == 0f) с произвольным bearing и directionId == null -> НЕ отбрасывается
+        val stationaryNoDir = exactApproaching.copy(
+            bearing = 180f,
+            speedMps = 0f,
+            directionId = null
+        )
+        assertEquals("V_EXACT", DepartureStatusResolver.findVehicleForRouteMap(leg, listOf(stationaryNoDir))?.vehicleId)
+
+        // Подъезжает издалека (> 2.5 км до остановки посадки) -> НЕ считается уже ушедшим
+        val farApproaching = exactApproaching.copy(
+            latitude = 52.3450,
+            longitude = 16.8780,
+            bearing = 0f,
+            directionId = null
+        )
+        assertEquals("V_EXACT", DepartureStatusResolver.findVehicleForRouteMap(leg, listOf(farApproaching))?.vehicleId)
     }
 
     @Test
@@ -264,5 +283,263 @@ class ComprehensiveUpdateTest {
         // Защита от аномального крюка пешеходного графа на коротких дистанциях <= 600 м
         assertTrue(PedestrianRouter.isAnomalousShortDetour(straightMeters = 150.0, graphMeters = 900))
         assertTrue(!PedestrianRouter.isAnomalousShortDetour(straightMeters = 150.0, graphMeters = 220))
+    }
+
+    @Test
+    fun uniwersytetPrzyrodniczyToKomornikiNowa_preservesFastTwoTransferRoute() {
+        fun sec(h: Int, m: Int) = h * 3600 + m * 60
+        val stops = listOf(
+            StopEntity("S_UP", "UP", "Uniwersytet Przyrodniczy", 52.4265, 16.9015, "A", "1"),
+            StopEntity("S_MT_11", "MT1", "Most Teatralny", 52.4110, 16.9120, "A", "1"),
+            StopEntity("S_MT_17", "MT2", "Most Teatralny", 52.4113, 16.9124, "A", "2"),
+            StopEntity("S_GOR_17", "G1", "Górczyn PKM", 52.3820, 16.8780, "A", "1"),
+            StopEntity("S_GOR_703", "G2", "Górczyn PKM", 52.3823, 16.8785, "A", "2"),
+            StopEntity("S_KOM", "KN", "Komorniki/Nowa", 52.3370, 16.8040, "B", "1")
+        )
+        val routes = listOf(
+            RouteEntity("R_182", "ztm", "182", "182", 3, null, null),
+            RouteEntity("R_11", "ztm", "11", "11", 0, null, null),
+            RouteEntity("R_17", "ztm", "17", "17", 0, null, null),
+            RouteEntity("R_703", "ztm", "703", "703", 3, null, null)
+        )
+        val transfers = listOf(
+            TransferEntity("S_MT_11", "S_MT_17", 2, 45, 50),
+            TransferEntity("S_GOR_17", "S_GOR_703", 2, 55, 60)
+        )
+
+        val trips = ArrayList<TripEntity>()
+        val stopTimes = ArrayList<StopTimeEntity>()
+
+        // Быстрая 2-пересадочная связка 11 -> 17 -> 703 (15:16 -> 16:04, 48 мин)
+        trips.add(TripEntity("T_11_FAST", "R_11", "WK", "Piątkowska", 0, ""))
+        stopTimes.add(StopTimeEntity("T_11_FAST", 1, "S_UP", sec(15, 16), sec(15, 16)))
+        stopTimes.add(StopTimeEntity("T_11_FAST", 2, "S_MT_11", sec(15, 24), sec(15, 24)))
+
+        trips.add(TripEntity("T_17_FAST", "R_17", "WK", "Górczyn PKM", 0, ""))
+        stopTimes.add(StopTimeEntity("T_17_FAST", 1, "S_MT_17", sec(15, 26), sec(15, 26)))
+        stopTimes.add(StopTimeEntity("T_17_FAST", 2, "S_GOR_17", sec(15, 43), sec(15, 43)))
+
+        // 5 медленных 1-пересадочных вариантов 182 -> 703 (первый: 15:02 -> 16:04, 62 мин)
+        for (i in 0 until 5) {
+            val offsetMin = i * 30
+            val t182 = "T_182_$i"
+            val t703 = "T_703_$i"
+            trips.add(TripEntity(t182, "R_182", "WK", "Górczyn PKM", 0, ""))
+            stopTimes.add(StopTimeEntity(t182, 1, "S_UP", sec(15, 2) + offsetMin * 60, sec(15, 2) + offsetMin * 60))
+            stopTimes.add(StopTimeEntity(t182, 2, "S_GOR_703", sec(15, 40) + offsetMin * 60, sec(15, 40) + offsetMin * 60))
+
+            trips.add(TripEntity(t703, "R_703", "WK", "Komorniki", 0, ""))
+            stopTimes.add(StopTimeEntity(t703, 1, "S_GOR_703", sec(15, 45) + offsetMin * 60, sec(15, 45) + offsetMin * 60))
+            stopTimes.add(StopTimeEntity(t703, 2, "S_KOM", sec(16, 4) + offsetMin * 60, sec(16, 4) + offsetMin * 60))
+        }
+
+        val graph = TransitGraphBuilder.build(20261201, stops, routes, trips, stopTimes, transfers)
+        val engine = RaptorEngine()
+        val results = engine.searchUpcomingJourneys(
+            data = graph,
+            originStopId = "S_UP",
+            originLat = 52.4265,
+            originLon = 16.9015,
+            targetStopId = "S_KOM",
+            departureTimeSec = sec(14, 49),
+            limit = 8
+        )
+
+        val fastChain = results.firstOrNull { j ->
+            j.transitLegs.map { it.routeShortName } == listOf("11", "17", "703")
+        }
+        assertNotNull("Быстрый 2-пересадочный маршрут 11 -> 17 -> 703 (48 мин) не должен скрываться", fastChain)
+        assertEquals(sec(15, 16), fastChain!!.departureTimeSec)
+        assertEquals(sec(16, 4), fastChain.arrivalTimeSec)
+        assertEquals(48, (fastChain.arrivalTimeSec - fastChain.departureTimeSec) / 60)
+    }
+
+    @Test
+    fun gorczynPkm_bus704To182_twoMinuteTransferIsAllowed_insteadOfSkippingToNextBus() {
+        fun sec(h: Int, m: Int, s: Int = 0) = h * 3600 + m * 60 + s
+
+        // Соседние автобусные платформы Górczyn PKM в ~40 м друг от друга
+        val gorHubMin = pl.poznan.pyrtransit.domain.routing.PoznanHubTransferMatrix.minTransferSeconds(
+            fromStopId = "GOR_B1",
+            fromStopName = "Górczyn PKM",
+            toStopId = "GOR_B2",
+            toStopName = "Górczyn PKM",
+            distanceMeters = 40,
+            fromRouteType = 3,
+            toRouteType = 3
+        )
+        assertNotNull(gorHubMin)
+        assertTrue("Внутритерминальная пересадка на Górczyn PKM должна быть 60..90 сек, получено: $gorHubMin", gorHubMin!! in 60..90)
+
+        val stops = listOf(
+            StopEntity("S_FAB", "FAB", "Fabianowo", 52.3530, 16.8460, "A", "1"),
+            StopEntity("GOR_B1", "G1", "Górczyn PKM", 52.3820, 16.8780, "A", "1"),
+            StopEntity("GOR_B2", "G2", "Górczyn PKM", 52.3823, 16.8783, "A", "2"),
+            StopEntity("S_UP", "UP", "Uniwersytet Przyrodniczy", 52.4265, 16.9015, "A", "1")
+        )
+        val routes = listOf(
+            RouteEntity("R_704", "ztm", "704", "704", 3, null, null),
+            RouteEntity("R_182", "ztm", "182", "182", 3, null, null)
+        )
+        val trips = listOf(
+            TripEntity("T_704", "R_704", "WK", "Górczyn PKM", 0, ""),
+            TripEntity("T_182_FAST", "R_182", "WK", "Ogrody", 0, ""),
+            TripEntity("T_182_LATE", "R_182", "WK", "Ogrody", 0, "")
+        )
+        val stopTimes = listOf(
+            // 704: 19:58 -> 20:16:20 на Górczyn PKM (стыковка до 20:18:00 = 100 сек)
+            StopTimeEntity("T_704", 1, "S_FAB", sec(19, 58), sec(19, 58)),
+            StopTimeEntity("T_704", 2, "GOR_B1", sec(20, 16, 20), sec(20, 16, 20)),
+            // 182 (нужный рейс 20:18 -> 20:40)
+            StopTimeEntity("T_182_FAST", 1, "GOR_B2", sec(20, 18), sec(20, 18)),
+            StopTimeEntity("T_182_FAST", 2, "S_UP", sec(20, 40), sec(20, 40)),
+            // 182 (следующий рейс 20:38 -> 20:59)
+            StopTimeEntity("T_182_LATE", 1, "GOR_B2", sec(20, 38), sec(20, 38)),
+            StopTimeEntity("T_182_LATE", 2, "S_UP", sec(20, 59), sec(20, 59))
+        )
+
+        val transfers = listOf(
+            TransferEntity("GOR_B1", "GOR_B2", 2, 35, 40)
+        )
+        val graph = TransitGraphBuilder.build(20261201, stops, routes, trips, stopTimes, transfers)
+        val engine = RaptorEngine()
+        val results = engine.searchUpcomingJourneys(
+            data = graph,
+            originStopId = "S_FAB",
+            originLat = 52.3530,
+            originLon = 16.8460,
+            targetStopId = "S_UP",
+            departureTimeSec = sec(19, 45),
+            limit = 5
+        )
+
+        val fastJourney = results.firstOrNull { j ->
+            j.transitLegs.map { it.routeShortName } == listOf("704", "182") &&
+                j.arrivalTimeSec == sec(20, 40)
+        }
+        assertNotNull("Стыковка 704 -> 182 на Górczyn PKM (20:16:20 -> 20:18:00) должна разрешаться", fastJourney)
+        val legs = fastJourney!!.transitLegs
+        val waitMins = (legs[1].startTimeSec - legs[0].endTimeSec) / 60
+        assertTrue("Ожидание <= 2 мин должно помечаться как короткая пересадка", waitMins <= 2)
+
+        val rtCheck = pl.poznan.pyrtransit.domain.routing.RealTimeTransferValidator.validate(
+            journey = fastJourney,
+            delayLookup = { _, _ -> null }
+        )
+        assertTrue("RealTimeTransferValidator должен подтверждать короткую стыковку 704 -> 182", rtCheck.isValid)
+    }
+
+    @Test
+    fun realtimeTrafficAndPrefixes_detectsDelayedLineWithCurNextPrefixes() {
+        assertEquals("1_182_0815", RealtimeRepository.stripSchedulePrefixes("cur_1_182_0815"))
+        assertEquals("1_182_0815", RealtimeRepository.stripSchedulePrefixes("prev_next_1_182_0815"))
+
+        val tripUpdates = listOf(
+            pl.poznan.pyrtransit.data.realtime.TripRealtimeUpdate(
+                tripId = "1_182_1900",
+                routeId = "cur_182",
+                tripDelaySeconds = 360, // +6 мин
+                stopUpdates = emptyList()
+            ),
+            pl.poznan.pyrtransit.data.realtime.TripRealtimeUpdate(
+                tripId = "1_182_1920",
+                routeId = "182",
+                tripDelaySeconds = 300, // +5 мин
+                stopUpdates = emptyList()
+            )
+        )
+        val vehicles = listOf(
+            LiveVehicle(
+                vehicleId = "V1",
+                label = "182",
+                tripId = "1_182_1900",
+                routeId = "182",
+                latitude = 52.3820,
+                longitude = 16.8780,
+                bearing = 0f,
+                timestampEpochSec = 1_700_000_000L,
+                currentStopId = "GOR_B2"
+            )
+        )
+        val snapshot = pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer.buildSnapshot(
+            tripUpdates = tripUpdates,
+            vehicles = vehicles
+        )
+        val routeWarn = pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer.analyzeRoute("182", snapshot)
+        assertNotNull("Должен определять задержку/пробку на линии 182 по живым данным", routeWarn)
+        assertTrue(routeWarn!!.minDelayMinutes >= 4)
+    }
+
+    @Test
+    fun trafficPredictor_tomorrowTuesday0800GorczynTriggersBadgeAndDetails_sundayAndHolidayDoNot() {
+        val tuesdayMorning = java.time.LocalDate.of(2026, 12, 8) // Вторник
+        val sundayMorning = java.time.LocalDate.of(2026, 12, 6)  // Воскресенье
+        val holidayMorning = java.time.LocalDate.of(2026, 11, 11) // Польский праздник (11 listopada)
+        val mondayToday = java.time.LocalDate.of(2026, 12, 7)
+
+        val depSec = 8 * 3600 // 08:00
+        val arrSec = 8 * 3600 + 20 * 60
+        val board = LegStop("GOR_B1", "Górczyn PKM", "1", "A", 52.3820, 16.8780, depSec, depSec)
+        val mid = LegStop("GLOG_1", "Głogowska", "1", "A", 52.3920, 16.8900, depSec + 600, depSec + 600)
+        val alight = LegStop("MDW_1", "Most Dworcowy", "1", "A", 52.4020, 16.9080, arrSec, arrSec)
+        val busLeg = JourneyLeg.TransitLeg(
+            tripId = "T_182_0800",
+            routeShortName = "182",
+            routeType = 3,
+            routeColorHex = null,
+            headsign = "Ogrody",
+            shapeId = "",
+            delaySeconds = 0,
+            stops = listOf(board, mid, alight),
+            startTimeSec = depSec,
+            endTimeSec = arrSec
+        )
+
+        fun buildJourneyForDate(date: java.time.LocalDate): TransitJourney = TransitJourney(
+            id = "j_$date",
+            legs = listOf(busLeg),
+            departureTimeSec = depSec,
+            arrivalTimeSec = arrSec,
+            transferCount = 0,
+            ticketRecommendation = ZtmTicketCalculator.calculateForLegs(listOf(busLeg), isUlgowy = false),
+            catchability = null,
+            departureDate = date
+        )
+
+        val tuesdayWarn = pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator.evaluateJourney(
+            journey = buildJourneyForDate(tuesdayMorning),
+            todayDate = mondayToday,
+            corridorSnapshot = pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot(),
+            rushHourEnabled = true
+        )
+        assertNotNull("Во вторник 08:00 на Górczyn PKM / ul. Głogowska должна включаться плашка Пробки", tuesdayWarn)
+        assertEquals(pl.poznan.pyrtransit.domain.traffic.TrafficWarningSource.RUSH_HOUR_PROFILE, tuesdayWarn!!.source)
+        assertTrue(tuesdayWarn.corridorName!!.contains("Górczyn PKM"))
+        assertEquals(10, tuesdayWarn.maxDelayMinutes)
+
+        val ruStrings = pl.poznan.pyrtransit.ui.localization.stringsFor(pl.poznan.pyrtransit.domain.model.AppLanguage.RU)
+        val detailMsg = ruStrings.trafficRushHourDetailsMessage(
+            tuesdayWarn.corridorName!!,
+            tuesdayWarn.isEveningRush,
+            tuesdayWarn.maxDelayMinutes
+        )
+        assertTrue("В описании должно быть окно 07:00 до 09:15", detailMsg.contains("07:00 до 09:15"))
+        assertTrue("В описании должно быть до +10 мин", detailMsg.contains("+10 мин"))
+
+        val sundayWarn = pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator.evaluateJourney(
+            journey = buildJourneyForDate(sundayMorning),
+            todayDate = mondayToday,
+            corridorSnapshot = pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot(),
+            rushHourEnabled = true
+        )
+        assertNull("В воскресенье плашка Пробки не должна отображаться", sundayWarn)
+
+        val holidayWarn = pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator.evaluateJourney(
+            journey = buildJourneyForDate(holidayMorning),
+            todayDate = holidayMorning.minusDays(1),
+            corridorSnapshot = pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot(),
+            rushHourEnabled = true
+        )
+        assertNull("В польский праздник плашка Пробки не должна отображаться", holidayWarn)
     }
 }

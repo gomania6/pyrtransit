@@ -76,6 +76,9 @@ data class AppExtendedStrings(
     val trafficTightTransferRiskWarning: String,
     val trafficBadgeShort: String,
     val trafficSegmentWarningShort: String,
+    val trafficDetailsTitle: String,
+    val trafficLiveDetailsMessage: (String, Int) -> String,
+    val trafficRushHourDetailsMessage: (String, Boolean, Int) -> String,
     val ztmAlertsTitle: String,
     val ztmAlertsCount: (Int) -> String,
     val linesShortPrefix: String,
@@ -352,7 +355,9 @@ data class AppStrings(
 
     // Rail & Live Map
     val filterRail: String,
-    val railTicketNotice: String,
+    val railTicketBadgeShort: String,
+    val railTicketNoticeWithinPoznan: String,
+    val railTicketNoticeOutsidePoznan: String,
     val navMap: String,
     val liveMapSearchHint: String,
     val liveMapHeadingTo: (String) -> String,
@@ -438,6 +443,10 @@ data class AppStrings(
     val trafficTightTransferRiskWarning: String get() = ext.trafficTightTransferRiskWarning
     val trafficBadgeShort: String get() = ext.trafficBadgeShort
     val trafficSegmentWarningShort: String get() = ext.trafficSegmentWarningShort
+    val trafficDetailsTitle: String get() = ext.trafficDetailsTitle
+    fun trafficLiveDetailsMessage(corridor: String, maxMin: Int): String = ext.trafficLiveDetailsMessage(corridor, maxMin)
+    fun trafficRushHourDetailsMessage(corridor: String, isEvening: Boolean, maxMin: Int): String =
+        ext.trafficRushHourDetailsMessage(corridor, isEvening, maxMin)
     val ztmAlertsTitle: String get() = ext.ztmAlertsTitle
     fun ztmAlertsCount(count: Int): String = ext.ztmAlertsCount(count)
     val linesShortPrefix: String get() = ext.linesShortPrefix
@@ -757,7 +766,9 @@ private val RussianStrings = AppStrings(
         "Чистое время $pure мин, но с учётом ${dPart}буфера +$buf мин ($total мин) билет на $pureLbl впритык — рекомендуем $recLbl ($price)"
     },
     filterRail = "Поезда",
-    railTicketNotice = "Маршрут включает электричку (Koleje Wielkopolskie / Polregio). Разовые билеты ZTM в поездах не действуют — нужен билет перевозчика либо проездной ZTM (зона A) / Bus-Tramwaj-Kolej.",
+    railTicketBadgeShort = "Билет KW / POLREGIO",
+    railTicketNoticeWithinPoznan = "На поезд нужен отдельный билет KW / POLREGIO (разовые билеты ZTM и tPortmonetka в поезде не действуют; действует только проездной ZTM в границах Познани)",
+    railTicketNoticeOutsidePoznan = "На поезд за пределы Познани нужен отдельный билет KW / POLREGIO (тариф ZTM не действует)",
     navMap = "Карта",
     liveMapSearchHint = "Линия (напр. 163, 12)…",
     liveMapHeadingTo = { "Направление: $it" },
@@ -842,6 +853,14 @@ private val RussianStrings = AppStrings(
         trafficTightTransferRiskWarning = "Высокий риск опоздать на стыковочный рейс из-за пробок (запас < 6 мин)",
         trafficBadgeShort = "Пробки",
         trafficSegmentWarningShort = "Возможны пробки на участке",
+        trafficDetailsTitle = "Пробки и задержки",
+        trafficLiveDetailsMessage = { corridor, maxMin ->
+            "Задержка движения на участке $corridor: транспорт идёт с опозданием до +$maxMin мин"
+        },
+        trafficRushHourDetailsMessage = { corridor, isEvening, maxMin ->
+            val window = if (isEvening) "с 15:00 до 17:45" else "с 07:00 до 09:15"
+            "На участке $corridor в будни $window обычно возникают пробки (возможна задержка до +$maxMin мин)"
+        },
         ztmAlertsTitle = "Объявления ZTM",
         ztmAlertsCount = { "$it актуальных" },
         linesShortPrefix = "линии:",
@@ -1096,7 +1115,9 @@ private val UkrainianStrings = AppStrings(
         "Чистий час $pure хв, але з урахуванням ${dPart}запасу +$buf хв ($total хв) квиток на $pureLbl впритул — рекомендуємо $recLbl ($price)"
     },
     filterRail = "Поїзди",
-    railTicketNotice = "Маршрут включає електричку (Koleje Wielkopolskie / Polregio). Разові квитки ZTM у поїздах не діють — потрібен квиток перевізника або проїзний ZTM (зона A) / Bus-Tramwaj-Kolej.",
+    railTicketBadgeShort = "Квиток KW / POLREGIO",
+    railTicketNoticeWithinPoznan = "На поїзд потрібен окремий квиток KW / POLREGIO (разові квитки ZTM і tPortmonetka в поїзді не діють; діє лише проїзний ZTM у межах Познані)",
+    railTicketNoticeOutsidePoznan = "На поїзд за межі Познані потрібен окремий квиток KW / POLREGIO (тариф ZTM не діє)",
     navMap = "Карта",
     liveMapSearchHint = "Лінія (напр. 163, 12)…",
     liveMapHeadingTo = { "Напрямок: $it" },
@@ -1181,6 +1202,14 @@ private val UkrainianStrings = AppStrings(
         trafficTightTransferRiskWarning = "Високий ризик запізнитися на пересадку через затори (запас < 6 хв)",
         trafficBadgeShort = "Затори",
         trafficSegmentWarningShort = "Можливі затори на ділянці",
+        trafficDetailsTitle = "Затори та затримки",
+        trafficLiveDetailsMessage = { corridor, maxMin ->
+            "Затримка руху на ділянці $corridor: транспорт іде із запізненням до +$maxMin хв"
+        },
+        trafficRushHourDetailsMessage = { corridor, isEvening, maxMin ->
+            val window = if (isEvening) "з 15:00 до 17:45" else "з 07:00 до 09:15"
+            "На ділянці $corridor у будні $window зазвичай виникають затори (можлива затримка до +$maxMin хв)"
+        },
         ztmAlertsTitle = "Повідомлення ZTM",
         ztmAlertsCount = { "$it актуальних" },
         linesShortPrefix = "лінії:",
@@ -1451,7 +1480,9 @@ private val PolishStrings = AppStrings(
         "Czas jazdy $pure min, ale z uwzględnieniem ${dPart}bufora +$buf min ($total min) bilet $pureLbl jest na styk — polecamy $recLbl ($price)"
     },
     filterRail = "Pociągi",
-    railTicketNotice = "Trasa obejmuje pociąg (Koleje Wielkopolskie / Polregio). Jednorazowe bilety ZTM nie obowiązują w pociągach — wymagany jest bilet kolejowy lub bilet okresowy ZTM (strefa A) / Bus-Tramwaj-Kolej.",
+    railTicketBadgeShort = "Bilet KW / POLREGIO",
+    railTicketNoticeWithinPoznan = "Na pociąg potrzebny jest osobny bilet KW / POLREGIO (jednorazowe bilety ZTM i tPortmonetka nie obowiązują w pociągu; obowiązuje wyłącznie bilet okresowy ZTM w granicach Poznania)",
+    railTicketNoticeOutsidePoznan = "Na pociąg poza granice Poznania potrzebny jest osobny bilet KW / POLREGIO (taryfa ZTM nie obowiązuje)",
     navMap = "Mapa",
     liveMapSearchHint = "Linia (np. 163, 12)…",
     liveMapHeadingTo = { "Kierunek: $it" },
@@ -1536,6 +1567,14 @@ private val PolishStrings = AppStrings(
         trafficTightTransferRiskWarning = "Wysokie ryzyko spóźnienia na przesiadkę przez korki (zapas < 6 min)",
         trafficBadgeShort = "Korki",
         trafficSegmentWarningShort = "Możliwe korki na odcinku",
+        trafficDetailsTitle = "Korki i opóźnienia",
+        trafficLiveDetailsMessage = { corridor, maxMin ->
+            "Utrudnienia w ruchu na odcinku $corridor: pojazdy mają opóźnienie do +$maxMin min"
+        },
+        trafficRushHourDetailsMessage = { corridor, isEvening, maxMin ->
+            val window = if (isEvening) "od 15:00 do 17:45" else "od 07:00 do 09:15"
+            "Na odcinku $corridor w dni robocze $window zwykle tworzą się korki (możliwe opóźnienie do +$maxMin min)"
+        },
         ztmAlertsTitle = "Komunikaty ZTM",
         ztmAlertsCount = { "$it aktualnych" },
         linesShortPrefix = "linie:",
@@ -1799,7 +1838,9 @@ private val EnglishStrings = AppStrings(
         "Pure ride is $pure min, but with ${dPart}+$buf min buffer ($total min) a $pureLbl ticket is tight — we recommend $recLbl ($price)"
     },
     filterRail = "Trains",
-    railTicketNotice = "This trip includes a regional train (Koleje Wielkopolskie / Polregio). Single ZTM tickets are not valid on trains — use a rail ticket or a ZTM Zone A period pass / Bus-Tramwaj-Kolej.",
+    railTicketBadgeShort = "KW / POLREGIO ticket",
+    railTicketNoticeWithinPoznan = "A separate KW / POLREGIO ticket is required for the train (single ZTM tickets and tPortmonetka are not valid on trains; only ZTM period passes are valid within Poznań)",
+    railTicketNoticeOutsidePoznan = "A separate KW / POLREGIO ticket is required for trains outside Poznań (ZTM fare is not valid)",
     navMap = "Map",
     liveMapSearchHint = "Line (e.g. 163, 12)…",
     liveMapHeadingTo = { "Heading to: $it" },
@@ -1884,6 +1925,14 @@ private val EnglishStrings = AppStrings(
         trafficTightTransferRiskWarning = "High risk of missing connecting transit due to traffic (< 6 min buffer)",
         trafficBadgeShort = "Traffic",
         trafficSegmentWarningShort = "Possible traffic on this section",
+        trafficDetailsTitle = "Traffic & delays",
+        trafficLiveDetailsMessage = { corridor, maxMin ->
+            "Traffic delay on $corridor: vehicles are running up to +$maxMin min late"
+        },
+        trafficRushHourDetailsMessage = { corridor, isEvening, maxMin ->
+            val window = if (isEvening) "from 15:00 to 17:45" else "from 07:00 to 09:15"
+            "Heavy traffic is common on $corridor on weekdays $window (possible delay up to +$maxMin min)"
+        },
         ztmAlertsTitle = "ZTM Service Alerts",
         ztmAlertsCount = { "$it active" },
         linesShortPrefix = "lines:",
@@ -2147,7 +2196,9 @@ private val GermanStrings = AppStrings(
         "Reine Fahrzeit $pure Min., mit ${dPart}+$buf Min. Puffer ($total Min.) wird ein $pureLbl-Ticket knapp — empfohlen: $recLbl ($price)"
     },
     filterRail = "Züge",
-    railTicketNotice = "Die Route enthält einen Regionalzug (Koleje Wielkopolskie / Polregio). Einzel-ZTM-Tickets gelten nicht im Zug — erforderlich ist ein Bahnticket oder ein ZTM-Zeitticket (Zone A) / Bus-Tramwaj-Kolej.",
+    railTicketBadgeShort = "KW / POLREGIO Ticket",
+    railTicketNoticeWithinPoznan = "Für den Zug ist ein separates KW / POLREGIO-Ticket erforderlich (ZTM-Einzeltickets und tPortmonetka gelten im Zug nicht; nur ZTM-Zeitkarten gelten innerhalb von Poznań)",
+    railTicketNoticeOutsidePoznan = "Für den Zug außerhalb von Poznań ist ein separates KW / POLREGIO-Ticket erforderlich (ZTM-Tarif gilt nicht)",
     navMap = "Karte",
     liveMapSearchHint = "Linie (z. B. 163, 12)…",
     liveMapHeadingTo = { "Richtung: $it" },
@@ -2232,6 +2283,14 @@ private val GermanStrings = AppStrings(
         trafficTightTransferRiskWarning = "Hohes Risiko, den Anschluss wegen Stau zu verpassen (< 6 Min. Puffer)",
         trafficBadgeShort = "Stau",
         trafficSegmentWarningShort = "Möglicher Stau auf diesem Abschnitt",
+        trafficDetailsTitle = "Stau & Verspätungen",
+        trafficLiveDetailsMessage = { corridor, maxMin ->
+            "Verkehrsbehinderung auf $corridor: Fahrzeuge haben bis zu +$maxMin Min. Verspätung"
+        },
+        trafficRushHourDetailsMessage = { corridor, isEvening, maxMin ->
+            val window = if (isEvening) "von 15:00 bis 17:45" else "von 07:00 bis 09:15"
+            "Auf $corridor kommt es werktags $window häufig zu Stau (mögliche Verspätung bis +$maxMin Min.)"
+        },
         ztmAlertsTitle = "ZTM-Meldungen",
         ztmAlertsCount = { "$it aktiv" },
         linesShortPrefix = "Linien:",
@@ -2261,3 +2320,39 @@ private val GermanStrings = AppStrings(
         mapPinClipboardNoCoords = "Keine Koordinaten in der Zwischenablage"
     )
 )
+
+val AppStrings.onboardingSetupTitle: String
+    get() = when {
+        this === RussianStrings -> "Подготовка офлайн-данных"
+        this === UkrainianStrings -> "Підготовка офлайн-даних"
+        this === PolishStrings -> "Przygotowanie danych offline"
+        this === GermanStrings -> "Offline-Daten einrichten"
+        else -> "Offline Data Setup"
+    }
+
+val AppStrings.onboardingStepMap: String
+    get() = when {
+        this === RussianStrings -> "Шаг 1/2: Загрузка офлайн-карты…"
+        this === UkrainianStrings -> "Крок 1/2: Завантаження офлайн-карти…"
+        this === PolishStrings -> "Krok 1/2: Pobieranie mapy offline…"
+        this === GermanStrings -> "Schritt 1/2: Offline-Karte wird geladen…"
+        else -> "Step 1/2: Downloading offline map…"
+    }
+
+val AppStrings.onboardingStepGtfs: String
+    get() = when {
+        this === RussianStrings -> "Шаг 2/2: Загрузка расписания ZTM…"
+        this === UkrainianStrings -> "Крок 2/2: Завантаження розкладу ZTM…"
+        this === PolishStrings -> "Krok 2/2: Pobieranie rozkładu ZTM…"
+        this === GermanStrings -> "Schritt 2/2: ZTM-Fahrplan wird geladen…"
+        else -> "Step 2/2: Downloading ZTM schedule…"
+    }
+
+val AppStrings.onboardingStepDone: String
+    get() = when {
+        this === RussianStrings -> "Готово к работе офлайн!"
+        this === UkrainianStrings -> "Готово до роботи офлайн!"
+        this === PolishStrings -> "Gotowe do pracy offline!"
+        this === GermanStrings -> "Bereit für Offline-Nutzung!"
+        else -> "Ready for offline use!"
+    }

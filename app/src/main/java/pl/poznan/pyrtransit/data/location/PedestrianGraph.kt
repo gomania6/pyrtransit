@@ -191,6 +191,8 @@ class PedestrianGraph internal constructor(
      * Кандидаты, делящие узел с уже выбранным более близким ребром, отбрасываются
      * (это та же точка привязки), поэтому запасные кандидаты лежат на других дорожках.
      */
+    private val edgeSnapCache = java.util.concurrent.ConcurrentHashMap<Long, List<EdgeSnap>>()
+
     fun snapToNearestEdges(
         lat: Double,
         lon: Double,
@@ -198,9 +200,14 @@ class PedestrianGraph internal constructor(
         maxCandidates: Int = MAX_SNAP_CANDIDATES
     ): List<EdgeSnap> {
         if (nodeCount == 0 || cellSizeE6 <= 0 || directedEdgeCount == 0) return emptyList()
-        val index = edgeCellIndex
         val targetLatE6 = (lat * 1_000_000.0).roundToInt()
         val targetLonE6 = (lon * 1_000_000.0).roundToInt()
+        val useCache = maxRadiusMeters == PREFERRED_EDGE_SNAP_METERS && maxCandidates == MAX_SNAP_CANDIDATES
+        val cacheKey = (targetLatE6.toLong() shl 32) or (targetLonE6.toLong() and 0xFFFFFFFFL)
+        if (useCache) {
+            edgeSnapCache[cacheKey]?.let { return it }
+        }
+        val index = edgeCellIndex
         val rawRow = Math.floorDiv(targetLatE6 - minLatE6, cellSizeE6)
         val rawCol = Math.floorDiv(targetLonE6 - minLonE6, cellSizeE6)
 
@@ -214,10 +221,13 @@ class PedestrianGraph internal constructor(
         val rMax = (rawRow + rings).coerceAtMost(gridRows - 1)
         val cMin = (rawCol - rings).coerceAtLeast(0)
         val cMax = (rawCol + rings).coerceAtMost(gridCols - 1)
-        if (rMin > rMax || cMin > cMax) return emptyList()
+        if (rMin > rMax || cMin > cMax) {
+            if (useCache && edgeSnapCache.size < 4096) edgeSnapCache[cacheKey] = emptyList()
+            return emptyList()
+        }
 
         val found = ArrayList<EdgeSnap>(16)
-        val seenEdges = HashSet<Int>(64)
+        val seenEdges = PrimitiveIntSet(initialCapacity = 64)
         for (r in rMin..rMax) {
             for (c in cMin..cMax) {
                 val cell = r * gridCols + c
@@ -252,13 +262,20 @@ class PedestrianGraph internal constructor(
                 }
             }
         }
-        if (found.isEmpty()) return emptyList()
+        if (found.isEmpty()) {
+            if (useCache && edgeSnapCache.size < 4096) edgeSnapCache[cacheKey] = emptyList()
+            return emptyList()
+        }
         found.sortBy { it.perpMeters }
         val result = ArrayList<EdgeSnap>(maxCandidates)
         for (cand in found) {
             if (result.any { it.sharesNodeWith(cand) }) continue
             result.add(cand)
             if (result.size >= maxCandidates) break
+        }
+        if (useCache) {
+            if (edgeSnapCache.size >= 4096) edgeSnapCache.clear()
+            edgeSnapCache[cacheKey] = result
         }
         return result
     }
@@ -515,7 +532,7 @@ class PedestrianGraph internal constructor(
                 neededNodes = neededTargetNodes
             )
 
-            var resolvedAny = false
+            var unresolvedCount = 0
             for (idx in targets.indices) {
                 if (result[idx] > 0) continue
                 val cands = targetCands[idx] ?: continue
@@ -535,14 +552,18 @@ class PedestrianGraph internal constructor(
                         break
                     }
                 }
-                if (!best.isFinite()) continue
+                if (!best.isFinite()) {
+                    unresolvedCount++
+                    continue
+                }
                 val totalDist = best.roundToInt().coerceAtLeast(straights[idx].roundToInt().coerceAtLeast(1))
                 if (totalDist <= (straights[idx] * 3.0 + 350.0)) {
                     result[idx] = totalDist
-                    resolvedAny = true
+                } else {
+                    unresolvedCount++
                 }
             }
-            if (resolvedAny) break
+            if (unresolvedCount == 0) break
         }
         return result
     }
@@ -562,7 +583,10 @@ class PedestrianGraph internal constructor(
             }
         }
 
-        val settledTargets = HashSet<Int>(neededNodes.size * 2)
+        val neededSet = PrimitiveIntSet(initialCapacity = maxOf(neededNodes.size * 2, 16))
+        for (n in neededNodes) neededSet.add(n)
+        val settledTargets = PrimitiveIntSet(initialCapacity = maxOf(neededNodes.size * 2, 16))
+        val targetCount = neededSet.size
         var expanded = 0
         while (!heap.isEmpty() && expanded < maxExpandedNodes) {
             val curr = heap.popNode()
@@ -570,7 +594,7 @@ class PedestrianGraph internal constructor(
             val currG = gScore.getOrDefault(curr, Float.POSITIVE_INFINITY)
             if (!currG.isFinite() || currD > currG + 0.5f) continue
 
-            if (curr in neededNodes && settledTargets.add(curr) && settledTargets.size >= neededNodes.size) {
+            if (neededSet.contains(curr) && settledTargets.add(curr) && settledTargets.size >= targetCount) {
                 break
             }
             expanded++
@@ -914,6 +938,73 @@ private class PrimitiveIntIntMap(initialCapacity: Int) {
         for (i in oldKeys.indices) {
             val k = oldKeys[i]
             if (k != EMPTY) put(k, oldVals[i])
+        }
+    }
+
+    companion object {
+        private const val EMPTY = Int.MIN_VALUE
+        private fun mix(x: Int): Int {
+            var h = x * -1640531527
+            h = h xor (h ushr 16)
+            return h
+        }
+        private fun nextPowerOfTwo(n: Int): Int {
+            var v = n.coerceAtLeast(16) - 1
+            v = v or (v ushr 1)
+            v = v or (v ushr 2)
+            v = v or (v ushr 4)
+            v = v or (v ushr 8)
+            v = v or (v ushr 16)
+            return v + 1
+        }
+    }
+}
+
+private class PrimitiveIntSet(initialCapacity: Int = 64) {
+    private var keys: IntArray
+    private var mask: Int
+    var size: Int = 0
+        private set
+
+    init {
+        val cap = nextPowerOfTwo(initialCapacity * 2)
+        keys = IntArray(cap) { EMPTY }
+        mask = cap - 1
+    }
+
+    fun contains(key: Int): Boolean {
+        var slot = mix(key) and mask
+        while (true) {
+            val k = keys[slot]
+            if (k == key) return true
+            if (k == EMPTY) return false
+            slot = (slot + 1) and mask
+        }
+    }
+
+    fun add(key: Int): Boolean {
+        if ((size + 1) * 10 >= keys.size * 7) rehash()
+        var slot = mix(key) and mask
+        while (true) {
+            val k = keys[slot]
+            if (k == key) return false
+            if (k == EMPTY) {
+                keys[slot] = key
+                size++
+                return true
+            }
+            slot = (slot + 1) and mask
+        }
+    }
+
+    private fun rehash() {
+        val oldKeys = keys
+        val newCap = oldKeys.size * 2
+        mask = newCap - 1
+        keys = IntArray(newCap) { EMPTY }
+        size = 0
+        for (k in oldKeys) {
+            if (k != EMPTY) add(k)
         }
     }
 

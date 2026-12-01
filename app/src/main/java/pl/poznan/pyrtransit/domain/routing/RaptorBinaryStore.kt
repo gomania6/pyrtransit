@@ -57,6 +57,12 @@ class RaptorBinaryStore private constructor(
     /** Массив живых задержек GTFS-RT (в секундах) для каждого `tripIdx in 0 until numTrips`. */
     val liveDelaysSec: IntArray = IntArray(numTrips)
 
+    private val liveDelaysLock = Any()
+    @Volatile
+    private var lastAppliedDelaysRef: Map<String, Int>? = null
+    @Volatile
+    private var lastAppliedDelaysSize: Int = -1
+
     @Volatile
     private var closed = false
 
@@ -124,7 +130,7 @@ class RaptorBinaryStore private constructor(
 
     // --- GTFS-RT Fast Hash Lookup ---
     fun findTripIndexByGtfsId(gtfsTripId: String): Int {
-        if (numTrips == 0 || gtfsTripId.isBlank()) return -1
+        if (closed || numTrips == 0 || gtfsTripId.isBlank()) return -1
         val exact = findTripIndexByExactHash(fnv1a64(gtfsTripId))
         if (exact >= 0) return exact
         // Поддержка склеенного расписания переходных дней (префиксы cur_ / next_ в build_gtfs_db.py)
@@ -133,6 +139,12 @@ class RaptorBinaryStore private constructor(
             if (curIdx >= 0) return curIdx
             val nextIdx = findTripIndexByExactHash(fnv1a64("next_$gtfsTripId"))
             if (nextIdx >= 0) return nextIdx
+        } else {
+            val stripped = gtfsTripId.removePrefix("cur_").removePrefix("next_")
+            if (stripped.isNotEmpty() && stripped != gtfsTripId) {
+                val strippedIdx = findTripIndexByExactHash(fnv1a64(stripped))
+                if (strippedIdx >= 0) return strippedIdx
+            }
         }
         return -1
     }
@@ -153,17 +165,36 @@ class RaptorBinaryStore private constructor(
     }
 
     fun clearLiveDelays() {
-        liveDelaysSec.fill(0)
+        synchronized(liveDelaysLock) {
+            liveDelaysSec.fill(0)
+            lastAppliedDelaysRef = null
+            lastAppliedDelaysSize = 0
+        }
     }
 
     fun applyLiveDelays(tripDelaysByGtfsId: Map<String, Int>) {
-        liveDelaysSec.fill(0)
-        if (tripDelaysByGtfsId.isEmpty()) return
-        for ((tripId, delaySec) in tripDelaysByGtfsId) {
-            val idx = findTripIndexByGtfsId(tripId)
-            if (idx >= 0) {
-                liveDelaysSec[idx] = delaySec
+        if (closed) return
+        // Быстрый путь O(1), если передан тот же неизменяемый снимок задержек
+        if (tripDelaysByGtfsId === lastAppliedDelaysRef && tripDelaysByGtfsId.size == lastAppliedDelaysSize) {
+            return
+        }
+        synchronized(liveDelaysLock) {
+            if (closed) return
+            if (tripDelaysByGtfsId === lastAppliedDelaysRef && tripDelaysByGtfsId.size == lastAppliedDelaysSize) {
+                return
             }
+            liveDelaysSec.fill(0)
+            if (tripDelaysByGtfsId.isNotEmpty()) {
+                for ((tripId, delaySec) in tripDelaysByGtfsId) {
+                    if (delaySec == 0) continue
+                    val idx = findTripIndexByGtfsId(tripId)
+                    if (idx >= 0) {
+                        liveDelaysSec[idx] = delaySec
+                    }
+                }
+            }
+            lastAppliedDelaysRef = tripDelaysByGtfsId
+            lastAppliedDelaysSize = tripDelaysByGtfsId.size
         }
     }
 
@@ -184,10 +215,28 @@ class RaptorBinaryStore private constructor(
         fun fnv1a64(text: String): Long {
             var h = -0x340d631b7bdddcdbL // 0xCBF29CE484222325L signed
             val prime = 0x100000001B3L
-            val bytes = text.toByteArray(Charsets.UTF_8)
-            for (b in bytes) {
-                h = h xor (b.toLong() and 0xFFL)
-                h *= prime
+            val len = text.length
+            var i = 0
+            while (i < len) {
+                val c = text[i].code
+                if (c < 0x80) {
+                    h = (h xor c.toLong()) * prime
+                } else if (c < 0x800) {
+                    h = (h xor (0xC0L or (c ushr 6).toLong())) * prime
+                    h = (h xor (0x80L or (c and 0x3F).toLong())) * prime
+                } else if (c in 0xD800..0xDBFF && i + 1 < len && text[i + 1].code in 0xDC00..0xDFFF) {
+                    val cp = 0x10000 + ((c - 0xD800) shl 10) + (text[i + 1].code - 0xDC00)
+                    h = (h xor (0xF0L or (cp ushr 18).toLong())) * prime
+                    h = (h xor (0x80L or ((cp ushr 12) and 0x3F).toLong())) * prime
+                    h = (h xor (0x80L or ((cp ushr 6) and 0x3F).toLong())) * prime
+                    h = (h xor (0x80L or (cp and 0x3F).toLong())) * prime
+                    i++
+                } else {
+                    h = (h xor (0xE0L or (c ushr 12).toLong())) * prime
+                    h = (h xor (0x80L or ((c ushr 6) and 0x3F).toLong())) * prime
+                    h = (h xor (0x80L or (c and 0x3F).toLong())) * prime
+                }
+                i++
             }
             return h
         }

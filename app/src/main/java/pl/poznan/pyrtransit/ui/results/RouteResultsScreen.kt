@@ -55,6 +55,8 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
@@ -69,6 +71,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -82,6 +85,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -107,9 +111,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
@@ -531,44 +537,110 @@ fun RouteResultsScreen(
                 }
 
                 else -> {
+                    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
                     val latestCanLoadEarlier by rememberUpdatedState(
                         !state.isLoadingEarlier && !state.noMoreEarlier && state.journeys.isNotEmpty()
                     )
                     val latestCanLoadLater by rememberUpdatedState(
                         !state.isLoadingLater && !state.noMoreLater && state.journeys.isNotEmpty()
                     )
+                    val haptic = LocalHapticFeedback.current
                     val density = LocalDensity.current
-                    val overscrollThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
+                    val overscrollThresholdPx = remember(density) { with(density) { 76.dp.toPx() } }
                     var topOverscrollPx by remember { mutableFloatStateOf(0f) }
                     var bottomOverscrollPx by remember { mutableFloatStateOf(0f) }
-                    val swipePaginationNestedScroll = remember(overscrollThresholdPx) {
+                    var gestureTriggered by remember { mutableStateOf(false) }
+                    var dragActive by remember { mutableStateOf(false) }
+                    var startedAtTopEdge by remember { mutableStateOf(false) }
+                    var startedAtBottomEdge by remember { mutableStateOf(false) }
+                    var scrolledDuringDrag by remember { mutableStateOf(false) }
+                    var lastTriggerMs by remember { mutableLongStateOf(0L) }
+
+                    LaunchedEffect(listState.isScrollInProgress) {
+                        if (!listState.isScrollInProgress) {
+                            dragActive = false
+                            scrolledDuringDrag = false
+                            topOverscrollPx = 0f
+                            bottomOverscrollPx = 0f
+                            gestureTriggered = false
+                        }
+                    }
+
+                    LaunchedEffect(state.isLoadingEarlier, state.isLoadingLater) {
+                        if (!state.isLoadingEarlier && !state.isLoadingLater) {
+                            gestureTriggered = false
+                            topOverscrollPx = 0f
+                            bottomOverscrollPx = 0f
+                        }
+                    }
+
+                    val swipePaginationNestedScroll = remember(listState, overscrollThresholdPx, haptic) {
                         object : NestedScrollConnection {
+                            override fun onPreScroll(
+                                available: Offset,
+                                source: NestedScrollSource
+                            ): Offset {
+                                if (source == NestedScrollSource.UserInput) {
+                                    if (!dragActive) {
+                                        dragActive = true
+                                        startedAtTopEdge = listState.firstVisibleItemIndex == 0 &&
+                                            listState.firstVisibleItemScrollOffset == 0
+                                        startedAtBottomEdge = !listState.canScrollForward
+                                        scrolledDuringDrag = false
+                                    }
+                                    if (topOverscrollPx > 0f && available.y < 0f) {
+                                        topOverscrollPx = (topOverscrollPx + available.y).coerceAtLeast(0f)
+                                    }
+                                    if (bottomOverscrollPx > 0f && available.y > 0f) {
+                                        bottomOverscrollPx = (bottomOverscrollPx - available.y).coerceAtLeast(0f)
+                                    }
+                                }
+                                return Offset.Zero
+                            }
+
                             override fun onPostScroll(
                                 consumed: Offset,
                                 available: Offset,
                                 source: NestedScrollSource
                             ): Offset {
-                                if (source == NestedScrollSource.UserInput) {
-                                    when {
-                                        available.y > 0f && latestCanLoadEarlier -> {
-                                            bottomOverscrollPx = 0f
-                                            topOverscrollPx += available.y
-                                            if (topOverscrollPx >= overscrollThresholdPx) {
-                                                topOverscrollPx = 0f
-                                                viewModel.loadEarlierJourneys()
-                                            }
-                                        }
-                                        available.y < 0f && latestCanLoadLater -> {
+                                // Инерция (Fling) никогда не должна запускать подгрузку рейсов
+                                if (source != NestedScrollSource.UserInput) {
+                                    return Offset.Zero
+                                }
+                                if (kotlin.math.abs(consumed.y) > 1f) {
+                                    scrolledDuringDrag = true
+                                    topOverscrollPx = 0f
+                                    bottomOverscrollPx = 0f
+                                    return Offset.Zero
+                                }
+                                if (scrolledDuringDrag || gestureTriggered) {
+                                    return Offset.Zero
+                                }
+                                val nowMs = System.currentTimeMillis()
+                                val cooldownOk = (nowMs - lastTriggerMs) >= 600L
+                                when {
+                                    startedAtTopEdge && available.y > 0f && latestCanLoadEarlier -> {
+                                        bottomOverscrollPx = 0f
+                                        topOverscrollPx = (topOverscrollPx + available.y)
+                                            .coerceAtMost(overscrollThresholdPx * 1.15f)
+                                        if (cooldownOk && topOverscrollPx >= overscrollThresholdPx) {
+                                            gestureTriggered = true
+                                            lastTriggerMs = nowMs
                                             topOverscrollPx = 0f
-                                            bottomOverscrollPx += -available.y
-                                            if (bottomOverscrollPx >= overscrollThresholdPx) {
-                                                bottomOverscrollPx = 0f
-                                                viewModel.loadLaterJourneys()
-                                            }
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            viewModel.loadEarlierJourneys()
                                         }
-                                        else -> {
-                                            topOverscrollPx = 0f
+                                    }
+                                    startedAtBottomEdge && available.y < 0f && latestCanLoadLater -> {
+                                        topOverscrollPx = 0f
+                                        bottomOverscrollPx = (bottomOverscrollPx + (-available.y))
+                                            .coerceAtMost(overscrollThresholdPx * 1.15f)
+                                        if (cooldownOk && bottomOverscrollPx >= overscrollThresholdPx) {
+                                            gestureTriggered = true
+                                            lastTriggerMs = nowMs
                                             bottomOverscrollPx = 0f
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            viewModel.loadLaterJourneys()
                                         }
                                     }
                                 }
@@ -578,12 +650,33 @@ fun RouteResultsScreen(
                             override suspend fun onPreFling(available: Velocity): Velocity {
                                 topOverscrollPx = 0f
                                 bottomOverscrollPx = 0f
+                                // Поглощаем остаточную инерцию на границе списка без триггера подгрузки
+                                val atTop = listState.firstVisibleItemIndex == 0 &&
+                                    listState.firstVisibleItemScrollOffset == 0
+                                val atBottom = !listState.canScrollForward
+                                if ((atTop && available.y > 0f) || (atBottom && available.y < 0f)) {
+                                    return available
+                                }
                                 return Velocity.Zero
+                            }
+
+                            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                                topOverscrollPx = 0f
+                                bottomOverscrollPx = 0f
+                                dragActive = false
+                                scrolledDuringDrag = false
+                                gestureTriggered = false
+                                // Полностью поглощаем остаток инерции у края списка
+                                return available
                             }
                         }
                     }
 
-                    Box(modifier = Modifier.fillMaxSize()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(swipePaginationNestedScroll)
+                    ) {
                         PyrTransitWatermark(
                             pulsing = false,
                             modifier = Modifier
@@ -592,9 +685,8 @@ fun RouteResultsScreen(
                                 .size(112.dp)
                         )
                         LazyColumn(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .nestedScroll(swipePaginationNestedScroll),
+                            state = listState,
+                            modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -680,13 +772,18 @@ fun RouteResultsScreen(
                                         journey.id,
                                         todayDate,
                                         corridorTrafficSnapshot,
-                                        considerRushHourTraffic
+                                        considerRushHourTraffic,
+                                        lastUpdatedTimestamp
                                     ) {
                                         JourneyTrafficEvaluator.evaluateJourney(
                                             journey = journey,
                                             todayDate = todayDate,
                                             corridorSnapshot = corridorTrafficSnapshot,
-                                            rushHourEnabled = considerRushHourTraffic
+                                            rushHourEnabled = considerRushHourTraffic,
+                                            liveDelayLookup = { leg ->
+                                                viewModel.getDelayForStop(leg.tripId, leg.boardingStop.stopId)
+                                                    ?: liveTripDelays[leg.tripId]
+                                            }
                                         )
                                     }
 
@@ -741,6 +838,29 @@ fun RouteResultsScreen(
                                 }
                             }
                         }
+
+                        if (topOverscrollPx > 8f) {
+                            LinearProgressIndicator(
+                                progress = { (topOverscrollPx / overscrollThresholdPx).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth()
+                                    .height(3.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = Color.Transparent
+                            )
+                        }
+                        if (bottomOverscrollPx > 8f) {
+                            LinearProgressIndicator(
+                                progress = { (bottomOverscrollPx / overscrollThresholdPx).coerceIn(0f, 1f) },
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .fillMaxWidth()
+                                    .height(3.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = Color.Transparent
+                            )
+                        }
                     }
                 }
             }
@@ -792,10 +912,8 @@ private fun MinimalJourneyCard(
     val predictedArrSec = journey.arrivalTimeSec + delayDeltaFromSnapshot
     val liveDelayMins = (resolvedDep?.liveDelaySec ?: 0) / 60
 
-    val depStatus = resolvedDep?.status ?: run {
-        val d = predictedDepSec - referenceNowSec
-        if (d < 0) DepartureStatus.Departed(((-d) + 30) / 60) else DepartureStatus.Upcoming(d / 60)
-    }
+    val depStatus = resolvedDep?.status
+        ?: DepartureStatusResolver.resolveStaticStatus(predictedDepSec - referenceNowSec)
     val isDeparted = depStatus is DepartureStatus.Departed
     val isApproaching = depStatus is DepartureStatus.Approaching
     val rawDeltaMins = when (depStatus) {
@@ -804,9 +922,9 @@ private fun MinimalJourneyCard(
         is DepartureStatus.Departed -> depStatus.minutesAgo
     }
     val currentLiveDelay = resolvedDep?.liveDelaySec ?: 0
-    val stableState = remember(journey.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val stableState = remember(journey.id) { arrayOfNulls<Pair<Int, Int>>(1) }
     val deltaMins = if (depStatus is DepartureStatus.Upcoming) {
-        val prev = stableState.value
+        val prev = stableState[0]
         val stabilized = DepartureStatusResolver.stabilizeCountdownMinutes(
             previousShownMinutes = prev?.first,
             rawRemainingSec = (predictedDepSec - referenceNowSec).coerceAtLeast(0),
@@ -814,7 +932,7 @@ private fun MinimalJourneyCard(
             currentDelaySec = currentLiveDelay
         )
         if (prev == null || prev.first != stabilized || prev.second != currentLiveDelay) {
-            stableState.value = stabilized to currentLiveDelay
+            stableState[0] = stabilized to currentLiveDelay
         }
         stabilized
     } else {
@@ -1103,16 +1221,28 @@ private fun MinimalJourneyCard(
                         }
                     }
                 }
-                if (!ticket.hasNonZtmPksLeg && !ticket.hasRailLeg) {
-                    Text(
-                        text = ZtmTicketCalculator.formatPln(bestPricePln),
-                        fontSize = 12.5.sp,
-                        lineHeight = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                if (!ticket.hasNonZtmPksLeg) {
+                    if (ticket.showSeparateRailTicketOnlyInResults) {
+                        Text(
+                            text = s.railTicketBadgeShort,
+                            fontSize = 10.5.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    } else {
+                        Text(
+                            text = ZtmTicketCalculator.formatPln(bestPricePln),
+                            fontSize = 12.5.sp,
+                            lineHeight = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }

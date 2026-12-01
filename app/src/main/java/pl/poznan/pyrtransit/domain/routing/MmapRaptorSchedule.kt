@@ -136,11 +136,38 @@ class MmapRaptorSchedule(
     override fun tripCanBoardAt(tripIdx: Int, pos: Int): Boolean = true
     override fun tripCanAlightAt(tripIdx: Int, pos: Int): Boolean = true
 
+    private val activeOnTargetDayBits: LongArray by lazy {
+        val bits = LongArray((tripCount + 63) ushr 6)
+        if (dayOffset in 0..63) {
+            val mask = 1L shl dayOffset
+            for (t in 0 until tripCount) {
+                if ((store.tripServiceMask(t) and mask) != 0L) {
+                    bits[t ushr 6] = bits[t ushr 6] or (1L shl (t and 63))
+                }
+            }
+        }
+        bits
+    }
+
+    private val activeOnPrevDayBits: LongArray by lazy {
+        val bits = LongArray((tripCount + 63) ushr 6)
+        val prevOffset = if (dayOffset > 0) dayOffset - 1 else 0
+        if (prevOffset in 0..63) {
+            val mask = 1L shl prevOffset
+            for (t in 0 until tripCount) {
+                if ((store.tripServiceMask(t) and mask) != 0L) {
+                    bits[t ushr 6] = bits[t ushr 6] or (1L shl (t and 63))
+                }
+            }
+        }
+        bits
+    }
+
     override fun isTripActiveOnTargetDay(tripIdx: Int): Boolean =
-        store.isTripActiveOnDayOffset(tripIdx, dayOffset)
+        (activeOnTargetDayBits[tripIdx ushr 6] and (1L shl (tripIdx and 63))) != 0L
 
     override fun isTripActiveOnPrevDay(tripIdx: Int): Boolean =
-        dayOffset > 0 && store.isTripActiveOnDayOffset(tripIdx, dayOffset - 1)
+        (activeOnPrevDayBits[tripIdx ushr 6] and (1L shl (tripIdx and 63))) != 0L
 
     override fun stopPatternStart(stopIdx: Int): Int = store.stopPatternStart(stopIdx)
     override fun stopPatternEnd(stopIdx: Int): Int = store.stopPatternEnd(stopIdx)
@@ -154,7 +181,7 @@ class MmapRaptorSchedule(
     override fun footpathDistanceMetersAt(k: Int): Int = (store.transferWalkSec(k) * 1.25).toInt()
     override fun footpathHubMinTransferSecAt(k: Int): Int = 0 // Уже учтено при предрасчёте transfers в build_gtfs_db.py
 
-    override val hasOvernightTrips: Boolean = dayOffset > 0
+    override val hasOvernightTrips: Boolean = true
 
     override fun findTripIndex(tripId: String): Int {
         if (tripId.startsWith(TRIP_IDX_PREFIX)) {
@@ -191,7 +218,8 @@ class MmapRaptorSchedule(
         return hits
     }
 
-    override fun resolveTripDelayArray(tripDelays: Map<String, Int>): IntArray {
+    override fun resolveTripDelayArray(tripDelays: Map<String, Int>): IntArray? {
+        if (tripDelays.isEmpty()) return null
         store.applyLiveDelays(tripDelays)
         return store.liveDelaysSec
     }

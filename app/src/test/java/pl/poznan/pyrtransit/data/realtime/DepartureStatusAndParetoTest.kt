@@ -126,6 +126,124 @@ class DepartureStatusAndParetoTest {
     }
 
     @Test
+    fun staticScheduleDeparture_graceWindowWithinFirstMinute() {
+        fun sec(h: Int, m: Int, s: Int = 0) = h * 3600 + m * 60 + s
+        val dep1636 = sec(16, 36, 0)
+        val leg = sampleTransitLeg().let { base ->
+            val board = base.boardingStop.copy(scheduledTimeSec = dep1636, effectiveTimeSec = dep1636)
+            val next = base.stops[1].copy(scheduledTimeSec = dep1636 + 600, effectiveTimeSec = dep1636 + 600)
+            base.copy(
+                stops = listOf(board, next),
+                startTimeSec = dep1636,
+                endTimeSec = dep1636 + 600
+            )
+        }
+
+        // 16:35:00 -> 1 мин
+        assertEquals(
+            DepartureStatus.Upcoming(1),
+            DepartureStatusResolver.resolve(leg, sec(16, 35, 0), liveDelaySec = null, matchedVehicle = null).status
+        )
+        // 16:35:45 -> < 1 мин (Upcoming(0))
+        assertEquals(
+            DepartureStatus.Upcoming(0),
+            DepartureStatusResolver.resolve(leg, sec(16, 35, 45), liveDelaySec = null, matchedVehicle = null).status
+        )
+        // 16:36:00, 16:36:15, 16:36:30, 16:36:45, 16:36:59 -> ещё на посадке (< 1 мин / Approaching)
+        for (s in listOf(0, 15, 30, 45, 59)) {
+            assertEquals(
+                "В 16:36:%02d без GTFS-RT статус должен оставаться < 1 мин".format(s),
+                DepartureStatus.Approaching,
+                DepartureStatusResolver.resolve(leg, sec(16, 36, s), liveDelaySec = null, matchedVehicle = null).status
+            )
+        }
+        // 16:37:00, 16:37:30 -> Уехал 1 мин назад
+        for (nowSec in listOf(sec(16, 37, 0), sec(16, 37, 30))) {
+            assertEquals(
+                DepartureStatus.Departed(1),
+                DepartureStatusResolver.resolve(leg, nowSec, liveDelaySec = null, matchedVehicle = null).status
+            )
+        }
+        // 16:38:00 -> Уехал 2 мин назад
+        assertEquals(
+            DepartureStatus.Departed(2),
+            DepartureStatusResolver.resolve(leg, sec(16, 38, 0), liveDelaySec = null, matchedVehicle = null).status
+        )
+
+        // С живым транспортом в 16:36:15: если ещё на остановке -> Approaching; если уже проехал -> сразу Departed(1)
+        val atStopVehicle = LiveVehicle(
+            vehicleId = "V_LIVE",
+            label = "5",
+            tripId = "WK_T1",
+            routeId = "5",
+            latitude = leg.boardingStop.latitude,
+            longitude = leg.boardingStop.longitude,
+            bearing = 0f,
+            timestampEpochSec = 1_700_000_000L,
+            currentStopId = leg.boardingStop.stopId
+        )
+        assertEquals(
+            DepartureStatus.Approaching,
+            DepartureStatusResolver.resolve(leg, sec(16, 36, 15), liveDelaySec = 0, matchedVehicle = atStopVehicle).status
+        )
+        val passedEarlyVehicle = atStopVehicle.copy(latitude = 52.3850, currentStopId = "S_NEXT")
+        assertEquals(
+            DepartureStatus.Departed(1),
+            DepartureStatusResolver.resolve(leg, sec(16, 36, 15), liveDelaySec = 0, matchedVehicle = passedEarlyVehicle).status
+        )
+    }
+
+    @Test
+    fun filterDepartedInNowMode_keepsDelayedAndApproachingJourneysBeyondStaticCutoff() {
+        val leg = sampleTransitLeg() // 10:00:00
+        val journey = pl.poznan.pyrtransit.domain.model.TransitJourney(
+            id = "j_1000",
+            legs = listOf(leg),
+            departureTimeSec = leg.startTimeSec,
+            arrivalTimeSec = leg.endTimeSec,
+            transferCount = 0,
+            ticketRecommendation = pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator.calculateForLegs(listOf(leg), false),
+            catchability = null
+        )
+        val nowSec = 10 * 3600 + 6 * 60 // 10:06 (6 мин после планового -> > 5 мин)
+
+        // Без RT-данных рейс 10:00 в 10:06 отсекается
+        assertTrue(
+            pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker.filterDepartedInNowMode(
+                journeys = listOf(journey),
+                nowSec = nowSec
+            ).isEmpty()
+        )
+
+        // С живой задержкой +8 мин (прогноз 10:08) рейс НЕ должен отсекаться
+        val withDelay = pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker.filterDepartedInNowMode(
+            journeys = listOf(journey),
+            nowSec = nowSec,
+            delayLookup = { _, _ -> 8 * 60 }
+        )
+        assertEquals(1, withDelay.size)
+
+        // С GPS-машиной, ещё не доехавшей до посадочной остановки (в пределах 7-мин Spatial Lock), рейс НЕ отсекается
+        val approachingVehicle = LiveVehicle(
+            vehicleId = "V1",
+            label = "5",
+            tripId = "WK_T1",
+            routeId = "5",
+            latitude = 52.3800,
+            longitude = 16.8780,
+            bearing = 0f,
+            timestampEpochSec = 1_700_000_000L,
+            currentStopId = null
+        )
+        val withSpatialLock = pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker.filterDepartedInNowMode(
+            journeys = listOf(journey),
+            nowSec = nowSec,
+            vehicles = listOf(approachingVehicle)
+        )
+        assertEquals(1, withSpatialLock.size)
+    }
+
+    @Test
     fun threeCriteriaPareto_preservesZeroWalkHubTransferDespiteTwoMinuteLaterArrival() {
         val stops = listOf(
             StopEntity("S_START", "ST", "Komorniki", 52.3400, 16.8100, "B", "1"),

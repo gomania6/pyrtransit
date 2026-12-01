@@ -28,8 +28,11 @@ object DepartureStatusResolver {
     /** Окно после прогнозного времени (7 минут), в течение которого GPS-позиция до остановки блокирует статус «Отъехал». */
     const val SPATIAL_LOCK_GRACE_SEC = 7 * 60
 
-    /** Погрешность GPS у посадочной остановки (35 м — в пределах 30–40 м). */
-    const val STOP_PROXIMITY_TOLERANCE_METERS = 35.0
+    /** Порог статичного расписания (59 с): в течение всей первой минуты отправления транспорт считается ещё на посадке (< 1 мин). */
+    const val STATIC_DEPARTURE_GRACE_SEC = 59
+
+    /** Погрешность GPS у посадочной остановки (55 м — покрывает погрешность GPS 30–50 м после остановки). */
+    const val STOP_PROXIMITY_TOLERANCE_METERS = 55.0
 
     /** Максимальное расстояние до посадочной остановки, в пределах которого считаем, что транспорт ещё подъезжает. */
     const val MAX_APPROACH_DISTANCE_METERS = 2_500.0
@@ -54,9 +57,10 @@ object DepartureStatusResolver {
 
     /**
      * Поиск живого транспорта для отображения на карте деталей поездки:
-     * 1. Строгое совпадение `trip_id` (без fallback по `route_short_name`).
-     * 2. Проверка согласованности направления (`bearing`) и последовательности остановок (`stop_sequence` / `stop_id`),
-     *    чтобы на карте не отображался вагон встречного направления или уже проехавший остановку посадки пользователя.
+     * 1. Строгое совпадение `trip_id` (с учётом префиксов `cur_`/`next_` и `idx:<tripIdx>`, без fallback по `route_short_name`).
+     * 2. Проверка согласованности направления (`bearing`) относительно ближайшего участка маршрута,
+     *    при этом транспорт продолжает отслеживаться на всём протяжении поездки — от подхода к посадке
+     *    до конечной остановки высадки (не пропадает после проезда посадочной или промежуточной остановки).
      */
     fun findVehicleForRouteMap(
         leg: JourneyLeg.TransitLeg,
@@ -69,25 +73,37 @@ object DepartureStatusResolver {
     }
 
     /**
-     * Проверяет, что вагон едет в попутном направлении и ещё не проехал остановку посадки пользователя.
+     * Проверяет, что вагон с совпавшим `trip_id` едет в попутном направлении вдоль маршрута.
+     * Проезд посадочной или промежуточной остановки НЕ сбрасывает привязку — маркер остаётся видимым
+     * до завершения поездки.
      */
     fun isVehicleConsistentWithLegForMap(
         leg: JourneyLeg.TransitLeg,
         vehicle: LiveVehicle
     ): Boolean {
-        // 1. Не показываем транспорт, который уже проехал остановку посадки пользователя
-        if (hasVehiclePassedBoardingStop(leg, vehicle)) {
-            return false
-        }
-        // 2. Проверка направления движения по азимуту (если передан валидный bearing)
+        // Проверка направления движения по азимуту ближайшего участка маршрута
+        // (только если передан валидный bearing > 0 и транспорт движется; пустой directionId не отбрасывается)
         val vBearing = vehicle.bearing
-        if (vBearing != null && vBearing > 0f && leg.stops.size >= 2) {
-            val nextStop = leg.stops[1]
+        val isMoving = vehicle.speedMps == null || vehicle.speedMps >= 1.0f
+        if (vBearing != null && vBearing > 0f && isMoving && leg.stops.size >= 2) {
+            var nearestSegIdx = 0
+            var bestDist = Double.MAX_VALUE
+            for (i in 0 until leg.stops.lastIndex) {
+                val midLat = (leg.stops[i].latitude + leg.stops[i + 1].latitude) * 0.5
+                val midLon = (leg.stops[i].longitude + leg.stops[i + 1].longitude) * 0.5
+                val d = GeoUtils.haversineMeters(vehicle.latitude, vehicle.longitude, midLat, midLon)
+                if (d < bestDist) {
+                    bestDist = d
+                    nearestSegIdx = i
+                }
+            }
+            val fromStop = leg.stops[nearestSegIdx]
+            val toStop = leg.stops[nearestSegIdx + 1]
             val legBearingDeg = computeBearingDegrees(
-                leg.boardingStop.latitude, leg.boardingStop.longitude,
-                nextStop.latitude, nextStop.longitude
+                fromStop.latitude, fromStop.longitude,
+                toStop.latitude, toStop.longitude
             )
-            if (angularDiffDegrees(vBearing.toDouble(), legBearingDeg) > 130.0) {
+            if (angularDiffDegrees(vBearing.toDouble(), legBearingDeg) > 135.0) {
                 return false
             }
         }
@@ -152,6 +168,48 @@ object DepartureStatusResolver {
         return if (diff > 180.0) 360.0 - diff else diff
     }
 
+    /**
+     * Расчёт статуса отправления по разнице времени `deltaSec = predictedDepartureSec - referenceNowSec`
+     * без учёта GPS-позиции (статичное расписание или истечение Spatial Lock):
+     * - `deltaSec > 0`: [DepartureStatus.Upcoming] (`deltaSec / 60` мин; `1..59` с -> `0` мин / `< 1 мин`);
+     * - `-59 <= deltaSec <= 0`: [DepartureStatus.Approaching] (`< 1 мин`, транспорт на посадке в течение всей первой минуты);
+     * - `deltaSec < -59`: [DepartureStatus.Departed] (`(-deltaSec / 60).coerceAtLeast(1)`, т.е. `-119..-60` -> `1` мин).
+     */
+    fun resolveStaticStatus(deltaSec: Int): DepartureStatus = when {
+        deltaSec > 0 -> DepartureStatus.Upcoming(minutesUntilDeparture = deltaSec / 60)
+        deltaSec >= -STATIC_DEPARTURE_GRACE_SEC -> DepartureStatus.Approaching
+        else -> DepartureStatus.Departed(minutesAgo = ((-deltaSec) / 60).coerceAtLeast(1))
+    }
+
+    fun estimateVehicleDelaySec(
+        leg: JourneyLeg.TransitLeg,
+        vehicle: LiveVehicle
+    ): Int? {
+        vehicle.inferredDelaySeconds?.let { return it }
+        val ts = vehicle.timestampEpochSec ?: return null
+        if (ts <= 0L || leg.stops.isEmpty()) return null
+        val matchedStop = when {
+            !vehicle.currentStopId.isNullOrBlank() ->
+                leg.stops.firstOrNull {
+                    it.stopId == vehicle.currentStopId ||
+                        RealtimeRepository.stripSchedulePrefixes(it.stopId) ==
+                        RealtimeRepository.stripSchedulePrefixes(vehicle.currentStopId)
+                }
+            else -> null
+        } ?: leg.stops.minByOrNull {
+            GeoUtils.haversineMeters(vehicle.latitude, vehicle.longitude, it.latitude, it.longitude)
+        } ?: return null
+        val localTime = java.time.Instant.ofEpochSecond(ts)
+            .atZone(java.time.ZoneId.of("Europe/Warsaw"))
+            .toLocalTime()
+        var vehicleSec = localTime.toSecondOfDay()
+        if (matchedStop.scheduledTimeSec >= 86_400 && vehicleSec < 18_000) {
+            vehicleSec += 86_400
+        }
+        val diff = vehicleSec - matchedStop.scheduledTimeSec
+        return if (diff in 0..(45 * 60)) diff else null
+    }
+
     fun resolve(
         firstLeg: JourneyLeg.TransitLeg,
         referenceNowSec: Int,
@@ -159,14 +217,19 @@ object DepartureStatusResolver {
         matchedVehicle: LiveVehicle?,
         isFutureDay: Boolean = false
     ): ResolvedDepartureInfo {
-        val effectiveDelay = if (isFutureDay) 0 else (liveDelaySec ?: firstLeg.delaySeconds)
+        val inferredFromVehicle = if (!isFutureDay && liveDelaySec == null && matchedVehicle != null) {
+            estimateVehicleDelaySec(firstLeg, matchedVehicle)
+        } else {
+            null
+        }
+        val effectiveDelay = if (isFutureDay) 0 else (liveDelaySec ?: inferredFromVehicle ?: firstLeg.delaySeconds)
         val scheduledDep = firstLeg.boardingStop.scheduledTimeSec
         val predictedDep = scheduledDep + effectiveDelay
         val hasRealtime = !isFutureDay && (liveDelaySec != null || matchedVehicle != null || firstLeg.delaySeconds != 0)
         val isDelayed = !isFutureDay && kotlin.math.abs(effectiveDelay) >= 60
 
         val deltaSec = predictedDep - referenceNowSec
-        if (deltaSec >= 0) {
+        if (deltaSec > 0) {
             return ResolvedDepartureInfo(
                 scheduledDepartureSec = scheduledDep,
                 liveDelaySec = effectiveDelay,
@@ -178,25 +241,29 @@ object DepartureStatusResolver {
         }
 
         val overdueSec = -deltaSec
-        if (!isFutureDay && matchedVehicle != null && overdueSec <= SPATIAL_LOCK_GRACE_SEC) {
-            if (!hasVehiclePassedBoardingStop(firstLeg, matchedVehicle)) {
-                return ResolvedDepartureInfo(
-                    scheduledDepartureSec = scheduledDep,
-                    liveDelaySec = effectiveDelay,
-                    predictedDepartureSec = predictedDep,
-                    status = DepartureStatus.Approaching,
-                    hasRealtimeSignal = true,
-                    isDelayed = isDelayed
-                )
+        if (!isFutureDay && matchedVehicle != null) {
+            val status = if (overdueSec <= SPATIAL_LOCK_GRACE_SEC &&
+                !hasVehiclePassedBoardingStop(firstLeg, matchedVehicle)
+            ) {
+                DepartureStatus.Approaching
+            } else {
+                DepartureStatus.Departed(minutesAgo = (overdueSec / 60).coerceAtLeast(1))
             }
+            return ResolvedDepartureInfo(
+                scheduledDepartureSec = scheduledDep,
+                liveDelaySec = effectiveDelay,
+                predictedDepartureSec = predictedDep,
+                status = status,
+                hasRealtimeSignal = true,
+                isDelayed = isDelayed
+            )
         }
 
-        val minsAgo = ((overdueSec + 30) / 60).coerceAtLeast(1)
         return ResolvedDepartureInfo(
             scheduledDepartureSec = scheduledDep,
             liveDelaySec = effectiveDelay,
             predictedDepartureSec = predictedDep,
-            status = DepartureStatus.Departed(minutesAgo = minsAgo),
+            status = resolveStaticStatus(deltaSec),
             hasRealtimeSignal = hasRealtime,
             isDelayed = isDelayed
         )
@@ -213,13 +280,17 @@ object DepartureStatusResolver {
     ): Boolean {
         val boarding = leg.boardingStop
 
-        // 1. Sequence / Stop ID Lock
+        // 1. Sequence / Stop ID Lock (с нормализацией префиксов cur_/next_/ska_/rail_)
         val curStopId = vehicle.currentStopId?.takeIf { it.isNotBlank() }
         if (curStopId != null) {
-            if (curStopId == boarding.stopId) {
+            val normCurStop = RealtimeRepository.stripSchedulePrefixes(curStopId)
+            val normBoardStop = RealtimeRepository.stripSchedulePrefixes(boarding.stopId)
+            if (curStopId == boarding.stopId || normCurStop == normBoardStop) {
                 return false
             }
-            val idxInLeg = leg.stops.indexOfFirst { it.stopId == curStopId }
+            val idxInLeg = leg.stops.indexOfFirst {
+                it.stopId == curStopId || RealtimeRepository.stripSchedulePrefixes(it.stopId) == normCurStop
+            }
             if (idxInLeg > 0) {
                 // Транспорт уже доехал до одной из последующих остановок нашего сегмента -> точно отъехал
                 return true
@@ -236,7 +307,8 @@ object DepartureStatusResolver {
             return false
         }
         if (distToBoard > MAX_APPROACH_DISTANCE_METERS) {
-            return true
+            // Транспорт ещё далеко на подходе к остановке посадки (и curStopId не среди следующих остановок сегмента)
+            return false
         }
 
         val nextStop = leg.stops.getOrNull(1) ?: return false

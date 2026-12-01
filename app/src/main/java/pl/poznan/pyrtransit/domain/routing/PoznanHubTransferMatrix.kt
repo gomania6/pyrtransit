@@ -90,6 +90,9 @@ object PoznanHubTransferMatrix {
         val toIsKaponiera = toNorm == "rondo kaponiera"
         if (fromIsKaponiera && toIsKaponiera) {
             if (fromStopId == toStopId && !isCrossModal) return null
+            if (fromRouteType != null && toRouteType != null && !isCrossModal && distanceMeters <= 75) {
+                return 120
+            }
             return if (isCrossModal || distanceMeters >= 110) 300 else 240
         }
         if ((fromIsKaponiera && toNorm in KAPONIERA_ADJACENT_SURFACES) ||
@@ -133,13 +136,21 @@ object PoznanHubTransferMatrix {
         }
 
         // 4. Rondo Śródka, Górczyn PKM / Poznań Górczyn, Głogowska/Hetmańska, Most Teatralny, Ogrody:
-        //    180–240 сек (3–4 мин)
+        //    Внутритерминальные автобусные стыковки на Górczyn PKM (соседние перроны 20–90 м): 60–75 сек.
+        //    Остальные стыковки на этих узлах: 180–240 сек (3–4 мин).
         if (isGorczynPair(fromNorm, toNorm)) {
             if (fromStopId == toStopId && !isCrossModal && fromIsRail == toIsRail) return null
-            return if (fromIsRail != toIsRail || distanceMeters >= 120) 240 else 180
+            if (fromIsRail == toIsRail && !fromIsRail && !isCrossModal && distanceMeters <= 90) {
+                return if (distanceMeters <= 50) 60 else 75
+            }
+            if (fromIsRail == toIsRail && distanceMeters <= 90) return 120
+            return if (fromIsRail != toIsRail || distanceMeters >= 140) 240 else 180
         }
         if (isMediumHubMatch(fromNorm, toNorm)) {
             if (fromStopId == toStopId && !isCrossModal) return null
+            if (fromNorm == "most teatralny" && toNorm == "most teatralny" && !isCrossModal && distanceMeters <= 90) {
+                return 120
+            }
             return if (distanceMeters >= 120 || (isCrossModal && distanceMeters >= 80)) 240 else 180
         }
 
@@ -184,7 +195,7 @@ object PoznanHubTransferMatrix {
             toRouteType = toRouteType
         )?.let { (it * RoutingConfig.HUB_TRANSFER_MULTIPLIER).roundToInt() }
         return if (hubMin != null) {
-            maxOf(rawWalk, (hubMin * RoutingConfig.HUB_TRANSFER_MULTIPLIER).roundToInt())
+            maxOf(rawWalk, hubMin)
         } else {
             rawWalk
         }

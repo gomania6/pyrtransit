@@ -426,7 +426,27 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { prefs ->
             val current = prefs[Keys.RECENT_PLACES_JSON]
                 ?.let { runCatching { json.decodeFromString<List<RecentPlace>>(it) }.getOrNull() }
-                .orEmpty()
+                ?: run {
+                    val legacy = prefs[Keys.RECENT_STOPS_JSON]
+                        ?.let { runCatching { json.decodeFromString<List<RecentStopEntry>>(it) }.getOrNull() }
+                        .orEmpty()
+                    val now = System.currentTimeMillis()
+                    legacy.mapIndexed { idx, s ->
+                        RecentPlace(
+                            id = "stop_${s.stopId}",
+                            type = RecentPlaceType.STOP,
+                            title = s.displayName,
+                            subtitle = s.zones.joinToString("/").ifEmpty { "A" },
+                            latitude = s.latitude,
+                            longitude = s.longitude,
+                            stopId = s.stopId,
+                            zones = s.zones,
+                            platformCount = s.platformCount,
+                            lastUsedTimestamp = now - idx * 60_000L,
+                            useCount = 1
+                        )
+                    }
+                }
             val updated = current.filterNot { it.id == id }
             prefs[Keys.RECENT_PLACES_JSON] = json.encodeToString(updated)
         }
@@ -543,16 +563,18 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setExcludeBuses(exclude: Boolean) {
         context.dataStore.edit { prefs ->
-            prefs[Keys.EXCLUDE_BUSES] = exclude
             val current = prefs[Keys.ENABLED_TRANSPORT_MODES]
                 ?.mapNotNull { TransportMode.fromKey(it) }
                 ?.toMutableSet()
                 ?: TransportMode.ALL.toMutableSet()
             if (exclude) {
-                if (current.size > 1) current.remove(TransportMode.BUS)
+                if (current.size > 1) {
+                    current.remove(TransportMode.BUS)
+                }
             } else {
                 current.add(TransportMode.BUS)
             }
+            prefs[Keys.EXCLUDE_BUSES] = TransportMode.BUS !in current
             prefs[Keys.ENABLED_TRANSPORT_MODES] = current.map { it.key }.toSet()
         }
     }
@@ -573,9 +595,11 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun removeExcludedLine(line: String) {
+        val clean = line.trim().uppercase()
+        if (clean.isEmpty()) return
         context.dataStore.edit { prefs ->
             val current = (prefs[Keys.EXCLUDED_LINES] ?: emptySet()).toMutableSet()
-            current.remove(line)
+            current.remove(clean)
             prefs[Keys.EXCLUDED_LINES] = current
         }
     }
@@ -596,9 +620,11 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun removePreferredLine(line: String) {
+        val clean = line.trim().uppercase()
+        if (clean.isEmpty()) return
         context.dataStore.edit { prefs ->
             val current = (prefs[Keys.PREFERRED_LINES] ?: emptySet()).toMutableSet()
-            current.remove(line)
+            current.remove(clean)
             prefs[Keys.PREFERRED_LINES] = current
         }
     }

@@ -93,6 +93,7 @@ class PedestrianRouter {
                 loadedGraph = parsed
                 loadedGraphLastModified = mod
                 routeCache.clear()
+                multiWalkCache.clear()
             }
             return loadedGraph
         }
@@ -121,7 +122,7 @@ class PedestrianRouter {
             )
         }
 
-        val key = cacheKey(fromLat, fromLon, toLat, toLon)
+        val key = cacheKey(fromLat, fromLon, toLat, toLon, isSameStopPlatformChange)
         routeCache[key]?.let { cached ->
             return PedestrianRoute(
                 points = cached.points,
@@ -252,13 +253,13 @@ class PedestrianRouter {
 
         val straight = GeoUtils.haversineMeters(fromLat, fromLon, toLat, toLon)
         if (straight <= OSRM_SKIP_SHORT_METERS) {
-            val key = cacheKey(fromLat, fromLon, toLat, toLon)
+            val key = cacheKey(fromLat, fromLon, toLat, toLon, isSameStopPlatformChange)
             putCache(key, CachedRawWalk(fast.points, fast.distanceMeters, isFromRoadGraph = false))
             return fast
         }
 
         return withContext(Dispatchers.IO) {
-            val key = cacheKey(fromLat, fromLon, toLat, toLon)
+            val key = cacheKey(fromLat, fromLon, toLat, toLon, isSameStopPlatformChange)
             routeCache[key]?.let { cached ->
                 return@withContext PedestrianRoute(
                     points = cached.points,
@@ -274,26 +275,28 @@ class PedestrianRouter {
                 osrm.points.size >= 2 &&
                 osrmDist <= (straight * 2.5 + 180.0)
 
-            val entry = if (validOsrm) {
-                CachedRawWalk(
+            if (validOsrm) {
+                val entry = CachedRawWalk(
                     points = osrm.points,
                     distanceMeters = osrmDist!!.coerceAtLeast(1),
                     isFromRoadGraph = true
                 )
+                putCache(key, entry)
+                PedestrianRoute(
+                    points = entry.points,
+                    distanceMeters = entry.distanceMeters,
+                    durationSeconds = walkingTimeSeconds(entry.distanceMeters, walkingSpeedMps),
+                    isFromRoadGraph = true
+                )
             } else {
-                CachedRawWalk(
+                // Не кэшируем временный сбой OSRM навсегда, чтобы при появлении сети маршрут мог построиться
+                PedestrianRoute(
                     points = fast.points,
                     distanceMeters = fast.distanceMeters,
+                    durationSeconds = walkingTimeSeconds(fast.distanceMeters, walkingSpeedMps),
                     isFromRoadGraph = false
                 )
             }
-            putCache(key, entry)
-            PedestrianRoute(
-                points = entry.points,
-                distanceMeters = entry.distanceMeters,
-                durationSeconds = walkingTimeSeconds(entry.distanceMeters, walkingSpeedMps),
-                isFromRoadGraph = entry.isFromRoadGraph
-            )
         }
     }
 
@@ -323,8 +326,13 @@ class PedestrianRouter {
         routeCache[key] = entry
     }
 
-    private fun cacheKey(lat1: Double, lon1: Double, lat2: Double, lon2: Double): String =
-        String.format(Locale.US, "%.5f,%.5f->%.5f,%.5f", lat1, lon1, lat2, lon2)
+    private fun cacheKey(
+        lat1: Double,
+        lon1: Double,
+        lat2: Double,
+        lon2: Double,
+        isSameStopPlatformChange: Boolean = false
+    ): String = String.format(Locale.US, "%.5f,%.5f->%.5f,%.5f|%d", lat1, lon1, lat2, lon2, if (isSameStopPlatformChange) 1 else 0)
 
     companion object {
         /** ~4.14 км/ч = 69 м/мин = 1.15 м/с ([RoutingConfig.WALK_SPEED_MPS]) */

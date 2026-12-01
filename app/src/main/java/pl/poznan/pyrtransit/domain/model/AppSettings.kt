@@ -126,7 +126,7 @@ data class TripSettings(
     val preferredLines: Set<String> = emptySet(),
     val excludedZones: Set<String> = emptySet(),
     val lowFloorOnly: Boolean = false,
-    val minTransferMinutes: Int = 3,
+    val minTransferMinutes: Int = pl.poznan.pyrtransit.config.RoutingConfig.MIN_TRANSFER_BUFFER_SEC / 60,
     val allowRiskyTransfers: Boolean = false,
     val isUlgowyTicket: Boolean = false,
     val walkingPace: WalkingPace = WalkingPace.NORMAL,

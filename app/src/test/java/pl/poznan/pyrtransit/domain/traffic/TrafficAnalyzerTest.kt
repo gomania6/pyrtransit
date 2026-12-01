@@ -10,7 +10,10 @@ import pl.poznan.pyrtransit.data.realtime.StopTimeDelayEntry
 import pl.poznan.pyrtransit.data.realtime.TripRealtimeUpdate
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.LegStop
+import pl.poznan.pyrtransit.domain.model.TransitJourney
+import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import java.time.LocalDate
+import java.time.ZonedDateTime
 
 class TrafficAnalyzerTest {
 
@@ -162,5 +165,192 @@ class TrafficAnalyzerTest {
         assertTrue(JourneyTrafficEvaluator.isHighRiskTrafficTransfer(warning, transferWaitMinutes = 5))
         assertFalse(JourneyTrafficEvaluator.isHighRiskTrafficTransfer(warning, transferWaitMinutes = 6))
         assertFalse(JourneyTrafficEvaluator.isHighRiskTrafficTransfer(null, transferWaitMinutes = 3))
+    }
+
+    private fun buildJourney(
+        leg: JourneyLeg.TransitLeg,
+        dayOffset: Int = 0,
+        departureDate: LocalDate
+    ): TransitJourney {
+        val shift = dayOffset * 86_400
+        val shiftedLeg = if (shift == 0) {
+            leg
+        } else {
+            leg.copy(
+                startTimeSec = leg.startTimeSec + shift,
+                endTimeSec = leg.endTimeSec + shift,
+                stops = leg.stops.map {
+                    it.copy(
+                        scheduledTimeSec = it.scheduledTimeSec + shift,
+                        effectiveTimeSec = it.effectiveTimeSec + shift
+                    )
+                }
+            )
+        }
+        return TransitJourney(
+            id = if (dayOffset > 0) "d${dayOffset}_j1" else "j1",
+            legs = listOf(shiftedLeg),
+            departureTimeSec = shiftedLeg.startTimeSec,
+            arrivalTimeSec = shiftedLeg.endTimeSec,
+            transferCount = 0,
+            ticketRecommendation = ZtmTicketCalculator.calculateForLegs(listOf(shiftedLeg), isUlgowy = false),
+            catchability = null,
+            departureDate = departureDate
+        )
+    }
+
+    @Test
+    fun evaluateJourney_todayRushHour_prefersLiveOverRushHourProfile() {
+        val thursday = LocalDate.of(2026, 12, 3) // Четверг
+        val leg = busLeg(shortName = "703", depH = 7, depM = 30, arrH = 7, arrM = 48)
+        val journey = buildJourney(leg, dayOffset = 0, departureDate = thursday)
+
+        val liveSnapshot = CorridorTrafficAnalyzer.buildSnapshot(
+            listOf(
+                TripRealtimeUpdate(
+                    tripId = "T_701",
+                    routeId = "701",
+                    tripDelaySeconds = 540,
+                    stopUpdates = listOf(StopTimeDelayEntry("KOMC01", 1, 540))
+                )
+            )
+        )
+
+        val liveWarn = JourneyTrafficEvaluator.evaluateJourney(
+            journey = journey,
+            todayDate = thursday,
+            corridorSnapshot = liveSnapshot,
+            rushHourEnabled = true
+        )
+        assertNotNull(liveWarn)
+        assertEquals(TrafficWarningSource.RUSH_HOUR_PROFILE, liveWarn!!.source)
+
+        // Без живых данных сегодня в час пик срабатывает профиль часа пик
+        val profileWarn = JourneyTrafficEvaluator.evaluateJourney(
+            journey = journey,
+            todayDate = thursday,
+            corridorSnapshot = CorridorTrafficSnapshot(),
+            rushHourEnabled = true
+        )
+        assertNotNull(profileWarn)
+        assertEquals(TrafficWarningSource.RUSH_HOUR_PROFILE, profileWarn!!.source)
+    }
+
+    @Test
+    fun evaluateJourney_tomorrowWeekdayRushHour_doesNotDoubleShiftDateAndIgnoresTodayLiveData() {
+        val thursdayToday = LocalDate.of(2026, 12, 3) // Четверг
+        val fridayTomorrow = LocalDate.of(2026, 12, 4) // Пятница (если бы был двойной сдвиг +1+1, стала бы Суббота!)
+
+        val morningLeg = busLeg(shortName = "703", depH = 7, depM = 45, arrH = 8, arrM = 5)
+        val tomorrowMorningJourney = buildJourney(morningLeg, dayOffset = 1, departureDate = fridayTomorrow)
+
+        // Даже если сегодня в GTFS-RT огромная живая пробка, на завтра должен использоваться RushHourTrafficProfile
+        val todayLiveSnapshot = CorridorTrafficAnalyzer.buildSnapshot(
+            listOf(
+                TripRealtimeUpdate(
+                    tripId = "T_701",
+                    routeId = "701",
+                    tripDelaySeconds = 900,
+                    stopUpdates = listOf(StopTimeDelayEntry("KOMC01", 1, 900))
+                )
+            )
+        )
+
+        val warn = JourneyTrafficEvaluator.evaluateJourney(
+            journey = tomorrowMorningJourney,
+            todayDate = thursdayToday,
+            corridorSnapshot = todayLiveSnapshot,
+            rushHourEnabled = true
+        )
+        assertNotNull("Пятница 07:45 (завтра от четверга) должна давать прогноз пробок", warn)
+        assertEquals(TrafficWarningSource.RUSH_HOUR_PROFILE, warn!!.source)
+        assertFalse(warn.isEveningRush)
+
+        // Вечерний час пик на завтра (16:15) должен помечать isEveningRush = true
+        val eveningLeg = busLeg(
+            shortName = "182",
+            depH = 16,
+            depM = 15,
+            arrH = 16,
+            arrM = 32,
+            stops = listOf(
+                Triple("PRZY01", "Przybyszewskiego", "A"),
+                Triple("BUKO01", "Bukowska", "A")
+            )
+        )
+        val tomorrowEveningJourney = buildJourney(eveningLeg, dayOffset = 1, departureDate = fridayTomorrow)
+        val eveningWarn = JourneyTrafficEvaluator.evaluateJourney(
+            journey = tomorrowEveningJourney,
+            todayDate = thursdayToday,
+            corridorSnapshot = todayLiveSnapshot,
+            rushHourEnabled = true
+        )
+        assertNotNull(eveningWarn)
+        assertEquals(TrafficWarningSource.RUSH_HOUR_PROFILE, eveningWarn!!.source)
+        assertTrue(eveningWarn.isEveningRush)
+    }
+
+    @Test
+    fun evaluateJourney_tomorrowWeekend_neverTriggersRushHourEvenWithDayOffsetShift() {
+        val saturdayToday = LocalDate.of(2026, 12, 5) // Суббота
+        val sundayTomorrow = LocalDate.of(2026, 12, 6) // Воскресенье (при двойном сдвиге стала бы Понедельником!)
+
+        val leg = busLeg(shortName = "703", depH = 8, depM = 0, arrH = 8, arrM = 20)
+        val tomorrowSundayJourney = buildJourney(leg, dayOffset = 1, departureDate = sundayTomorrow)
+
+        val warn = JourneyTrafficEvaluator.evaluateJourney(
+            journey = tomorrowSundayJourney,
+            todayDate = saturdayToday,
+            corridorSnapshot = CorridorTrafficSnapshot(),
+            rushHourEnabled = true
+        )
+        assertNull("Завтрашнее воскресенье не должно показывать плашку пробок", warn)
+    }
+
+    @Test
+    fun evaluateJourney_nightTimeAndDelayedTrams_doNotTriggerTrafficWarning() {
+        val monday = LocalDate.of(2026, 12, 7)
+
+        // Ночной рейс в 01:30 и ночная линия 214
+        val lateNightLeg = busLeg(shortName = "214", depH = 1, depM = 30, arrH = 1, arrM = 50)
+        val lateNightJourney = buildJourney(lateNightLeg, dayOffset = 0, departureDate = monday)
+        assertNull(
+            JourneyTrafficEvaluator.evaluateJourney(
+                journey = lateNightJourney,
+                todayDate = monday,
+                corridorSnapshot = CorridorTrafficSnapshot(),
+                rushHourEnabled = true
+            )
+        )
+
+        val midnightBus = busLeg(shortName = "703", depH = 23, depM = 40, arrH = 23, arrM = 58)
+        val midnightJourney = buildJourney(midnightBus, dayOffset = 1, departureDate = monday.plusDays(1))
+        assertNull(
+            JourneyTrafficEvaluator.evaluateJourney(
+                journey = midnightJourney,
+                todayDate = monday,
+                corridorSnapshot = CorridorTrafficSnapshot(),
+                rushHourEnabled = true
+            )
+        )
+
+        // Задержанный трамвай на выделенных путях не должен получать плашку дорожной пробки
+        val delayedTram = busLeg(shortName = "14", isTram = true, depH = 7, depM = 45, arrH = 8, arrM = 0)
+            .copy(delaySeconds = 420)
+        val tramJourney = buildJourney(delayedTram, dayOffset = 0, departureDate = monday)
+        assertNull(
+            "Задержанный трамвай не должен помечаться дорожной пробкой",
+            JourneyTrafficEvaluator.evaluateJourney(
+                journey = tramJourney,
+                todayDate = monday,
+                corridorSnapshot = CorridorTrafficSnapshot(),
+                rushHourEnabled = true,
+                liveDelayLookup = { 420 }
+            )
+        )
+
+        // Проверка корректной конвертации epochSec в локальную дату Europe/Warsaw (23:30 UTC -> следующий день 00:30 CET)
+        val lateUtc = ZonedDateTime.parse("2026-12-03T23:30:00Z").toEpochSecond()
+        assertEquals(LocalDate.of(2026, 12, 4), JourneyTrafficEvaluator.resolveWarsawDate(lateUtc))
     }
 }

@@ -212,6 +212,7 @@ class MainActivity : ComponentActivity() {
                         .collectAsStateWithLifecycle(initialValue = null)
                     val loadedGraph by transitGraphRepository.graph.collectAsStateWithLifecycle()
                     var warmupTimedOut by remember { mutableStateOf(false) }
+                    var hasEnteredApp by remember { mutableStateOf(false) }
 
                     LaunchedEffect(onboardingDone) {
                         if (onboardingDone == true && loadedGraph == null) {
@@ -222,12 +223,20 @@ class MainActivity : ComponentActivity() {
 
                     RequestLocationPermissionOnce()
 
-                    val readyToShowApp = onboardingDone == false ||
+                    val readyToShowApp = hasEnteredApp ||
+                        onboardingDone == false ||
                         (onboardingDone == true && (loadedGraph != null || warmupTimedOut))
 
+                    if (readyToShowApp && !hasEnteredApp) {
+                        hasEnteredApp = true
+                    }
+
                     if (readyToShowApp) {
+                        val initialDestination = remember {
+                            if (onboardingDone == true) Routes.HOME else Routes.ONBOARDING
+                        }
                         OffDojadeNavGraph(
-                            startDestination = if (onboardingDone == true) Routes.HOME else Routes.ONBOARDING
+                            startDestination = initialDestination
                         )
                     } else {
                         Box(

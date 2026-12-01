@@ -34,6 +34,7 @@ import org.koin.android.ext.android.inject
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.location.LocationProvider
+import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
@@ -107,7 +108,6 @@ class TripTrackingService : Service() {
         }
 
         TripNotificationManager.ensureChannels(this)
-        OffDojadeNotifications.ensureChannels(this)
 
         val journey = transitGraphRepository.selectedJourney.value
         if (journey == null) {
@@ -116,6 +116,7 @@ class TripTrackingService : Service() {
             return START_NOT_STICKY
         }
 
+        latestDeviceLocation = null
         alertedLegIndices.clear()
         _trackedJourneyId.value = journey.id
 
@@ -247,6 +248,7 @@ class TripTrackingService : Service() {
             runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
             currentGpsMode = GpsPollingMode.NONE
         }
+        latestDeviceLocation = null
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -271,7 +273,12 @@ class TripTrackingService : Service() {
 
     private fun alignedNowSec(journey: TransitJourney): Int {
         val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
-        if (!journey.isFutureDay && journey.arrivalTimeSec >= 86_400 && nowSec < 6 * 3600) {
+        if (journey.isFutureDay) {
+            // Если поездка на будущий день в локальных секундах (< 24:00), сдвигаем текущее время на -24ч,
+            // чтобы не считать будущую поездку уже завершённой.
+            return if (journey.departureTimeSec < 86_400) nowSec - 86_400 else nowSec
+        }
+        if (journey.arrivalTimeSec >= 86_400 && nowSec < 6 * 3600) {
             return nowSec + 86_400
         }
         return nowSec
@@ -357,7 +364,10 @@ class TripTrackingService : Service() {
 
         val activeVehicles = if (journey.isFutureDay) emptyList() else vehicles
         val alertStopsThreshold = currentNotificationSettings.alertStopsBefore.coerceIn(1, 2)
-        val devLoc = latestDeviceLocation
+        val devLoc = latestDeviceLocation?.takeIf { loc ->
+            val ageMs = System.currentTimeMillis() - loc.time
+            ageMs in 0..120_000L
+        }
 
         for ((idx, leg) in transitLegs.withIndex()) {
             val boardDelay = if (journey.isFutureDay) {
@@ -375,10 +385,10 @@ class TripTrackingService : Service() {
             val nextLeg = transitLegs.getOrNull(idx + 1)
             val delayTag = if (boardDelay >= 60) " (+${boardDelay / 60} мин)" else ""
 
-            val matchedVehicle = activeVehicles.firstOrNull { v ->
-                v.tripId == leg.tripId ||
-                    (leg.tripId.contains('_') && v.tripId?.substringAfter('_', "") == leg.tripId.substringAfter('_', ""))
-            }
+            val matchedVehicle = DepartureStatusResolver.findVehicleForLeg(leg, activeVehicles)
+                ?: activeVehicles.firstOrNull { v ->
+                    leg.tripId.contains('_') && v.tripId?.substringAfter('_', "") == leg.tripId.substringAfter('_', "")
+                }
 
             // Расстояние до целевой остановки высадки (сначала по GPS телефона, иначе по GPS транспорта)
             val distToTargetMeters: Double? = when {

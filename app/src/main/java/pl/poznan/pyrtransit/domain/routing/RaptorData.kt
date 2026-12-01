@@ -287,8 +287,14 @@ class RaptorData(
         if (tripDelays.isEmpty()) return null
         val arr = IntArray(tripCount)
         for ((id, delay) in tripDelays) {
-            val idx = tripIdToIndex[id] ?: continue
-            arr[idx] = delay
+            val idx = tripIdToIndex[id]
+            if (idx != null) {
+                arr[idx] = delay
+            }
+            val prevIdx = tripIdToIndex["${TransitGraphBuilder.OVERNIGHT_TRIP_PREFIX}$id"]
+            if (prevIdx != null) {
+                arr[prevIdx] = delay
+            }
         }
         return arr
     }

@@ -653,11 +653,7 @@ class TransitGraphRepository(
      */
     suspend fun searchStopGroups(query: String, limit: Int = 25): List<StopGroup> =
         withContext(Dispatchers.Default) {
-            val allGroups = cachedStopGroups?.takeIf { it.isNotEmpty() } ?: withContext(Dispatchers.IO) {
-                groupStopsByName(dao.getAllStops()).also { loaded ->
-                    if (loaded.isNotEmpty()) cachedStopGroups = loaded
-                }
-            }
+            val allGroups = getAllStopGroups()
             val trimmed = query.trim()
             if (trimmed.isEmpty()) {
                 return@withContext allGroups
@@ -715,7 +711,8 @@ class TransitGraphRepository(
             dirId: Int,
             dirTrips: List<pl.poznan.pyrtransit.data.local.entity.TripEntity>,
             stByTrip: Map<String, List<StopTimeEntity>>,
-            stopById: Map<String, StopEntity>
+            stopById: Map<String, StopEntity>,
+            shapeLoader: ((String) -> List<ShapePointEntity>)? = null
         ): StaticDirectionTimetable? {
             if (dirTrips.isEmpty()) return null
 
@@ -879,10 +876,25 @@ class TransitGraphRepository(
             }
             if (stopTimetables.isEmpty()) return null
 
+            val fullestWithShape = validTripPairs
+                .filter { it.first.shapeId.isNotBlank() }
+                .maxByOrNull { it.second.size }
+            val fullestOverall = validTripPairs.maxByOrNull { it.second.size }
+            val refPair = fullestWithShape ?: fullestOverall
+            val shapePts = fullestWithShape?.first?.shapeId?.let { sid ->
+                shapeLoader?.invoke(sid)?.map { it.lat to it.lon }
+            }?.takeIf { it.size >= 2 }.orEmpty()
+            val refStopCoords = refPair?.second?.mapNotNull { st ->
+                val stop = stopById[st.stopId] ?: return@mapNotNull null
+                if (stop.stopLat == 0.0 && stop.stopLon == 0.0) null else (stop.stopLat to stop.stopLon)
+            }.orEmpty()
+
             return StaticDirectionTimetable(
                 directionId = dirId,
                 headsign = mainHeadsign,
-                stops = stopTimetables
+                stops = stopTimetables,
+                routeShapePoints = shapePts,
+                referenceStopPoints = refStopCoords
             )
         }
 
@@ -1384,12 +1396,32 @@ class TransitGraphRepository(
                     .map { it.key to it.value }
             }
 
+        val neededShapeIds = groupedDirections.mapNotNull { (_, dirTrips) ->
+            dirTrips
+                .filter { it.shapeId.isNotBlank() }
+                .maxByOrNull { stByTrip[it.tripId]?.size ?: 0 }
+                ?.shapeId
+        }.distinct()
+        val shapePointsByShapeId = HashMap<String, List<ShapePointEntity>>(neededShapeIds.size)
+        for (sid in neededShapeIds) {
+            val uiDb = uiMetaDatabase
+            val pts = if (uiDb != null && uiDb.isAvailable()) {
+                uiDb.getShapePoints(sid).ifEmpty { dao.getShapePoints(sid) }
+            } else {
+                dao.getShapePoints(sid)
+            }
+            if (pts.isNotEmpty()) {
+                shapePointsByShapeId[sid] = pts
+            }
+        }
+
         groupedDirections.mapNotNull { (dirId, dirTrips) ->
             buildDirectionTimetable(
                 dirId = dirId,
                 dirTrips = dirTrips,
                 stByTrip = stByTrip,
-                stopById = stopById
+                stopById = stopById,
+                shapeLoader = { sid -> shapePointsByShapeId[sid].orEmpty() }
             )
         }
     }
@@ -1451,18 +1483,36 @@ class TransitGraphRepository(
                 }
             }
 
-            // Собираем объединённый список остановок направления (основная трасса + вариантные заезды)
+            // Собираем объединённый список остановок направления (основная трасса + вариантные заезды топологически)
             val orderedStopIndices = ArrayList<Int>(mainStopIds)
             val optionalStopIndices = HashSet<Int>()
             for (pt in group) {
                 if (pt.patternIdx == mainPattern.patternIdx) continue
                 val pCount = store.patternStopCount(pt.patternIdx)
+                var lastAnchorIdx = -1
                 for (pos in 0 until pCount) {
                     val sIdx = store.patternStopAt(pt.patternIdx, pos)
-                    if (sIdx !in mainStopSet && sIdx !in orderedStopIndices) {
-                        orderedStopIndices.add(sIdx)
-                        optionalStopIndices.add(sIdx)
+                    val existingIdx = orderedStopIndices.indexOf(sIdx)
+                    if (existingIdx >= 0) {
+                        lastAnchorIdx = existingIdx
+                        continue
                     }
+                    val insertPos = if (lastAnchorIdx >= 0) {
+                        (lastAnchorIdx + 1).coerceAtMost(orderedStopIndices.size)
+                    } else {
+                        var nextAnchorIdx = -1
+                        for (j in (pos + 1) until pCount) {
+                            val cand = orderedStopIndices.indexOf(store.patternStopAt(pt.patternIdx, j))
+                            if (cand >= 0) {
+                                nextAnchorIdx = cand
+                                break
+                            }
+                        }
+                        if (nextAnchorIdx >= 0) nextAnchorIdx else orderedStopIndices.size
+                    }
+                    orderedStopIndices.add(insertPos, sIdx)
+                    optionalStopIndices.add(sIdx)
+                    lastAnchorIdx = insertPos
                 }
             }
 
@@ -1502,16 +1552,19 @@ class TransitGraphRepository(
                 )
             }
 
+            val mainLastStopIdx = mainStopIds.lastOrNull()
             val stopTimetables = orderedStopIndices.mapIndexed { idx, sIdx ->
                 val st = cache.stops[sIdx]
-                val deps = (stopEntriesMap[sIdx] ?: emptyList()).sortedBy { it.departureTimeSec }
+                val deps = (stopEntriesMap[sIdx] ?: emptyList())
+                    .distinctBy { it.departureTimeSec }
+                    .sortedBy { it.departureTimeSec }
                 val usedCodes = deps.mapNotNull { it.variantCode }.toHashSet()
                 StaticStopTimetable(
                     stopId = st.stopId,
                     stopName = st.stopName,
                     zoneId = st.zoneId,
                     platformCode = st.platformCode,
-                    isTerminal = idx == orderedStopIndices.lastIndex && sIdx !in optionalStopIndices,
+                    isTerminal = (sIdx == mainLastStopIdx || idx == orderedStopIndices.lastIndex) && deps.isEmpty(),
                     departures = deps,
                     latitude = st.stopLat,
                     longitude = st.stopLon,
@@ -1520,10 +1573,32 @@ class TransitGraphRepository(
                 )
             }
 
+            // Выбираем эталонный активный рейс направления: с наибольшим числом остановок (без склейки веток)
+            val patternsWithMeta = group.map { pt ->
+                val sCount = store.patternStopCount(pt.patternIdx)
+                val sId = cache.routeUiByIdx.getOrNull(store.patternRouteUiIdx(pt.patternIdx))?.shapeId?.trim().orEmpty()
+                Triple(pt, sCount, sId)
+            }
+            val fullestWithShape = patternsWithMeta
+                .filter { it.third.isNotEmpty() }
+                .maxWithOrNull(compareBy<Triple<PatternTrips, Int, String>> { it.second }.thenBy { it.first.trips.size })
+            val fullestOverall = patternsWithMeta
+                .maxWithOrNull(compareBy<Triple<PatternTrips, Int, String>> { it.second }.thenBy { it.first.trips.size })!!
+            val shapePts = fullestWithShape?.let { (_, _, sid) ->
+                uiMetaDatabase?.getShapePoints(sid)?.map { it.lat to it.lon }
+            }?.takeIf { it.size >= 2 }.orEmpty()
+            val refPattern = fullestWithShape?.first ?: fullestOverall.first
+            val refStopCoords = List(store.patternStopCount(refPattern.patternIdx)) { pos ->
+                val st = cache.stops[store.patternStopAt(refPattern.patternIdx, pos)]
+                st.stopLat to st.stopLon
+            }.filter { it.first != 0.0 && it.second != 0.0 }
+
             StaticDirectionTimetable(
                 directionId = dirIdx,
                 headsign = mainPattern.headsign,
-                stops = stopTimetables
+                stops = stopTimetables,
+                routeShapePoints = shapePts,
+                referenceStopPoints = refStopCoords
             )
         }
     }
@@ -1856,7 +1931,9 @@ data class StaticStopTimetable(
 data class StaticDirectionTimetable(
     val directionId: Int,
     val headsign: String,
-    val stops: List<StaticStopTimetable>
+    val stops: List<StaticStopTimetable>,
+    val routeShapePoints: List<Pair<Double, Double>> = emptyList(),
+    val referenceStopPoints: List<Pair<Double, Double>> = emptyList()
 )
 
 data class LocalScheduleStatus(

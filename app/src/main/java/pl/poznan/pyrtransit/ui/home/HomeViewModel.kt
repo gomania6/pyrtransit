@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.ui.home
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -12,6 +13,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.local.QuickDestination
 import pl.poznan.pyrtransit.data.local.QuickDestinationSlot
@@ -174,7 +176,7 @@ class HomeViewModel(
                 _uiState.update {
                     it.copy(
                         graphReady = ready,
-                        scheduleCheckCompleted = true
+                        scheduleCheckCompleted = it.scheduleCheckCompleted || ready
                     )
                 }
             }
@@ -273,9 +275,12 @@ class HomeViewModel(
     }
 
     fun dismissSuggestions() {
+        searchJob?.cancel()
+        addressSearchJob?.cancel()
         _uiState.update {
             it.copy(
                 activeField = null,
+                isSearchingAddresses = false,
                 matchedFrequentPlaces = emptyList(),
                 searchResults = emptyList(),
                 addressResults = emptyList()
@@ -1041,19 +1046,21 @@ class HomeViewModel(
         return null
     }
 
-    private fun recomputeNearbyBoards() {
+    private suspend fun recomputeNearbyBoards() {
         val graph = transitGraphRepository.graph.value ?: return
         val loc = _uiState.value.userLocation ?: return
         val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
-        val boards = raptorEngine.findNearbyStopBoards(
-            data = graph,
-            userLat = loc.latitude,
-            userLon = loc.longitude,
-            currentTimeSec = nowSec,
-            tripDelays = realtimeRepository.tripDelaysSec,
-            maxStops = 3,
-            departuresPerStop = 4
-        )
+        val boards = withContext(Dispatchers.Default) {
+            raptorEngine.findNearbyStopBoards(
+                data = graph,
+                userLat = loc.latitude,
+                userLon = loc.longitude,
+                currentTimeSec = nowSec,
+                tripDelays = realtimeRepository.tripDelaysSec,
+                maxStops = 3,
+                departuresPerStop = 4
+            )
+        }
         _uiState.update { it.copy(nearbyBoards = boards) }
     }
 }

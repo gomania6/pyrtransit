@@ -53,11 +53,11 @@ class ZtmAlertsRepository(
     @Volatile
     private var lastFetchEpochMs: Long = 0L
 
-    @Volatile
-    private var cachedEtag: String? = null
+    private val cachedEtagByUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val cachedLastModifiedByUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     @Volatile
-    private var cachedLastModified: String? = null
+    private var lastGtfsFeedHadAlerts: Boolean = false
 
     init {
         loadFromDiskCache()
@@ -68,17 +68,23 @@ class ZtmAlertsRepository(
         if (!force && lastFetchEpochMs > 0L && (nowMs - lastFetchEpochMs) < MIN_REFRESH_INTERVAL_MS) {
             return@withContext
         }
-        lastFetchEpochMs = nowMs
 
         // 1. Пробуем GTFS-RT ServiceAlerts (если ZTM публикует активные Alert-сущности)
         val gtfsAlerts = runCatching {
             when (val res = gtfsRtClient.fetchServiceAlertsConditional()) {
-                is GtfsRtFetchResult.Updated -> parseGtfsRtAlerts(res.feed, nowMs / 1000L)
-                GtfsRtFetchResult.NotModified -> _alerts.value
+                is GtfsRtFetchResult.Updated -> {
+                    val parsed = parseGtfsRtAlerts(res.feed, nowMs / 1000L)
+                    lastGtfsFeedHadAlerts = parsed.isNotEmpty()
+                    parsed
+                }
+                GtfsRtFetchResult.NotModified -> {
+                    if (lastGtfsFeedHadAlerts) _alerts.value else emptyList()
+                }
             }
         }.getOrNull()
 
         if (!gtfsAlerts.isNullOrEmpty()) {
+            lastFetchEpochMs = nowMs
             publishAndCache(gtfsAlerts)
             return@withContext
         }
@@ -87,6 +93,7 @@ class ZtmAlertsRepository(
         val rssAlerts = runCatching { fetchAndParseWebAlerts(AppConfig.ZTM_KOMUNIKATY_RSS_URL, isRss = true) }
             .getOrNull()
         if (!rssAlerts.isNullOrEmpty()) {
+            lastFetchEpochMs = nowMs
             publishAndCache(rssAlerts)
             return@withContext
         }
@@ -94,7 +101,11 @@ class ZtmAlertsRepository(
         val htmlAlerts = runCatching { fetchAndParseWebAlerts(AppConfig.ZTM_KOMUNIKATY_HTML_URL, isRss = false) }
             .getOrNull()
         if (!htmlAlerts.isNullOrEmpty()) {
+            lastFetchEpochMs = nowMs
             publishAndCache(htmlAlerts)
+        } else if (gtfsAlerts != null || rssAlerts != null || htmlAlerts != null) {
+            // Запрос к сети прошёл успешно, просто объявлений сейчас нет
+            lastFetchEpochMs = nowMs
         }
     }
 
@@ -124,15 +135,15 @@ class ZtmAlertsRepository(
             .header("Accept-Encoding", "gzip")
             .header("User-Agent", "PyrTransit-Poznan/1.0 (Android)")
 
-        cachedEtag?.let { reqBuilder.header("If-None-Match", it) }
-        cachedLastModified?.let { reqBuilder.header("If-Modified-Since", it) }
+        cachedEtagByUrl[url]?.let { reqBuilder.header("If-None-Match", it) }
+        cachedLastModifiedByUrl[url]?.let { reqBuilder.header("If-Modified-Since", it) }
 
         okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
             if (resp.code == 304) return _alerts.value
             if (!resp.isSuccessful) return emptyList()
 
-            resp.header("ETag")?.takeIf { it.isNotBlank() }?.let { cachedEtag = it }
-            resp.header("Last-Modified")?.takeIf { it.isNotBlank() }?.let { cachedLastModified = it }
+            resp.header("ETag")?.takeIf { it.isNotBlank() }?.let { cachedEtagByUrl[url] = it }
+            resp.header("Last-Modified")?.takeIf { it.isNotBlank() }?.let { cachedLastModifiedByUrl[url] = it }
 
             val body = resp.body ?: return emptyList()
             val isGzip = resp.header("Content-Encoding").equals("gzip", ignoreCase = true)
@@ -206,7 +217,12 @@ class ZtmAlertsRepository(
                     ?.let(::normalizeAlertUrl)
                 if (title.isBlank() && desc.isBlank()) continue
                 val entityLines = alert.informed_entity
-                    .mapNotNull { it.route_id?.trim()?.takeIf { r -> r.isNotEmpty() } }
+                    .mapNotNull {
+                        it.route_id?.trim()
+                            ?.removePrefix("cur_")
+                            ?.removePrefix("next_")
+                            ?.takeIf { r -> r.isNotEmpty() }
+                    }
                     .distinct()
                 val extractedLines = if (entityLines.isNotEmpty()) {
                     entityLines.take(8)

@@ -1099,4 +1099,123 @@ class RaptorEngineTest {
         val fastWalk = fastResults.first().legs.first() as JourneyLeg.WalkLeg
         assertTrue("Медленный темп должен давать больше секунд пешком, чем быстрый", slowWalk.durationSec > fastWalk.durationSec)
     }
+
+    @Test
+    fun overnightAndEarlyMorning_preservesMonotonicTimeAndPrevents24PlusGlueBug() {
+        fun sec(h: Int, m: Int) = h * 3600 + m * 60
+        val stops = listOf(
+            StopEntity("S_A", "A", "Komorniki", 52.340, 16.810, "B", "1"),
+            StopEntity("S_B", "B", "Górczyn", 52.382, 16.878, "A", "1"),
+            StopEntity("S_C", "C", "Ogrody", 52.412, 16.885, "A", "1"),
+            StopEntity("S_D", "D", "Rondo Kaponiera", 52.408, 16.912, "A", "1")
+        )
+        val routes = listOf(
+            RouteEntity("R704", "ztm", "704", "704", 3, "1565C0", "FFFFFF"),
+            RouteEntity("R182", "ztm", "182", "182", 3, "1565C0", "FFFFFF"),
+            RouteEntity("R17", "ztm", "17", "17", 0, "007A5E", "FFFFFF"),
+            RouteEntity("R226", "ztm", "226", "226", 3, "1A237E", "FFFFFF"),
+            RouteEntity("R213", "ztm", "213", "213", 3, "1A237E", "FFFFFF")
+        )
+        val trips = listOf(
+            // 1) Рейс через полночь 23:50 -> 00:35 (в GTFS: 23:50 -> 24:35)
+            TripEntity("T_213_MID", "R213", "WK", "Kaponiera", 0, ""),
+            // 2) Ночной рейс 24:15 -> 25:10 (00:15 -> 01:10 следующего дня)
+            TripEntity("T_213_LATE", "R213", "WK", "Kaponiera", 0, ""),
+            // 3) Утренняя связка 04:58 -> 05:18 (704) -> 05:25 -> 05:45 (182) -> 05:50 -> 06:05 (17)
+            TripEntity("T_704_AM", "R704", "WK", "Górczyn", 0, ""),
+            TripEntity("T_182_AM", "R182", "WK", "Ogrody", 0, ""),
+            TripEntity("T_17_LEG3", "R17", "WK", "Kaponiera", 0, ""),
+            // 4) Ночной рейс 226 в 24:05 -> 24:11 (активен и вчера, и сегодня — как в MmapRaptorSchedule!)
+            TripEntity("T_226_NIGHT", "R226", "WK", "Kaponiera", 0, "")
+        )
+        val stopTimes = listOf(
+            StopTimeEntity("T_213_MID", 1, "S_A", sec(23, 50), sec(23, 50)),
+            StopTimeEntity("T_213_MID", 2, "S_D", sec(24, 35), sec(24, 35)),
+
+            StopTimeEntity("T_213_LATE", 1, "S_A", sec(24, 15), sec(24, 15)),
+            StopTimeEntity("T_213_LATE", 2, "S_D", sec(25, 10), sec(25, 10)),
+
+            StopTimeEntity("T_704_AM", 1, "S_A", sec(4, 58), sec(4, 58)),
+            StopTimeEntity("T_704_AM", 2, "S_B", sec(5, 18), sec(5, 18)),
+
+            StopTimeEntity("T_182_AM", 1, "S_B", sec(5, 25), sec(5, 25)),
+            StopTimeEntity("T_182_AM", 2, "S_C", sec(5, 45), sec(5, 45)),
+
+            StopTimeEntity("T_17_LEG3", 1, "S_C", sec(5, 50), sec(5, 50)),
+            StopTimeEntity("T_17_LEG3", 2, "S_D", sec(6, 5), sec(6, 5)),
+
+            StopTimeEntity("T_226_NIGHT", 1, "S_C", sec(24, 5), sec(24, 5)),
+            StopTimeEntity("T_226_NIGHT", 2, "S_D", sec(24, 11), sec(24, 11))
+        )
+        val base = TransitGraphBuilder.build(20261201, stops, routes, trips, stopTimes, emptyList())
+        // Эмулируем MmapRaptorSchedule: рейсы активны и на текущий день, и на предыдущий (hasOvernightTrips = true)
+        val mmapLike = object : RaptorSchedule by base {
+            override val hasOvernightTrips: Boolean = true
+            override fun isTripActiveOnPrevDay(tripIdx: Int): Boolean = true
+        }
+
+        // Кейс A: переход через полночь 23:50 -> 00:35 (45 мин)
+        val crossMidnight = engine.searchUpcomingJourneys(
+            data = mmapLike,
+            originStopId = "S_A",
+            originLat = 52.340,
+            originLon = 16.810,
+            targetStopId = "S_D",
+            departureTimeSec = sec(23, 45),
+            limit = 5
+        )
+        assertTrue("Должен найти ночной рейс 23:50 -> 00:35", crossMidnight.isNotEmpty())
+        val firstNight = crossMidnight.first()
+        assertEquals(sec(23, 50), firstNight.departureTimeSec)
+        assertEquals(sec(24, 35), firstNight.arrivalTimeSec)
+        assertEquals(45, firstNight.totalDurationMinutes)
+
+        // Кейс B: ночной поиск в 00:10 -> должен найти вчерашний prev_ рейс 24:15 -> 25:10 как 00:15 -> 01:10 (55 мин)
+        val afterMidnight = engine.searchUpcomingJourneys(
+            data = mmapLike,
+            originStopId = "S_A",
+            originLat = 52.340,
+            originLon = 16.810,
+            targetStopId = "S_D",
+            departureTimeSec = sec(0, 10),
+            limit = 5
+        )
+        assertTrue("Должен найти ночной рейс 00:15 -> 01:10 через prevDay", afterMidnight.isNotEmpty())
+        val night0015 = afterMidnight.first()
+        assertEquals(sec(0, 15), night0015.departureTimeSec)
+        assertEquals(sec(1, 10), night0015.arrivalTimeSec)
+        assertEquals(55, night0015.totalDurationMinutes)
+
+        // Кейс C: раннее утро 04:58 (704 -> 182) НЕ должно склеиваться с ночным 226 (24:11) в 04:58 -> 00:11 (1 мин)!
+        val earlyMorning = engine.searchUpcomingJourneys(
+            data = mmapLike,
+            originStopId = "S_A",
+            originLat = 52.340,
+            originLon = 16.810,
+            targetStopId = "S_D",
+            departureTimeSec = sec(4, 55),
+            tripSettings = TripSettings(routePreference = RoutePreference.BEST, minTransferMinutes = 2),
+            limit = 5
+        )
+        assertTrue("Должен найти корректный утренний маршрут", earlyMorning.isNotEmpty())
+        for (j in earlyMorning) {
+            assertTrue(
+                "Время прибытия (${j.arrivalTimeSec}) обязано быть строго больше отправления (${j.departureTimeSec})",
+                j.arrivalTimeSec > j.departureTimeSec
+            )
+            assertTrue(
+                "Не должно быть склейки с 226 на 00:11",
+                j.transitLegs.none { it.routeShortName == "226" && it.endTimeSec < sec(4, 58) }
+            )
+            for (i in 1 until j.legs.size) {
+                assertTrue(
+                    "Сегменты маршрута должны быть строго монотонны по времени",
+                    j.legs[i].startTimeSec >= j.legs[i - 1].endTimeSec
+                )
+            }
+        }
+        assertEquals(sec(4, 58), earlyMorning.first().departureTimeSec)
+        assertEquals(sec(6, 5), earlyMorning.first().arrivalTimeSec)
+        assertEquals(67, earlyMorning.first().totalDurationMinutes)
+    }
 }

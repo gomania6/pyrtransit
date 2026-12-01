@@ -147,7 +147,9 @@ object TripNotificationManager {
 
         if (settings.vibrationEnabled) {
             builder.setVibrate(DOUBLE_VIBRATION_PATTERN)
-            triggerDoubleVibration(context)
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                triggerDoubleVibration(context)
+            }
         } else {
             builder.setSilent(true)
         }

@@ -239,12 +239,12 @@ private fun buildTimelineItems(
     isDarkTheme: Boolean,
     todayDate: LocalDate,
     corridorSnapshot: CorridorTrafficSnapshot,
-    considerRushHourTraffic: Boolean
+    considerRushHourTraffic: Boolean,
+    liveDelayLookup: ((JourneyLeg.TransitLeg) -> Int?)? = null
 ): List<TimelineDisplayItem> {
     val result = ArrayList<TimelineDisplayItem>(journey.legs.size + 2)
-    val dayOffset = (journey.transitDepartureTimeSec / 86_400).coerceAtLeast(0)
-    val travelDate = todayDate.plusDays(dayOffset.toLong())
-    val isFutureDay = journey.isFutureDay || dayOffset > 0
+    val travelDate = journey.resolveDepartureDate(todayDate)
+    val isFutureDay = journey.isFutureDay || travelDate.isAfter(todayDate)
 
     // Предварительно оцениваем предупреждения о пробках по всем транзитным сегментам
     val warningByLegIndex = HashMap<Int, TrafficDelayWarning?>()
@@ -255,7 +255,8 @@ private fun buildTimelineItems(
             travelDate = travelDate,
             isFutureDay = isFutureDay,
             corridorSnapshot = corridorSnapshot,
-            rushHourEnabled = considerRushHourTraffic
+            rushHourEnabled = considerRushHourTraffic,
+            liveDelaySecOverride = liveDelayLookup?.invoke(leg)
         )
     }
 
@@ -470,10 +471,29 @@ fun RouteDetailsScreen(
                 )
 
                 if (journey != null) {
+                    val headerTodayDate = remember { LocalDate.now(ZoneId.of("Europe/Warsaw")) }
+                    val headerTrafficWarning = remember(
+                        journey.id,
+                        headerTodayDate,
+                        corridorTrafficSnapshot,
+                        considerRushHourTraffic,
+                        lastUpdatedTimestamp
+                    ) {
+                        JourneyTrafficEvaluator.evaluateJourney(
+                            journey = journey,
+                            todayDate = headerTodayDate,
+                            corridorSnapshot = corridorTrafficSnapshot,
+                            rushHourEnabled = considerRushHourTraffic,
+                            liveDelayLookup = { leg ->
+                                viewModel.getTripDelaySeconds(leg.tripId, leg.boardingStop.stopId)
+                            }
+                        )
+                    }
                     JourneyHeaderSummary(
                         journey = journey,
                         referenceNowSec = nowSec,
                         liveVehicles = liveVehicles,
+                        trafficWarning = headerTrafficWarning,
                         getTripDelaySec = { tripId, stopId ->
                             @Suppress("UNUSED_EXPRESSION")
                             lastUpdatedTimestamp
@@ -499,13 +519,16 @@ fun RouteDetailsScreen(
 
         val isDarkMap = MaterialTheme.colorScheme.background.luminance() < 0.5f
         val todayDate = remember { LocalDate.now(ZoneId.of("Europe/Warsaw")) }
-        val timelineItems = remember(journey, isDarkMap, todayDate, corridorTrafficSnapshot, considerRushHourTraffic) {
+        val timelineItems = remember(journey, isDarkMap, todayDate, corridorTrafficSnapshot, considerRushHourTraffic, lastUpdatedTimestamp) {
             buildTimelineItems(
                 journey = journey,
                 isDarkTheme = isDarkMap,
                 todayDate = todayDate,
                 corridorSnapshot = corridorTrafficSnapshot,
-                considerRushHourTraffic = considerRushHourTraffic
+                considerRushHourTraffic = considerRushHourTraffic,
+                liveDelayLookup = { leg ->
+                    viewModel.getTripDelaySeconds(leg.tripId, leg.boardingStop.stopId)
+                }
             )
         }
 
@@ -865,6 +888,7 @@ private fun JourneyHeaderSummary(
     journey: TransitJourney,
     referenceNowSec: Int,
     liveVehicles: List<LiveVehicle> = emptyList(),
+    trafficWarning: TrafficDelayWarning? = null,
     getTripDelaySec: (String?, String?) -> Int? = { _, _ -> null }
 ) {
     val s = LocalStrings.current
@@ -891,10 +915,8 @@ private fun JourneyHeaderSummary(
     val predictedArrSec = journey.arrivalTimeSec + delayDeltaFromSnapshot
     val liveDelayMins = (resolvedDep?.liveDelaySec ?: 0) / 60
 
-    val depStatus = resolvedDep?.status ?: run {
-        val d = busDepSec - referenceNowSec
-        if (d < 0) DepartureStatus.Departed(((-d) + 30) / 60) else DepartureStatus.Upcoming(d / 60)
-    }
+    val depStatus = resolvedDep?.status
+        ?: DepartureStatusResolver.resolveStaticStatus(busDepSec - referenceNowSec)
     val isDeparted = depStatus is DepartureStatus.Departed
     val isApproaching = depStatus is DepartureStatus.Approaching
     val rawDeltaMins = when (depStatus) {
@@ -903,16 +925,16 @@ private fun JourneyHeaderSummary(
         is DepartureStatus.Departed -> depStatus.minutesAgo
     }
     val currentLiveDelay = resolvedDep?.liveDelaySec ?: 0
-    val stableState = remember(journey.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    val stableState = remember(journey.id) { arrayOfNulls<Pair<Int, Int>>(1) }
     val deltaMins = if (depStatus is DepartureStatus.Upcoming) {
-        val prev = stableState.value
+        val prev = stableState[0]
         val stabilized = DepartureStatusResolver.stabilizeCountdownMinutes(
             previousShownMinutes = prev?.first,
             rawRemainingSec = (busDepSec - referenceNowSec).coerceAtLeast(0),
             previousDelaySec = prev?.second,
             currentDelaySec = currentLiveDelay
         )
-        stableState.value = stabilized to currentLiveDelay
+        stableState[0] = stabilized to currentLiveDelay
         stabilized
     } else {
         rawDeltaMins
@@ -1139,6 +1161,38 @@ private fun JourneyHeaderSummary(
                     borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f),
                     modifier = Modifier.align(Alignment.CenterVertically)
                 )
+                if (trafficWarning != null) {
+                    val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    val warnFg = if (isDarkHeader) DelayAmber else Color(0xFF9A5B00)
+                    Surface(
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                        shape = RoundedCornerShape(6.dp),
+                        color = DelayAmber.copy(alpha = if (isDarkHeader) 0.18f else 0.14f),
+                        border = BorderStroke(0.7.dp, DelayAmber.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = warnFg,
+                                modifier = Modifier.size(11.dp)
+                            )
+                            Text(
+                                text = s.trafficBadgeShort,
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = warnFg,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -1239,6 +1293,72 @@ private fun ExpandedTimelinePanel(
             item(key = "ticket_card") {
                 Spacer(Modifier.height(14.dp))
                 TicketRecommendationCard(ticket = journey.ticketRecommendation)
+            }
+        }
+
+        val trafficWarnings = items.filterIsInstance<TimelineDisplayItem.Transit>()
+            .mapNotNull { item ->
+                item.trafficWarning?.let { warn -> item.leg to warn }
+            }
+        if (trafficWarnings.isNotEmpty()) {
+            item(key = "traffic_details_card") {
+                Spacer(Modifier.height(10.dp))
+                TrafficDetailsInfoCard(warnings = trafficWarnings)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrafficDetailsInfoCard(
+    warnings: List<Pair<JourneyLeg.TransitLeg, TrafficDelayWarning>>
+) {
+    val s = LocalStrings.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val accent = if (isDark) DelayAmber else Color(0xFF9A5B00)
+    val lines = warnings.map { (leg, warn) ->
+        val corridor = warn.corridorName?.takeIf { it.isNotBlank() } ?: leg.routeShortName
+        when (warn.source) {
+            TrafficWarningSource.LIVE_CORRIDOR ->
+                s.trafficLiveDetailsMessage(corridor, warn.maxDelayMinutes)
+            TrafficWarningSource.RUSH_HOUR_PROFILE ->
+                s.trafficRushHourDetailsMessage(corridor, warn.isEveningRush, warn.maxDelayMinutes)
+        }
+    }.distinct()
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = DelayAmber.copy(alpha = if (isDark) 0.14f else 0.10f),
+        border = BorderStroke(0.9.dp, DelayAmber.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = null,
+                    tint = accent,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = s.trafficDetailsTitle,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = accent
+                )
+            }
+            lines.forEach { msg ->
+                Text(
+                    text = msg,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }
@@ -2587,6 +2707,17 @@ private fun OfflineRouteMapView(
         }
     }
 
+    val latestJourney by rememberUpdatedState(journey)
+    val latestPolylines by rememberUpdatedState(polylines)
+    val latestOutsidePolylines by rememberUpdatedState(outsidePolylines)
+    val latestWalkPolylines by rememberUpdatedState(walkPolylines)
+    val latestLiveVehicles by rememberUpdatedState(liveVehicles)
+    val latestRelevantTripIds by rememberUpdatedState(relevantTripIds)
+    val latestFallbackFeedUpdatedMs by rememberUpdatedState(fallbackFeedUpdatedMs)
+    val latestGetTripDelaySec by rememberUpdatedState(getTripDelaySec)
+    val latestShowLandmarks by rememberUpdatedState(showLandmarks)
+    val latestIsDarkTheme by rememberUpdatedState(isDarkTheme)
+
     AndroidView(
         factory = { mapView },
         modifier = modifier,
@@ -2657,35 +2788,35 @@ private fun OfflineRouteMapView(
                 }
 
                 val currentStyle = map.style
-                if (currentStyle == null || !currentStyle.isFullyLoaded || appliedStyleJson != styleKey) {
+                if (appliedStyleJson != styleKey) {
                     appliedStyleJson = styleKey
                     map.setStyle(Style.Builder().fromJson(styleJson)) { loadedStyle ->
-                        if (showLandmarks) {
-                            OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, isDarkTheme, density.density)
+                        if (latestShowLandmarks) {
+                            OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, latestIsDarkTheme, density.density)
                         }
                         renderRouteOverlay(
                             style = loadedStyle,
-                            isDarkTheme = isDarkTheme,
-                            journey = journey,
-                            polylines = polylines,
-                            outsidePolylines = outsidePolylines,
-                            walkPolylines = walkPolylines,
-                            liveVehicles = liveVehicles,
-                            relevantTripIds = relevantTripIds,
-                            fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
-                            getTripDelaySec = getTripDelaySec,
+                            isDarkTheme = latestIsDarkTheme,
+                            journey = latestJourney,
+                            polylines = latestPolylines,
+                            outsidePolylines = latestOutsidePolylines,
+                            walkPolylines = latestWalkPolylines,
+                            liveVehicles = latestLiveVehicles,
+                            relevantTripIds = latestRelevantTripIds,
+                            fallbackFeedUpdatedMs = latestFallbackFeedUpdatedMs,
+                            getTripDelaySec = latestGetTripDelaySec,
                             density = density.density
                         )
                         fitCameraToJourney(
                             map = map,
-                            journey = journey,
-                            polylines = polylines,
-                            walkPolylines = walkPolylines,
+                            journey = latestJourney,
+                            polylines = latestPolylines,
+                            walkPolylines = latestWalkPolylines,
                             basePaddingPx = basePaddingPx,
                             rightPaddingPx = rightRailPaddingPx
                         )
                     }
-                } else {
+                } else if (currentStyle != null && currentStyle.isFullyLoaded) {
                     renderRouteOverlay(
                         style = currentStyle,
                         isDarkTheme = isDarkTheme,

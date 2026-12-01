@@ -62,7 +62,13 @@ object RealTimeTransferValidator {
         )
 
         if (hubMin != null) {
-            return maxOf(walkSec, hubMin, baseMinTransfer)
+            return if (sameStopGroup && !fromLeg.isRail && !toLeg.isRail &&
+                hubMin < baseMinTransfer && tripSettings.minTransferSeconds <= BEST_MIN_TRANSFER_SEC
+            ) {
+                maxOf(walkSec, hubMin)
+            } else {
+                maxOf(walkSec, hubMin, baseMinTransfer)
+            }
         }
         if (walkLeg != null && walkDist > 25) {
             return if (!tripSettings.allowRiskyTransfers && !sameStopGroup) {
@@ -243,6 +249,12 @@ object RealTimeTransferValidator {
 
         val journeyStart = syncedLegs.first().startTimeSec
         val journeyEnd = syncedLegs.last().endTimeSec
+        if (journeyEnd <= journeyStart) return null
+        for (idx in syncedLegs.indices) {
+            val leg = syncedLegs[idx]
+            if (leg.endTimeSec < leg.startTimeSec) return null
+            if (idx > 0 && leg.startTimeSec < syncedLegs[idx - 1].endTimeSec) return null
+        }
         val dayPrefix = if (journey.isFutureDay) journey.id.substringBefore('_') + "_" else ""
         val newId = buildString {
             append(dayPrefix).append(journeyStart).append('_').append(journeyEnd)
@@ -267,10 +279,13 @@ object RealTimeTransferValidator {
         leg: JourneyLeg.TransitLeg,
         delayLookup: (tripId: String, stopId: String?) -> Int?
     ): JourneyLeg.TransitLeg {
-        val boardDelay = delayLookup(leg.tripId, leg.boardingStop.stopId) ?: return leg
-        var stopsChanged = boardDelay != leg.delaySeconds
+        val boardDelay = delayLookup(leg.tripId, leg.boardingStop.stopId)
+        val alightDelay = delayLookup(leg.tripId, leg.alightingStop.stopId)
+        if (boardDelay == null && alightDelay == null) return leg
+        val fallbackDelay = boardDelay ?: leg.delaySeconds
+        var stopsChanged = boardDelay != null && boardDelay != leg.delaySeconds
         val updatedStops = leg.stops.map { stop ->
-            val stopDelay = delayLookup(leg.tripId, stop.stopId) ?: boardDelay
+            val stopDelay = delayLookup(leg.tripId, stop.stopId) ?: fallbackDelay
             val newEff = stop.scheduledTimeSec + stopDelay
             if (newEff != stop.effectiveTimeSec) stopsChanged = true
             stop.copy(effectiveTimeSec = newEff)
@@ -279,7 +294,7 @@ object RealTimeTransferValidator {
         val first = updatedStops.firstOrNull() ?: leg.boardingStop
         val last = updatedStops.lastOrNull() ?: leg.alightingStop
         return leg.copy(
-            delaySeconds = boardDelay,
+            delaySeconds = boardDelay ?: alightDelay ?: leg.delaySeconds,
             startTimeSec = first.effectiveTimeSec,
             endTimeSec = last.effectiveTimeSec,
             stops = updatedStops
@@ -318,6 +333,7 @@ object RealTimeTransferValidator {
         var bestBoardPos = -1
         var bestAlightPos = -1
         var bestArrivalEff = Int.MAX_VALUE
+        var bestOvernightShift = 0
 
         for (p in candidatePatterns) {
             val pStopCount = data.patternStopCount(p)
@@ -337,23 +353,31 @@ object RealTimeTransferValidator {
             val tStart = data.patternTripStart(p)
             val tEnd = data.patternTripEnd(p)
             for (t in tStart until tEnd) {
-                if (!data.isTripActiveOnTargetDay(t)) continue
+                val activeToday = data.isTripActiveOnTargetDay(t)
+                val activePrevOvernight = !activeToday &&
+                    minDepartureSec < 6 * 3600 &&
+                    data.hasOvernightTrips &&
+                    data.isTripActiveOnPrevDay(t) &&
+                    data.tripDepartureAt(t, bPos) >= 86_400
+                if (!activeToday && !activePrevOvernight) continue
+                val overnightShift = if (activePrevOvernight) -86_400 else 0
                 if (lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
                 if (!data.tripCanBoardAt(t, bPos) || !data.tripCanAlightAt(t, aPos)) continue
                 val tId = data.tripId(t)
                 if (tId == originalLeg.tripId) continue
                 val boardDelay = delayLookup(tId, originalLeg.boardingStop.stopId) ?: 0
-                val depEff = data.tripDepartureAt(t, bPos) + boardDelay
+                val depEff = data.tripDepartureAt(t, bPos) + overnightShift + boardDelay
                 if (depEff < minDepartureSec || depEff > maxDepartureSec) continue
 
                 val alightDelay = delayLookup(tId, originalLeg.alightingStop.stopId) ?: boardDelay
-                val arrEff = data.tripArrivalAt(t, aPos) + alightDelay
+                val arrEff = data.tripArrivalAt(t, aPos) + overnightShift + alightDelay
                 if (arrEff < bestArrivalEff) {
                     bestArrivalEff = arrEff
                     bestTrip = t
                     bestPattern = p
                     bestBoardPos = bPos
                     bestAlightPos = aPos
+                    bestOvernightShift = overnightShift
                 }
             }
         }
@@ -366,11 +390,11 @@ object RealTimeTransferValidator {
         for (pos in bestBoardPos..bestAlightPos) {
             val sIdx = data.patternStopAt(bestPattern, pos)
             val sId = data.stopIds[sIdx]
-            val sched = if (pos == bestBoardPos) {
+            val sched = (if (pos == bestBoardPos) {
                 data.tripDepartureAt(bestTrip, pos)
             } else {
                 data.tripArrivalAt(bestTrip, pos)
-            }
+            }) + bestOvernightShift
             val stopDelay = delayLookup(newTripId, sId) ?: boardDelay
             newStops.add(
                 LegStop(
