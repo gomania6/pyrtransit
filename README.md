@@ -63,6 +63,7 @@ Projekt wykorzystuje architekturę **Clean Architecture (`data` / `domain` / `ui
 * **Rozkłady jazdy i dane na żywo:** ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie oraz Polregio (za pośrednictwem agregatora `mkuran.pl`).
 * **Mapy i geodane:** © OpenStreetMap contributors (ODbL), Protomaps (PMTiles), MapLibre Native.
 * **Geometria piesza i geokodowanie:** OSRM, Photon, Nominatim.
-* **Licencja aplikacji:** udostępniana na licencji [PolyForm Noncommercial 1.0.0](LICENSE).
+* **Licencja kodu źródłowego:** udostępniana wyłącznie do użytku niekomercyjnego na licencji [PolyForm Noncommercial 1.0.0](LICENSE).
+* **Nazwa i identyfikacja wizualna (Wszelkie prawa zastrzeżone):** licencja PolyForm Noncommercial obejmuje wyłącznie kod źródłowy aplikacji. Nazwa **PyrTransit**, logo, ikona aplikacji (`icon/pyricon.png`) oraz pozostałe elementy graficzne są wyłączną własnością autora (`Copyright (c) 2026 Gomania`) i nie mogą być wykorzystywane w forkach ani projektach pochodnych bez uprzedniej pisemnej zgody.
 
-> **Zastrzeżenie:** PyrTransit jest niezależnym, niekomercyjnym projektem open-source i nie jest powiązany z ZTM Poznań ani żadnym innym przewoźnikiem.
+> **Zastrzeżenie:** PyrTransit jest niezależnym, niekomercyjnym projektem z dostępnym kodem źródłowym (*source-available*) i nie jest powiązany z ZTM Poznań ani żadnym innym przewoźnikiem.
