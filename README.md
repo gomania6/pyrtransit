@@ -58,50 +58,12 @@ Projekt wykorzystuje architekturę **Clean Architecture (`data` / `domain` / `ui
 
 ---
 
-## Budowanie projektu lokalnie
-
-Projekt **nie wymaga żadnych kluczy API ani plików Firebase** — kompiluje się od razu po sklonowaniu.
-
-### Wymagania
-* **JDK 21** (kompilacja JVM target 17)
-* **Android SDK** (`compileSdk 35`, `minSdk 26`)
-* **Android Studio** Ladybug lub nowsze (opcjonalnie)
-
-### Krok po kroku
-
-1. **Sklonuj repozytorium:**
-   ```bash
-   git clone https://github.com/gomania6/pyrtransit.git
-   cd pyrtransit
-   ```
-
-2. **(Opcjonalnie) Skonfiguruj podpis wersji Release:**
-   Jeśli chcesz podpisać paczkę własnym kluczem, utwórz plik `keystore.properties` w katalogu głównym projektu (w przeciwnym razie Gradle użyje klucza debug):
-   ```properties
-   storeFile=pyrtransit-release.jks
-   storePassword=TWOJE_HASLO_KEYSTORE
-   keyAlias=TWOJ_ALIAS
-   keyPassword=TWOJE_HASLO_KLUCZA
-   ```
-
-3. **Uruchom testy jednostkowe:**
-   ```bash
-   ./gradlew testDebugUnitTest
-   ```
-
-4. **Zbuduj zoptymalizowany plik APK (R8 + shrinkResources):**
-   ```bash
-   ./gradlew assembleRelease
-   ```
-   Gotowy plik APK znajdziesz w ścieżce: `app/build/outputs/apk/release/app-release.apk`.
-
----
-
 ## Źródła danych i licencja
 
 * **Rozkłady jazdy i dane na żywo:** ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie oraz Polregio (za pośrednictwem agregatora `mkuran.pl`).
 * **Mapy i geodane:** © OpenStreetMap contributors (ODbL), Protomaps (PMTiles), MapLibre Native.
 * **Geometria piesza i geokodowanie:** OSRM, Photon, Nominatim.
-* **Licencja aplikacji:** udostępniana na licencji [PolyForm Noncommercial 1.0.0](LICENSE).
+* **Licencja kodu źródłowego:** udostępniana wyłącznie do użytku niekomercyjnego na licencji [PolyForm Noncommercial 1.0.0](LICENSE).
+* **Nazwa i identyfikacja wizualna (Wszelkie prawa zastrzeżone):** licencja PolyForm Noncommercial obejmuje wyłącznie kod źródłowy aplikacji. Nazwa **PyrTransit**, logo, ikona aplikacji (`icon/pyricon.png`) oraz pozostałe elementy graficzne są wyłączną własnością autora (`Copyright (c) 2026 Gomania`) i nie mogą być wykorzystywane w forkach ani projektach pochodnych bez uprzedniej pisemnej zgody.
 
-> **Zastrzeżenie:** PyrTransit jest niezależnym, niekomercyjnym projektem open-source i nie jest powiązany z ZTM Poznań ani żadnym innym przewoźnikiem.
+> **Zastrzeżenie:** PyrTransit jest niezależnym, niekomercyjnym projektem z dostępnym kodem źródłowym (*source-available*) i nie jest powiązany z ZTM Poznań ani żadnym innym przewoźnikiem.
