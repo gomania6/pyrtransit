@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 3`, `versionName = "1.0.3"`)
+- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 4`, `versionName = "1.0.4"`)
 - **SDK:** `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`
 - **Сборка и среда (ВАЖНО):**
   - На машине по умолчанию стоит другая версия Java, но **Gradle 8.9 + AGP 8.7.3 требуют JDK 21**.
