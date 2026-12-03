@@ -71,6 +71,82 @@ class RaptorBinaryStore private constructor(
 
     fun dayOffsetFor(date: LocalDate): Int = (date.toEpochDay() - baseEpochDay.toLong()).toInt()
 
+    /**
+     * Объединённая 64-битная битовая маска всех дней окна `[0..63]`,
+     * в которые в файле присутствует хотя бы один активный рейс.
+     * Вычисляется один раз за ~0.2 мс, после чего проверки покрытия работают за O(1).
+     */
+    val activeDaysMask: Long by lazy {
+        if (closed || numTrips <= 0) {
+            0L
+        } else {
+            var mask = 0L
+            for (t in 0 until numTrips) {
+                mask = mask or tripServiceMasks.get(t)
+            }
+            mask
+        }
+    }
+
+    /**
+     * 64-битная маска дней `[0..63]`, в которые есть активные ночные рейсы,
+     * выходящие за полночь (`>= 24:00:00`, т.е. `prev_`-рейсы для окна `00:00–04:00` следующего дня).
+     */
+    val overnightActiveDaysMask: Long by lazy {
+        if (closed || numTrips <= 0) {
+            0L
+        } else {
+            var mask = 0L
+            for (t in 0 until numTrips) {
+                val stStart = tripStopTimeOffsets.get(t)
+                val stEnd = tripStopTimeOffsets.get(t + 1)
+                if (stEnd > stStart) {
+                    val lastPos = stEnd - stStart - 1
+                    if (tripDepartureSec(t, lastPos) >= 86_400 || tripArrivalSec(t, lastPos) >= 86_400) {
+                        mask = mask or tripServiceMasks.get(t)
+                    }
+                }
+            }
+            mask
+        }
+    }
+
+    /**
+     * Быстрая проверка (O(1)) покрытия конкретной календарной даты [targetDate] активными рейсами.
+     */
+    fun hasServiceForDate(targetDate: LocalDate): Boolean {
+        if (closed || numTrips <= 0) return false
+        val offset = dayOffsetFor(targetDate)
+        if (offset !in 0..VALIDITY_WINDOW_DAYS.toInt().coerceAtMost(63)) return false
+        return (activeDaysMask and (1L shl offset)) != 0L
+    }
+
+    /**
+     * Проверяет, содержит ли файл активные ночные рейсы (`>= 24:00:00`) за дату [targetDate]
+     * (которые обслуживают окно `00:00–04:00` следующего календарного дня).
+     */
+    fun hasOvernightServiceForDate(targetDate: LocalDate): Boolean {
+        if (closed || numTrips <= 0) return false
+        val offset = dayOffsetFor(targetDate)
+        if (offset !in 0..VALIDITY_WINDOW_DAYS.toInt().coerceAtMost(63)) return false
+        return (overnightActiveDaysMask and (1L shl offset)) != 0L
+    }
+
+    /**
+     * Проверяет покрытие даты [targetDate] с учётом ночного окна `00:00–04:00`:
+     * - В дневные часы (`requirePrevDayForNight == false`) достаточно активных рейсов на [targetDate].
+     * - В ночные часы (`00:00–04:00`, `requirePrevDayForNight == true`) дополнительно проверяется
+     *   покрытие [targetDate.minusDays(1)] для ночных `prev_`-рейсов.
+     */
+    fun coversDate(
+        targetDate: LocalDate,
+        requirePrevDayForNight: Boolean = false
+    ): Boolean {
+        if (!hasServiceForDate(targetDate)) return false
+        if (requirePrevDayForNight && !hasServiceForDate(targetDate.minusDays(1))) return false
+        return true
+    }
+
     // --- Stops CSR ---
     fun stopPatternStart(stopIdx: Int): Int = stopPatternOffsets.get(stopIdx)
     fun stopPatternEnd(stopIdx: Int): Int = stopPatternOffsets.get(stopIdx + 1)
@@ -210,7 +286,12 @@ class RaptorBinaryStore private constructor(
         const val FORMAT_VERSION = 1
         const val HEADER_SIZE_BYTES = 64
         const val VALIDITY_WINDOW_DAYS = 60L
+        /** Верхняя граница ночного окна (`00:00–04:00`), в котором требуются вчерашние `prev_`-рейсы. */
+        const val NIGHT_WINDOW_END_SEC = 4 * 3600
         private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+
+        fun isNightWindowSec(timeOfDaySec: Int): Boolean =
+            timeOfDaySec in 0 until NIGHT_WINDOW_END_SEC
 
         fun fnv1a64(text: String): Long {
             var h = -0x340d631b7bdddcdbL // 0xCBF29CE484222325L signed
@@ -244,19 +325,100 @@ class RaptorBinaryStore private constructor(
         fun unpackPatternIdx(packedStopPattern: Int): Int = packedStopPattern ushr 12
         fun unpackStopSeq(packedStopPattern: Int): Int = packedStopPattern and 0xFFF
 
+        data class DateCoverageSummary(
+            val isValid: Boolean,
+            val baseEpochDay: Int = 0,
+            val activeDaysMask: Long = 0L
+        ) {
+            fun hasServiceForDate(targetDate: LocalDate): Boolean {
+                if (!isValid) return false
+                val offset = (targetDate.toEpochDay() - baseEpochDay.toLong()).toInt()
+                if (offset !in 0..VALIDITY_WINDOW_DAYS.toInt().coerceAtMost(63)) return false
+                return (activeDaysMask and (1L shl offset)) != 0L
+            }
+        }
+
+        /**
+         * Сверхбыстрая проверка покрытия дат без `mmap` (через последовательное чтение `tripServiceMasks`
+         * из `RandomAccessFile`), чтобы не удерживать файловое отображение перед атомарной ротацией/заменой.
+         */
+        fun inspectDateCoverage(
+            file: File,
+            todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay(),
+            allowFutureStart: Boolean = true
+        ): DateCoverageSummary {
+            if (!file.exists() || file.length() < HEADER_SIZE_BYTES) {
+                return DateCoverageSummary(isValid = false)
+            }
+            return try {
+                RandomAccessFile(file, "r").use { raf ->
+                    val len = raf.length()
+                    val hdr = ByteArray(HEADER_SIZE_BYTES)
+                    raf.readFully(hdr)
+                    val hb = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN)
+                    val magic = hb.getInt(0)
+                    val version = hb.getInt(4)
+                    val baseEpochDay = hb.getInt(8)
+                    val numTrips = hb.getInt(24)
+                    val offTrips = hb.getInt(44).toLong() and 0xFFFFFFFFL
+                    val totalSize = hb.getInt(60).toLong() and 0xFFFFFFFFL
+
+                    if (magic != MAGIC_PYRT || version != FORMAT_VERSION || totalSize != len || numTrips <= 0) {
+                        return DateCoverageSummary(isValid = false)
+                    }
+                    val startsInFuture = todayEpochDay < baseEpochDay.toLong()
+                    if (startsInFuture && (!allowFutureStart || baseEpochDay.toLong() > todayEpochDay + VALIDITY_WINDOW_DAYS)) {
+                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay)
+                    }
+                    if (todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS) {
+                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay)
+                    }
+                    val masksByteLen = numTrips.toLong() * 8L
+                    if (offTrips + masksByteLen > len) {
+                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay)
+                    }
+
+                    raf.seek(offTrips)
+                    var combinedMask = 0L
+                    var remainingTrips = numTrips
+                    val chunk = ByteArray(minOf(64 * 1024, numTrips * 8))
+                    val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
+                    while (remainingTrips > 0) {
+                        val tripsInChunk = minOf(remainingTrips, chunk.size / 8)
+                        val bytesToRead = tripsInChunk * 8
+                        raf.readFully(chunk, 0, bytesToRead)
+                        bb.position(0)
+                        for (i in 0 until tripsInChunk) {
+                            combinedMask = combinedMask or bb.getLong(i * 8)
+                        }
+                        remainingTrips -= tripsInChunk
+                    }
+                    DateCoverageSummary(
+                        isValid = true,
+                        baseEpochDay = baseEpochDay,
+                        activeDaysMask = combinedMask
+                    )
+                }
+            } catch (_: Exception) {
+                DateCoverageSummary(isValid = false)
+            }
+        }
+
         data class ValidationResult(
             val isValid: Boolean,
             val baseEpochDay: Int = 0,
             val numStops: Int = 0,
             val numPatterns: Int = 0,
             val numTrips: Int = 0,
-            val error: String? = null
+            val error: String? = null,
+            val startsInFuture: Boolean = false
         )
 
         fun validateFile(
             file: File,
             verifyCrc: Boolean = true,
-            todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay()
+            todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay(),
+            allowFutureStart: Boolean = false
         ): ValidationResult {
             if (!file.exists() || file.length() < HEADER_SIZE_BYTES) {
                 return ValidationResult(false, error = "File missing or smaller than 64B header")
@@ -282,11 +444,21 @@ class RaptorBinaryStore private constructor(
                     if (totalSize != len) {
                         return ValidationResult(false, error = "Size mismatch: header=$totalSize, actual=$len")
                     }
-                    if (todayEpochDay < baseEpochDay.toLong()) {
+                    val startsInFuture = todayEpochDay < baseEpochDay.toLong()
+                    if (startsInFuture && !allowFutureStart) {
                         return ValidationResult(
                             false,
                             baseEpochDay = baseEpochDay,
-                            error = "Schedule starts in future (baseEpochDay=$baseEpochDay, today=$todayEpochDay)"
+                            error = "Schedule starts in future (baseEpochDay=$baseEpochDay, today=$todayEpochDay)",
+                            startsInFuture = true
+                        )
+                    }
+                    if (startsInFuture && baseEpochDay.toLong() > todayEpochDay + VALIDITY_WINDOW_DAYS) {
+                        return ValidationResult(
+                            false,
+                            baseEpochDay = baseEpochDay,
+                            error = "Schedule starts too far in future (baseEpochDay=$baseEpochDay, today=$todayEpochDay)",
+                            startsInFuture = true
                         )
                     }
                     if (todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS) {
@@ -303,7 +475,8 @@ class RaptorBinaryStore private constructor(
                         baseEpochDay = baseEpochDay,
                         numStops = numStops,
                         numPatterns = numPatterns,
-                        numTrips = numTrips
+                        numTrips = numTrips,
+                        startsInFuture = startsInFuture
                     )
                 }
             } catch (e: Exception) {
@@ -314,7 +487,8 @@ class RaptorBinaryStore private constructor(
         fun open(
             file: File,
             verifyCrc: Boolean = true,
-            todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay()
+            todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay(),
+            allowFutureStart: Boolean = false
         ): RaptorBinaryStore {
             if (!file.exists() || file.length() < HEADER_SIZE_BYTES) {
                 throw IOException("Invalid raptor_engine.bin: ${file.absolutePath}")
@@ -349,7 +523,9 @@ class RaptorBinaryStore private constructor(
                     throw IOException("PYRT size mismatch: header=$totalSize actual=$len")
                 }
                 if (todayEpochDay < baseEpochDay.toLong()) {
-                    throw IOException("PYRT schedule starts in future (baseEpochDay=$baseEpochDay, today=$todayEpochDay)")
+                    if (!allowFutureStart || baseEpochDay.toLong() > todayEpochDay + VALIDITY_WINDOW_DAYS) {
+                        throw IOException("PYRT schedule starts in future (baseEpochDay=$baseEpochDay, today=$todayEpochDay)")
+                    }
                 }
                 if (todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS) {
                     throw IOException("PYRT schedule expired (baseEpochDay=$baseEpochDay, today=$todayEpochDay)")

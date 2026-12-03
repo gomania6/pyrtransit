@@ -17,6 +17,7 @@ import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.model.UpcomingDeparture
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
+import java.time.LocalDate
 import kotlin.math.roundToInt
 
 /**
@@ -3429,6 +3430,356 @@ class RaptorEngine(
         return tripDelays[tripId] ?: tripDelays[TransitGraphBuilder.stripOvernightPrefix(tripId)] ?: 0
     }
 
+    /**
+     * Двухслотовый поиск ближайших маршрутов с бесшовной поддержкой:
+     * 1. Ночного окна `00:00–04:00` на переходный день (подмешивает вчерашние ночные `prev_`-рейсы
+     *    из [overnightComplementData], если основной файл начинается только с [searchDate]).
+     * 2. Перехода через полночь (`Сегодня 23:45 → Завтра 01:00`):
+     *    - сегодняшние рейсы берутся из [data] (например, `raptor_engine_prev.bin`),
+     *    - завтрашние рейсы и сквозные пересадки через полночь берутся из [tomorrowData]
+     *      (например, нового `raptor_engine.bin`), со сдвигом `+86400` сек и `departureDate = searchDate + 1`.
+     */
+    fun searchUpcomingDualSlot(
+        data: RaptorSchedule,
+        searchDate: LocalDate,
+        originStopId: String?,
+        originLat: Double,
+        originLon: Double,
+        targetStopId: String?,
+        departureTimeSec: Int,
+        tomorrowData: RaptorSchedule? = null,
+        overnightComplementData: RaptorSchedule? = null,
+        tripDelays: Map<String, Int> = emptyMap(),
+        tripSettings: TripSettings = TripSettings(),
+        limit: Int = 8,
+        excludeIds: Set<String> = emptySet(),
+        originName: String = "GPS",
+        targetLat: Double? = null,
+        targetLon: Double? = null,
+        targetName: String? = null
+    ): List<TransitJourney> {
+        val combined = ArrayList<TransitJourney>(limit * 2)
+
+        fun tagDate(j: TransitJourney, baseDate: LocalDate): TransitJourney {
+            val overnightDays = Math.floorDiv(j.transitDepartureTimeSec, 86_400).coerceAtLeast(0).toLong()
+            return j.copy(departureDate = baseDate.plusDays(overnightDays))
+        }
+
+        val primaryResults = searchUpcomingJourneys(
+            data = data,
+            originStopId = originStopId,
+            originLat = originLat,
+            originLon = originLon,
+            targetStopId = targetStopId,
+            departureTimeSec = departureTimeSec,
+            tripDelays = tripDelays,
+            tripSettings = tripSettings,
+            limit = limit,
+            excludeIds = excludeIds,
+            originName = originName,
+            targetLat = targetLat,
+            targetLon = targetLon,
+            targetName = targetName
+        ).map { tagDate(it, searchDate) }
+        combined.addAll(primaryResults)
+
+        // 1. Ночное окно 00:00–04:00: догружаем вчерашние ночные prev_-рейсы из резервного слота,
+        //    если основной файл начинается с searchDate и не содержит вчерашних суток.
+        if (overnightComplementData != null && RaptorBinaryStore.isNightWindowSec(departureTimeSec)) {
+            val nightPrevResults = searchUpcomingJourneys(
+                data = overnightComplementData,
+                originStopId = originStopId,
+                originLat = originLat,
+                originLon = originLon,
+                targetStopId = targetStopId,
+                departureTimeSec = departureTimeSec,
+                tripDelays = emptyMap(),
+                tripSettings = tripSettings,
+                limit = limit,
+                excludeIds = excludeIds,
+                originName = originName,
+                targetLat = targetLat,
+                targetLon = targetLon,
+                targetName = targetName
+            ).map { tagDate(it, searchDate) }
+            combined.addAll(nightPrevResults)
+        }
+
+        // 2. Переход через полночь (Сегодня 22:00–23:59 -> Завтра 00:00–04:00):
+        //    бесшовно стыкуем сегодняшние рейсы (prev) с завтрашними (current).
+        if (tomorrowData != null && departureTimeSec >= CROSS_MIDNIGHT_START_SEC) {
+            val tomorrowDate = searchDate.plusDays(1)
+            if (!tripSettings.avoidTransfers) {
+                val bridged = findCrossMidnightBridgedJourneys(
+                    todayData = data,
+                    tomorrowData = tomorrowData,
+                    todayDate = searchDate,
+                    originStopId = originStopId,
+                    originLat = originLat,
+                    originLon = originLon,
+                    targetStopId = targetStopId,
+                    departureTimeSec = departureTimeSec,
+                    tripDelays = tripDelays,
+                    tripSettings = tripSettings,
+                    originName = originName,
+                    targetLat = targetLat,
+                    targetLon = targetLon,
+                    targetName = targetName
+                ).filter { it.id !in excludeIds }
+                combined.addAll(bridged)
+            }
+
+            if (combined.size < limit) {
+                val needed = (limit - combined.size).coerceAtLeast(2)
+                val tomorrowRaw = searchUpcomingJourneys(
+                    data = tomorrowData,
+                    originStopId = originStopId,
+                    originLat = originLat,
+                    originLon = originLon,
+                    targetStopId = targetStopId,
+                    departureTimeSec = 0,
+                    tripDelays = emptyMap(),
+                    tripSettings = tripSettings,
+                    limit = needed,
+                    excludeIds = emptySet(),
+                    originName = originName,
+                    targetLat = targetLat,
+                    targetLon = targetLon,
+                    targetName = targetName
+                )
+                for (tj in tomorrowRaw) {
+                    val shifted = shiftJourneyByOneDay(tj, tomorrowDate)
+                    if (shifted.id !in excludeIds) {
+                        combined.add(shifted)
+                    }
+                }
+            }
+        }
+
+        if (combined.isEmpty()) return emptyList()
+
+        // Дедупликация между слотами по физическому составу рейсов (линия + посадка/высадка + времена),
+        // т.к. числовые индексы `idx:N` в `prev` и `current` принадлежат разным бинарным файлам.
+        val dedupBySig = LinkedHashMap<String, TransitJourney>(combined.size)
+        for (j in combined) {
+            val legSig = j.transitLegs.joinToString(">") { leg ->
+                "${leg.routeShortName}@${leg.boardingStop.stopId}:${leg.startTimeSec}->${leg.alightingStop.stopId}:${leg.endTimeSec}"
+            }
+            val sig = "${j.departureDate}|$legSig"
+            val prev = dedupBySig[sig]
+            if (prev == null || GeneralizedCostRanker.isBetterSameTripChainCandidate(j, prev)) {
+                dedupBySig[sig] = j
+            }
+        }
+        return dedupBySig.values
+            .sortedWith(compareBy<TransitJourney> { it.departureTimeSec }.thenBy { it.arrivalTimeSec })
+            .take(limit)
+    }
+
+    /**
+     * Ищет сквозные маршруты с пересадкой через полночь:
+     * первый участок (Сегодня, например 23:45) из [todayData] (`prev`),
+     * второй участок (Завтра, например 00:15 / 01:00) из [tomorrowData] (`current`).
+     */
+    private fun findCrossMidnightBridgedJourneys(
+        todayData: RaptorSchedule,
+        tomorrowData: RaptorSchedule,
+        todayDate: LocalDate,
+        originStopId: String?,
+        originLat: Double,
+        originLon: Double,
+        targetStopId: String?,
+        departureTimeSec: Int,
+        tripDelays: Map<String, Int>,
+        tripSettings: TripSettings,
+        originName: String,
+        targetLat: Double?,
+        targetLon: Double?,
+        targetName: String?
+    ): List<TransitJourney> {
+        val todayQuery = resolveGeneralQuery(
+            data = todayData,
+            originStopId = originStopId,
+            originLat = originLat,
+            originLon = originLon,
+            originName = originName,
+            targetStopId = targetStopId,
+            targetLat = targetLat,
+            targetLon = targetLon,
+            targetName = targetName,
+            tripSettings = tripSettings,
+            isEveningOrNight = true
+        ) ?: return emptyList()
+
+        val targetStopIds = HashSet<String>(todayQuery.targetStopIndices.size)
+        for (idx in todayQuery.targetStopIndices) {
+            targetStopIds.add(todayData.stopIds[idx])
+        }
+
+        val minTransferSec = maxOf(tripSettings.minTransferMinutes * 60, MIN_SAME_STOP_TRANSFER_SEC)
+        // Собираем кандидатов пересадочных остановок, достижимых 1-м плечом из todayData около полуночи,
+        // которые существуют в tomorrowData и имеют ночные/раннеутренние отправления в [00:00..04:00].
+        val earliestArrivalByMidStopId = HashMap<String, Int>()
+        val tripDelayByIdx = todayData.resolveTripDelayArray(tripDelays)
+
+        for (access in todayQuery.originAccesses) {
+            val boardStopIdx = access.stopIdx
+            val minBoardSec = departureTimeSec + access.walkSeconds
+            val pStart = todayData.stopPatternStart(boardStopIdx)
+            val pEnd = todayData.stopPatternEnd(boardStopIdx)
+            for (k in pStart until pEnd) {
+                val pIdx = todayData.stopPatternAt(k)
+                val bPos = todayData.stopPatternPosAt(k)
+                val pCount = todayData.patternStopCount(pIdx)
+                if (bPos >= pCount - 1) continue
+                val tStart = todayData.patternTripStart(pIdx)
+                val tEnd = todayData.patternTripEnd(pIdx)
+                for (t in tStart until tEnd) {
+                    if (!todayData.isTripActiveOnTargetDay(t)) continue
+                    val delay = if (tripDelayByIdx != null) tripDelayByIdx[t] else 0
+                    val depSec = todayData.tripDepartureAt(t, bPos) + delay
+                    if (depSec < minBoardSec || depSec > 86_400 + 2 * 3600) continue
+                    for (pos in (bPos + 1) until pCount) {
+                        val alightIdx = todayData.patternStopAt(pIdx, pos)
+                        val alightStopId = todayData.stopIds[alightIdx]
+                        if (alightStopId in targetStopIds) continue
+                        val arrSec = todayData.tripArrivalAt(t, pos) + delay
+                        if (arrSec < CROSS_MIDNIGHT_START_SEC || arrSec > 86_400 + 3 * 3600) continue
+                        val tomorrowStopIdx = tomorrowData.stopIdToIndex[alightStopId] ?: continue
+                        if (!hasEarlyMorningDeparture(tomorrowData, tomorrowStopIdx, maxSec = 4 * 3600)) continue
+                        val prevBest = earliestArrivalByMidStopId[alightStopId]
+                        if (prevBest == null || arrSec < prevBest) {
+                            earliestArrivalByMidStopId[alightStopId] = arrSec
+                        }
+                    }
+                    break // Достаточно первого подходящего рейса этого паттерна
+                }
+            }
+        }
+
+        if (earliestArrivalByMidStopId.isEmpty()) return emptyList()
+
+        val candidates = earliestArrivalByMidStopId.entries
+            .sortedBy { it.value }
+            .take(MAX_CROSS_MIDNIGHT_HUBS)
+
+        val stitched = ArrayList<TransitJourney>(candidates.size * 2)
+        val tomorrowDate = todayDate.plusDays(1)
+        for ((midStopId, _) in candidates) {
+            val midIdxToday = todayData.stopIdToIndex[midStopId] ?: continue
+            val stage1List = searchUpcomingJourneys(
+                data = todayData,
+                originStopId = originStopId,
+                originLat = originLat,
+                originLon = originLon,
+                targetStopId = midStopId,
+                departureTimeSec = departureTimeSec,
+                tripDelays = tripDelays,
+                tripSettings = tripSettings,
+                limit = 2,
+                originName = originName,
+                targetLat = todayData.stopLats[midIdxToday],
+                targetLon = todayData.stopLons[midIdxToday],
+                targetName = todayData.stopNames[midIdxToday]
+            )
+            if (stage1List.isEmpty()) continue
+            val bestStage1 = stage1List.minByOrNull { it.arrivalTimeSec } ?: continue
+            val tomorrowDepFloor = (bestStage1.arrivalTimeSec + minTransferSec - 86_400).coerceAtLeast(0)
+            val midIdxTomorrow = tomorrowData.stopIdToIndex[midStopId] ?: continue
+            val stage2List = searchUpcomingJourneys(
+                data = tomorrowData,
+                originStopId = midStopId,
+                originLat = tomorrowData.stopLats[midIdxTomorrow],
+                originLon = tomorrowData.stopLons[midIdxTomorrow],
+                targetStopId = targetStopId,
+                departureTimeSec = tomorrowDepFloor,
+                tripDelays = emptyMap(),
+                tripSettings = tripSettings,
+                limit = 2,
+                originName = tomorrowData.stopNames[midIdxTomorrow],
+                targetLat = targetLat,
+                targetLon = targetLon,
+                targetName = targetName
+            )
+            for (rawS2 in stage2List) {
+                val shiftedS2 = shiftJourneyByOneDay(rawS2, tomorrowDate)
+                if (shiftedS2.departureTimeSec - bestStage1.arrivalTimeSec > MAX_CROSS_MIDNIGHT_WAIT_SEC) continue
+                val combined = ViaRouteComposer.stitchJourneys(
+                    stage1 = bestStage1,
+                    stage2 = shiftedS2,
+                    isUlgowy = tripSettings.isUlgowyTicket,
+                    walkingSpeedMps = tripSettings.walkingPace.speedMps,
+                    pedestrianRouter = pedestrianRouter
+                ) ?: continue
+                if (combined.transferCount <= tripSettings.effectiveMaxTransfers) {
+                    val overnightDays = Math.floorDiv(combined.transitDepartureTimeSec, 86_400).coerceAtLeast(0).toLong()
+                    stitched.add(
+                        combined.copy(
+                            id = "xmid_${combined.id}",
+                            departureDate = todayDate.plusDays(overnightDays)
+                        )
+                    )
+                }
+            }
+        }
+        return stitched
+    }
+
+    private fun hasEarlyMorningDeparture(
+        data: RaptorSchedule,
+        stopIdx: Int,
+        maxSec: Int
+    ): Boolean {
+        val pStart = data.stopPatternStart(stopIdx)
+        val pEnd = data.stopPatternEnd(stopIdx)
+        for (k in pStart until pEnd) {
+            val pIdx = data.stopPatternAt(k)
+            val pos = data.stopPatternPosAt(k)
+            if (pos >= data.patternStopCount(pIdx) - 1) continue
+            val tStart = data.patternTripStart(pIdx)
+            val tEnd = data.patternTripEnd(pIdx)
+            for (t in tStart until tEnd) {
+                if (!data.isTripActiveOnTargetDay(t)) continue
+                val dep = data.tripDepartureAt(t, pos)
+                if (dep in 0..maxSec) return true
+                if (dep > maxSec) break
+            }
+        }
+        return false
+    }
+
+    private fun shiftJourneyByOneDay(
+        journey: TransitJourney,
+        nextDate: LocalDate
+    ): TransitJourney {
+        val shift = 86_400
+        val localOvernightDays = Math.floorDiv(journey.transitDepartureTimeSec, 86_400).coerceAtLeast(0).toLong()
+        return journey.copy(
+            id = "d1_${journey.id}",
+            departureTimeSec = journey.departureTimeSec + shift,
+            arrivalTimeSec = journey.arrivalTimeSec + shift,
+            departureDate = nextDate.plusDays(localOvernightDays),
+            legs = journey.legs.map { leg ->
+                when (leg) {
+                    is JourneyLeg.WalkLeg -> leg.copy(
+                        startTimeSec = leg.startTimeSec + shift,
+                        endTimeSec = leg.endTimeSec + shift
+                    )
+                    is JourneyLeg.TransitLeg -> leg.copy(
+                        startTimeSec = leg.startTimeSec + shift,
+                        endTimeSec = leg.endTimeSec + shift,
+                        stops = leg.stops.map { stop ->
+                            stop.copy(
+                                scheduledTimeSec = stop.scheduledTimeSec + shift,
+                                effectiveTimeSec = stop.effectiveTimeSec + shift
+                            )
+                        }
+                    )
+                }
+            }
+        )
+    }
+
     private fun isEveningOrNight(timeSec: Int): Boolean {
         val mod = ((timeSec % 86400) + 86400) % 86400
         return mod >= 21 * 3600 || mod < 6 * 3600
@@ -3437,6 +3788,9 @@ class RaptorEngine(
     companion object {
         private const val INF = Int.MAX_VALUE / 4
         private const val OVERNIGHT_SCAN_FLOOR_SEC = 21 * 3600
+        private const val CROSS_MIDNIGHT_START_SEC = 22 * 3600
+        private const val MAX_CROSS_MIDNIGHT_HUBS = 10
+        private const val MAX_CROSS_MIDNIGHT_WAIT_SEC = 2 * 3600
         private const val PARENT_NONE = 0
         private const val PARENT_ORIGIN = 1
         private const val PARENT_TRANSIT = 2

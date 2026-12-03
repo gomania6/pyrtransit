@@ -37,6 +37,7 @@ import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.routing.CachedRouteResults
 import pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker
+import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.RaptorEngine
 import pl.poznan.pyrtransit.domain.routing.RaptorSchedule
@@ -386,11 +387,17 @@ class RouteResultsViewModel(
             val planned = request.plannedTime
             val targetDate = planned.resolveDate(today)
             val initialDayOffset = ChronoUnit.DAYS.between(today, targetDate).toInt().coerceAtLeast(0)
+            val queryTimeSec = planned.timeSec ?: if (initialDayOffset == 0) {
+                (nowSec - pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.STATIC_DEPARTURE_GRACE_SEC)
+                    .coerceAtLeast(0)
+            } else {
+                8 * 3600
+            }
 
             val graph = if (initialDayOffset == 0) {
                 transitGraphRepository.ensureLoadedForToday()
             } else {
-                transitGraphRepository.buildGraphForDate(targetDate)
+                transitGraphRepository.buildGraphForDate(targetDate, timeOfDaySec = queryTimeSec)
             }
             loadedDayOffset = initialDayOffset
             maxDayOffset = initialDayOffset + 2
@@ -469,15 +476,26 @@ class RouteResultsViewModel(
                 Double.MAX_VALUE
             }
 
-            val queryTimeSec = planned.timeSec ?: if (initialDayOffset == 0) {
-                (nowSec - pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.STATIC_DEPARTURE_GRACE_SEC)
-                    .coerceAtLeast(0)
-            } else {
-                8 * 3600
-            }
             val activeDelays = if (initialDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
 
             val viaEndpoint = request.via
+            val tomorrowGraphForMidnight = if (viaEndpoint == null &&
+                planned.mode == TimeQueryMode.DEPART_AT &&
+                queryTimeSec >= 22 * 3600
+            ) {
+                transitGraphRepository.buildGraphForDate(targetDate.plusDays(1), timeOfDaySec = 0)
+            } else {
+                null
+            }
+            val overnightComplementGraph = if (viaEndpoint == null &&
+                planned.mode == TimeQueryMode.DEPART_AT &&
+                RaptorBinaryStore.isNightWindowSec(queryTimeSec)
+            ) {
+                transitGraphRepository.buildPrevOvernightGraphForDate(targetDate)
+            } else {
+                null
+            }
+
             var results = withContext(Dispatchers.Default) {
                 val raw = if (viaEndpoint != null) {
                     if (planned.mode == TimeQueryMode.ARRIVE_BY && planned.timeSec != null) {
@@ -537,6 +555,25 @@ class RouteResultsViewModel(
                         targetLon = targetAddr?.longitude,
                         targetName = targetAddr?.displayName
                     )
+                } else if (tomorrowGraphForMidnight != null || overnightComplementGraph != null) {
+                    raptorEngine.searchUpcomingDualSlot(
+                        data = graph,
+                        searchDate = targetDate,
+                        originStopId = originStopId,
+                        originLat = cachedOriginLat,
+                        originLon = cachedOriginLon,
+                        targetStopId = targetStopId,
+                        departureTimeSec = queryTimeSec,
+                        tomorrowData = tomorrowGraphForMidnight,
+                        overnightComplementData = overnightComplementGraph,
+                        tripDelays = activeDelays,
+                        tripSettings = settings,
+                        limit = INITIAL_RESULTS_LIMIT,
+                        originName = originName,
+                        targetLat = targetAddr?.latitude,
+                        targetLon = targetAddr?.longitude,
+                        targetName = targetAddr?.displayName
+                    )
                 } else {
                     raptorEngine.searchUpcomingJourneys(
                         data = graph,
@@ -555,6 +592,10 @@ class RouteResultsViewModel(
                     )
                 }
                 raw.map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
+            }
+            if (tomorrowGraphForMidnight != null && results.any { extractDayOffset(it) > loadedDayOffset }) {
+                loadedDayOffset = results.maxOf { extractDayOffset(it) }
+                activeDayGraph = tomorrowGraphForMidnight
             }
 
             // Если на выбранный день рейсов уже нет (например, поздно ночью) — сразу подгружаем рейсы на следующий день с 00:00
@@ -1138,8 +1179,15 @@ class RouteResultsViewModel(
             return journey.copy(departureDate = absoluteDepartureDate)
         }
         val shift = dayOffset * 86_400
+        val existingOffset = extractDayOffset(journey)
+        val newId = if (existingOffset > 0) {
+            val baseId = journey.id.removePrefix("d${existingOffset}_")
+            "d${dayOffset + existingOffset}_$baseId"
+        } else {
+            "d${dayOffset}_${journey.id}"
+        }
         return journey.copy(
-            id = "d${dayOffset}_${journey.id}",
+            id = newId,
             departureTimeSec = journey.departureTimeSec + shift,
             arrivalTimeSec = journey.arrivalTimeSec + shift,
             departureDate = absoluteDepartureDate,

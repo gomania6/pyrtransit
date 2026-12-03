@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.UiMetaDatabase
@@ -25,6 +26,7 @@ import pl.poznan.pyrtransit.domain.model.StopPlatformInfo
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
 import java.time.temporal.TemporalAdjusters
 
@@ -57,10 +59,23 @@ class TransitGraphRepository(
         private set
 
     @Volatile
-    private var binaryStore: RaptorBinaryStore? = null
+    private var primaryBinaryStore: RaptorBinaryStore? = null
 
     @Volatile
-    private var uiCache: UiMetaCache? = null
+    private var primaryUiCache: UiMetaCache? = null
+
+    @Volatile
+    private var prevBinaryStore: RaptorBinaryStore? = null
+
+    @Volatile
+    private var prevUiCache: UiMetaCache? = null
+
+    private val prevUiMetaDatabase: UiMetaDatabase? = uiMetaDatabase?.let {
+        UiMetaDatabase(databaseHolder.appContext, AppConfig.LOCAL_UI_META_PREV_FILENAME)
+    }
+
+    private val uiCache: UiMetaCache?
+        get() = primaryUiCache ?: prevUiCache
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -121,8 +136,13 @@ class TransitGraphRepository(
     private fun isHybridFilesPresent(): Boolean {
         val binFile = databaseHolder.getRaptorBinFile()
         val uiFile = databaseHolder.getUiMetaDbFile()
-        return binFile.exists() && binFile.length() > RaptorBinaryStore.HEADER_SIZE_BYTES &&
+        val primaryPresent = binFile.exists() && binFile.length() > RaptorBinaryStore.HEADER_SIZE_BYTES &&
             uiFile.exists() && uiFile.length() > 0L
+        if (primaryPresent) return true
+        val prevBin = databaseHolder.getRaptorPrevBinFile()
+        val prevUi = databaseHolder.getUiMetaPrevDbFile()
+        return prevBin.exists() && prevBin.length() > RaptorBinaryStore.HEADER_SIZE_BYTES &&
+            ((prevUi.exists() && prevUi.length() > 0L) || (uiFile.exists() && uiFile.length() > 0L))
     }
 
     private fun updateGraphState(schedule: RaptorSchedule?) {
@@ -133,10 +153,14 @@ class TransitGraphRepository(
     @Synchronized
     fun closeBinaryStoreForAtomicReplace() {
         realtimeRepository?.bindBinaryStore(null)
-        runCatching { binaryStore?.close() }
-        binaryStore = null
-        uiCache = null
+        runCatching { primaryBinaryStore?.close() }
+        runCatching { prevBinaryStore?.close() }
+        primaryBinaryStore = null
+        primaryUiCache = null
+        prevBinaryStore = null
+        prevUiCache = null
         uiMetaDatabase?.close()
+        prevUiMetaDatabase?.close()
         cachedStopGroups = null
         cachedStopPlatforms = null
         cachedAlternateDayGraph = null
@@ -148,12 +172,11 @@ class TransitGraphRepository(
     }
 
     @Synchronized
-    private fun ensureBinaryStoreAndUiCache(): Pair<RaptorBinaryStore, UiMetaCache>? {
-        val existingStore = binaryStore
-        val existingUi = uiCache
-        if (existingStore != null && existingUi != null && !existingStore.isExpired()) {
-            lastLoadError = null
-            return existingStore to existingUi
+    private fun ensurePrimarySlotBundle(todayEpochDay: Long): ScheduleSlotBundle? {
+        val existingStore = primaryBinaryStore
+        val existingUi = primaryUiCache
+        if (existingStore != null && existingUi != null && !existingStore.isExpired(todayEpochDay)) {
+            return ScheduleSlotBundle(ScheduleSlotKind.CURRENT, existingStore, existingUi)
         }
         val binFile = databaseHolder.getRaptorBinFile()
         val uiDb = uiMetaDatabase ?: run {
@@ -161,79 +184,185 @@ class TransitGraphRepository(
             return null
         }
         if (!binFile.exists() || binFile.length() <= RaptorBinaryStore.HEADER_SIZE_BYTES || !uiDb.isAvailable()) {
-            lastLoadError = "Файлы графа отсутствуют (bin=${binFile.exists()}/${binFile.length()}, ui=${uiDb.isAvailable()})"
             return null
         }
         uiDb.reload()
-        val todayEpochDay = LocalDate.now(WARSAW_ZONE).toEpochDay()
-        val validation = RaptorBinaryStore.validateFile(binFile, verifyCrc = true, todayEpochDay = todayEpochDay)
-        if (validation.baseEpochDay > 0 && todayEpochDay < validation.baseEpochDay.toLong()) {
-            todayUncoveredByHybrid = true
-            lastLoadError = "База расписания не покрывает сегодняшнюю дату (today=$todayEpochDay, base=${validation.baseEpochDay})"
-            closeBinaryStoreForAtomicReplace()
-            databaseHolder.deleteHybridFilesAtomically()
-            return null
-        }
+        val validation = RaptorBinaryStore.validateFile(
+            file = binFile,
+            verifyCrc = true,
+            todayEpochDay = todayEpochDay,
+            allowFutureStart = true
+        )
         if (!validation.isValid || validation.numStops <= 0 || validation.numTrips <= 0) {
             lastLoadError = "Ошибка валидации raptor_engine.bin: ${validation.error ?: "stops=${validation.numStops}, trips=${validation.numTrips}"}"
-            closeBinaryStoreForAtomicReplace()
-            databaseHolder.deleteHybridFilesAtomically()
+            runCatching { primaryBinaryStore?.close() }
+            primaryBinaryStore = null
+            primaryUiCache = null
+            uiDb.close()
+            databaseHolder.deleteHybridFilesAtomically(includePrev = false)
             return null
         }
         if (!uiDb.validateIntegrity(expectedStopsCount = validation.numStops)) {
             lastLoadError = uiDb.lastValidationError ?: "Ошибка целостности ui_meta.db"
-            closeBinaryStoreForAtomicReplace()
-            databaseHolder.deleteHybridFilesAtomically()
+            runCatching { primaryBinaryStore?.close() }
+            primaryBinaryStore = null
+            primaryUiCache = null
+            uiDb.close()
+            databaseHolder.deleteHybridFilesAtomically(includePrev = false)
             return null
         }
         return runCatching {
-            val store = RaptorBinaryStore.open(binFile, verifyCrc = false, todayEpochDay = todayEpochDay)
+            val store = RaptorBinaryStore.open(
+                file = binFile,
+                verifyCrc = false,
+                todayEpochDay = todayEpochDay,
+                allowFutureStart = true
+            )
             val stops = uiDb.getAllStops()
             val routesUi = uiDb.getAllRoutesUi()
             if (stops.size != store.numStops || routesUi.isEmpty()) {
                 lastLoadError = "Несовпадение метаданных UI (stops=${stops.size}/${store.numStops}, routes=${routesUi.size})"
                 runCatching { store.close() }
-                closeBinaryStoreForAtomicReplace()
-                databaseHolder.deleteHybridFilesAtomically()
+                uiDb.close()
+                databaseHolder.deleteHybridFilesAtomically(includePrev = false)
                 return null
             }
-            val cache = UiMetaCache(
-                stops = stops,
-                routesUi = routesUi
-            )
-            binaryStore = store
-            uiCache = cache
-            lastLoadError = null
-            todayUncoveredByHybrid = false
-            realtimeRepository?.bindBinaryStore(store)
-            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true, includeTmpFiles = false)
-            store to cache
+            val cache = UiMetaCache(stops = stops, routesUi = routesUi)
+            primaryBinaryStore = store
+            primaryUiCache = cache
+            ScheduleSlotBundle(ScheduleSlotKind.CURRENT, store, cache)
         }.getOrElse { e ->
-            lastLoadError = "Ошибка открытия графа: ${e.message ?: e.javaClass.simpleName}"
-            closeBinaryStoreForAtomicReplace()
-            databaseHolder.deleteHybridFilesAtomically()
+            lastLoadError = "Ошибка открытия raptor_engine.bin: ${e.message ?: e.javaClass.simpleName}"
+            runCatching { primaryBinaryStore?.close() }
+            primaryBinaryStore = null
+            primaryUiCache = null
+            uiDb.close()
+            databaseHolder.deleteHybridFilesAtomically(includePrev = false)
             null
         }
     }
 
-    suspend fun hasDatabaseData(): Boolean = withContext(Dispatchers.IO) {
-        val binFile = databaseHolder.getRaptorBinFile()
-        val uiFile = databaseHolder.getUiMetaDbFile()
-        if (binFile.exists() || uiFile.exists()) {
-            if (isHybridFilesPresent()) {
-                val todayEpochDay = LocalDate.now(WARSAW_ZONE).toEpochDay()
-                val v = RaptorBinaryStore.validateFile(binFile, verifyCrc = true, todayEpochDay = todayEpochDay)
-                if (v.baseEpochDay > 0 && todayEpochDay < v.baseEpochDay.toLong()) {
-                    todayUncoveredByHybrid = true
+    @Synchronized
+    private fun ensurePreviousSlotBundle(
+        todayEpochDay: Long,
+        fallbackPrimaryUi: UiMetaCache?
+    ): ScheduleSlotBundle? {
+        val existingStore = prevBinaryStore
+        val existingUi = prevUiCache
+        if (existingStore != null && existingUi != null && !existingStore.isExpired(todayEpochDay)) {
+            return ScheduleSlotBundle(ScheduleSlotKind.PREVIOUS, existingStore, existingUi)
+        }
+        val prevBinFile = databaseHolder.getRaptorPrevBinFile()
+        if (!prevBinFile.exists() || prevBinFile.length() <= RaptorBinaryStore.HEADER_SIZE_BYTES) {
+            return null
+        }
+        val validation = RaptorBinaryStore.validateFile(
+            file = prevBinFile,
+            verifyCrc = true,
+            todayEpochDay = todayEpochDay,
+            allowFutureStart = false
+        )
+        if (!validation.isValid || validation.numStops <= 0 || validation.numTrips <= 0) {
+            runCatching { prevBinaryStore?.close() }
+            prevBinaryStore = null
+            prevUiCache = null
+            prevUiMetaDatabase?.close()
+            databaseHolder.deletePrevHybridFilesAtomically()
+            return null
+        }
+        val prevUiDb = prevUiMetaDatabase
+        val resolvedCache: UiMetaCache? = if (prevUiDb != null && prevUiDb.isAvailable()) {
+            prevUiDb.reload()
+            if (prevUiDb.validateIntegrity(expectedStopsCount = validation.numStops)) {
+                val stops = prevUiDb.getAllStops()
+                val routesUi = prevUiDb.getAllRoutesUi()
+                if (stops.size == validation.numStops && routesUi.isNotEmpty()) {
+                    UiMetaCache(stops = stops, routesUi = routesUi)
+                } else {
+                    null
                 }
-                val uiOk = uiMetaDatabase?.validateIntegrity(expectedStopsCount = v.numStops) ?: true
-                if (v.isValid && v.numStops > 0 && v.numTrips > 0 && todayEpochDay >= v.baseEpochDay.toLong() && uiOk) {
-                    todayUncoveredByHybrid = false
-                    return@withContext true
-                }
+            } else {
+                null
             }
-            closeBinaryStoreForAtomicReplace()
-            databaseHolder.deleteHybridFilesAtomically()
+        } else {
+            fallbackPrimaryUi?.takeIf { it.stops.size == validation.numStops && it.routesUi.isNotEmpty() }
+        }
+        if (resolvedCache == null) {
+            runCatching { prevBinaryStore?.close() }
+            prevBinaryStore = null
+            prevUiCache = null
+            prevUiMetaDatabase?.close()
+            databaseHolder.deletePrevHybridFilesAtomically()
+            return null
+        }
+        return runCatching {
+            val store = RaptorBinaryStore.open(
+                file = prevBinFile,
+                verifyCrc = false,
+                todayEpochDay = todayEpochDay,
+                allowFutureStart = false
+            )
+            prevBinaryStore = store
+            prevUiCache = resolvedCache
+            ScheduleSlotBundle(ScheduleSlotKind.PREVIOUS, store, resolvedCache)
+        }.getOrElse {
+            runCatching { prevBinaryStore?.close() }
+            prevBinaryStore = null
+            prevUiCache = null
+            prevUiMetaDatabase?.close()
+            databaseHolder.deletePrevHybridFilesAtomically()
+            null
+        }
+    }
+
+    @Synchronized
+    private fun ensureDualSlotBundles(
+        todayEpochDay: Long = LocalDate.now(WARSAW_ZONE).toEpochDay()
+    ): Pair<ScheduleSlotBundle?, ScheduleSlotBundle?> {
+        val primary = ensurePrimarySlotBundle(todayEpochDay)
+        val previous = ensurePreviousSlotBundle(todayEpochDay, fallbackPrimaryUi = primary?.uiCache)
+        if (primary != null || previous != null) {
+            lastLoadError = null
+            databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true, includeTmpFiles = false)
+        }
+        return primary to previous
+    }
+
+    private fun selectScheduleForDate(
+        date: LocalDate,
+        timeOfDaySec: Int? = null
+    ): SelectedScheduleForDate? {
+        val (primary, previous) = ensureDualSlotBundles(LocalDate.now(WARSAW_ZONE).toEpochDay())
+        return DualSlotScheduleSelector.selectSchedule(
+            current = primary,
+            previous = previous,
+            searchDate = date,
+            timeOfDaySec = timeOfDaySec
+        )
+    }
+
+    /**
+     * Возвращает опциональный дополнительный граф из `raptor_engine_prev.bin` для ночного окна `00:00–04:00`
+     * переходного дня (когда `raptor_engine.bin` начинается с [date], а вчерашние `24:00+` ночные рейсы
+     * находятся в резервном слоте `prev`).
+     */
+    suspend fun buildPrevOvernightGraphForDate(date: LocalDate): MmapRaptorSchedule? =
+        withContext(Dispatchers.Default) {
+            selectScheduleForDate(date = date, timeOfDaySec = 0)?.overnightComplementSchedule
+        }
+
+    suspend fun hasDatabaseData(): Boolean = withContext(Dispatchers.IO) {
+        val today = LocalDate.now(WARSAW_ZONE)
+        val nowTimeSec = LocalTime.now(WARSAW_ZONE).toSecondOfDay()
+        val (primary, previous) = ensureDualSlotBundles(today.toEpochDay())
+        if (primary != null || previous != null) {
+            val selected = DualSlotScheduleSelector.selectSlot(primary, previous, today, nowTimeSec)
+            if (selected != null) {
+                todayUncoveredByHybrid = false
+                return@withContext true
+            }
+            // Основной файл валиден (например, начинается с завтрашнего дня), но сегодняшний день не покрыт
+            todayUncoveredByHybrid = true
         }
         databaseHolder.hasNonEmptyDatabaseFile() && dao.getStopCount() > 0 && dao.getTripCount() > 0
     }
@@ -244,62 +373,45 @@ class TransitGraphRepository(
     fun getDatabaseLastModifiedMs(): Long {
         val bin = databaseHolder.getRaptorBinFile()
         if (bin.exists() && bin.length() > 0L) return bin.lastModified()
+        val prevBin = databaseHolder.getRaptorPrevBinFile()
+        if (prevBin.exists() && prevBin.length() > 0L) return prevBin.lastModified()
         val f = databaseHolder.getDatabaseFile()
         return if (f.exists()) f.lastModified() else 0L
     }
 
     /**
-     * Проверяет наличие валидного `raptor_engine.bin` (`PYRT` + `CRC32` + `today <= baseEpochDay + 60`)
-     * и `ui_meta.db` (с fallback на Room), немедленно скрывая баннер отсутствующего расписания.
+     * Проверяет наличие валидного двухслотового гибридного расписания (`raptor_engine.bin` + `raptor_engine_prev.bin`)
+     * с покрытием сегодняшней даты (с fallback на Room), немедленно скрывая баннер отсутствующего расписания.
      */
     suspend fun verifyLocalScheduleStatus(
         today: LocalDate = LocalDate.now(WARSAW_ZONE)
     ): LocalScheduleStatus = withContext(Dispatchers.IO) {
-        val binFile = databaseHolder.getRaptorBinFile()
-        val uiFile = databaseHolder.getUiMetaDbFile()
-        if (binFile.exists() || uiFile.exists()) {
-            if (binFile.exists() && binFile.length() > RaptorBinaryStore.HEADER_SIZE_BYTES &&
-                uiFile.exists() && uiFile.length() > 0L
-            ) {
-                val todayEpochDay = today.toEpochDay()
-                val validation = RaptorBinaryStore.validateFile(
-                    file = binFile,
-                    verifyCrc = true,
-                    todayEpochDay = todayEpochDay
-                )
-                if (validation.baseEpochDay > 0 && todayEpochDay < validation.baseEpochDay.toLong()) {
-                    todayUncoveredByHybrid = true
-                }
-                val uiOk = if (validation.isValid && validation.numStops > 0 && validation.numTrips > 0) {
-                    uiMetaDatabase?.validateIntegrity(expectedStopsCount = validation.numStops) ?: true
-                } else {
-                    false
-                }
-                if (validation.isValid &&
-                    validation.numStops > 0 &&
-                    validation.numTrips > 0 &&
-                    todayEpochDay >= validation.baseEpochDay.toLong() &&
-                    uiOk
-                ) {
-                    todayUncoveredByHybrid = false
-                    val maxValidDate = LocalDate.ofEpochDay(validation.baseEpochDay.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
-                    val maxYyyymmdd = ServiceCalendarResolver.toYyyymmdd(maxValidDate)
-                    return@withContext evaluateScheduleValidity(
-                        fileExists = true,
-                        fileSizeBytes = binFile.length(),
-                        stopsCount = validation.numStops,
-                        tripsCount = validation.numTrips,
-                        maxCalendarEndDateYyyymmdd = maxYyyymmdd,
-                        todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
-                    ).also { status ->
-                        _localScheduleStatus.value = status
-                        if (!status.isReady) _isReady.value = false
-                    }
+        val nowTimeSec = LocalTime.now(WARSAW_ZONE).toSecondOfDay()
+        val (primary, previous) = ensureDualSlotBundles(today.toEpochDay())
+        if (primary != null || previous != null) {
+            val selectedToday = DualSlotScheduleSelector.selectSlot(primary, previous, today, nowTimeSec)
+            if (selectedToday != null) {
+                todayUncoveredByHybrid = false
+                val maxBaseEpoch = listOfNotNull(primary?.store?.baseEpochDay, previous?.store?.baseEpochDay).maxOrNull()
+                    ?: selectedToday.store.baseEpochDay
+                val maxValidDate = LocalDate.ofEpochDay(maxBaseEpoch.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
+                val maxYyyymmdd = ServiceCalendarResolver.toYyyymmdd(maxValidDate)
+                val totalBinBytes = (primary?.store?.file?.length() ?: 0L) + (previous?.store?.file?.length() ?: 0L)
+                return@withContext evaluateScheduleValidity(
+                    fileExists = true,
+                    fileSizeBytes = totalBinBytes.coerceAtLeast(selectedToday.store.file.length()),
+                    stopsCount = selectedToday.store.numStops,
+                    tripsCount = selectedToday.store.numTrips,
+                    maxCalendarEndDateYyyymmdd = maxYyyymmdd,
+                    todayYyyymmdd = ServiceCalendarResolver.toYyyymmdd(today)
+                ).also { status ->
+                    _localScheduleStatus.value = status
+                    if (!status.isReady) _isReady.value = false
                 }
             }
-            // Гибридные файлы присутствуют частично или повреждены — удаляем до инициализации
-            closeBinaryStoreForAtomicReplace()
-            databaseHolder.deleteHybridFilesAtomically()
+            // Валидный файл начинается в будущем, а резервного prev на сегодня нет — не удаляем файл,
+            // но сигнализируем о необходимости подкачки резервного/аварийного расписания на сегодня
+            todayUncoveredByHybrid = true
         }
 
         val dbFile = databaseHolder.getDatabaseFile()
@@ -337,9 +449,13 @@ class TransitGraphRepository(
     }
 
     suspend fun hasRailData(): Boolean = withContext(Dispatchers.IO) {
-        ensureBinaryStoreAndUiCache()?.let { (_, ui) ->
-            return@withContext ui.routesUi.any { it.routeType == 2 || it.routeType == 100 || it.routeType == 109 }
+        val (primary, previous) = ensureDualSlotBundles()
+        listOfNotNull(primary, previous).forEach { bundle ->
+            if (bundle.uiCache.routesUi.any { it.routeType == 2 || it.routeType == 100 || it.routeType == 109 }) {
+                return@withContext true
+            }
         }
+        if (primary != null || previous != null) return@withContext false
         dao.getRailRouteCount() > 0 && dao.getRailTripCount() > 0
     }
 
@@ -369,25 +485,34 @@ class TransitGraphRepository(
     }
 
     /**
-     * Строит (или мгновенно оборачивает `mmap`-граф) RAPTOR на произвольную дату.
+     * Строит (или мгновенно оборачивает `mmap`-граф из нужного слота `current`/`previous`)
+     * RAPTOR на произвольную дату [date] и опциональное время суток [timeOfDaySec].
      */
-    suspend fun buildGraphForDate(date: LocalDate): RaptorSchedule? = mutex.withLock {
+    suspend fun buildGraphForDate(
+        date: LocalDate,
+        timeOfDaySec: Int? = null
+    ): RaptorSchedule? = mutex.withLock {
         val dateInt = ServiceCalendarResolver.toYyyymmdd(date)
         val todayGraph = _graph.value
         if (todayGraph != null && todayGraph.serviceDateYyyymmdd == dateInt) {
-            return@withLock todayGraph
+            val matchesTime = todayGraph !is MmapRaptorSchedule ||
+                timeOfDaySec == null ||
+                todayGraph.hasServiceForDate(date, timeOfDaySec)
+            if (matchesTime) return@withLock todayGraph
         }
         cachedAlternateDayGraph?.let { (cachedDate, cachedGraph) ->
-            if (cachedDate == dateInt) return@withLock cachedGraph
+            if (cachedDate == dateInt) {
+                val matchesTime = cachedGraph !is MmapRaptorSchedule ||
+                    timeOfDaySec == null ||
+                    cachedGraph.hasServiceForDate(date, timeOfDaySec)
+                if (matchesTime) return@withLock cachedGraph
+            }
         }
         withContext(Dispatchers.Default) {
-            ensureBinaryStoreAndUiCache()?.let { (store, cache) ->
-                val dayOffset = store.dayOffsetFor(date)
-                if (dayOffset in 0..RaptorBinaryStore.VALIDITY_WINDOW_DAYS.toInt()) {
-                    val mmapSchedule = MmapRaptorSchedule(store, dayOffset, cache, dateInt)
-                    cachedAlternateDayGraph = dateInt to mmapSchedule
-                    return@withContext mmapSchedule
-                }
+            selectScheduleForDate(date = date, timeOfDaySec = timeOfDaySec)?.let { selected ->
+                val mmapSchedule = selected.primarySchedule
+                cachedAlternateDayGraph = dateInt to mmapSchedule
+                return@withContext mmapSchedule
             }
             // 1. Быстрая загрузка из бинарного кэша на диске (~50–120 мс)
             val dbFingerprint = databaseHolder.getDatabaseFingerprint()
@@ -462,29 +587,42 @@ class TransitGraphRepository(
         withContext(Dispatchers.Default) {
             _isLoading.value = true
             try {
-                // 0. Мгновенный zero-copy старт через mmap (raptor_engine.bin + ui_meta.db, < 5 мс)
+                // 0. Мгновенный zero-copy старт через двухслотовый mmap (`raptor_engine.bin` + `raptor_engine_prev.bin`, < 5 мс)
                 if (forceRebuild) {
-                    runCatching { binaryStore?.close() }
-                    binaryStore = null
-                    uiCache = null
+                    runCatching { primaryBinaryStore?.close() }
+                    runCatching { prevBinaryStore?.close() }
+                    primaryBinaryStore = null
+                    primaryUiCache = null
+                    prevBinaryStore = null
+                    prevUiCache = null
                     uiMetaDatabase?.reload()
+                    prevUiMetaDatabase?.reload()
                 }
-                ensureBinaryStoreAndUiCache()?.let { (store, cache) ->
-                    val dayOffset = store.dayOffsetFor(date)
-                    if (dayOffset in 0..RaptorBinaryStore.VALIDITY_WINDOW_DAYS.toInt()) {
-                        val mmapSchedule = MmapRaptorSchedule(store, dayOffset, cache, dateInt)
-                        cachedStopGroups = groupStopsFromRaptorData(mmapSchedule)
-                        cachedAlternateDayGraph = null
-                        cachedRouteResults = null
-                        todayUncoveredByHybrid = false
-                        updateGraphState(mmapSchedule)
-                        return@withContext mmapSchedule
-                    } else {
-                        if (dayOffset < 0) {
-                            todayUncoveredByHybrid = true
-                        }
-                        lastLoadError = "База расписания не покрывает выбранную дату (dayOffset=$dayOffset)"
+                val today = LocalDate.now(WARSAW_ZONE)
+                val timeOfDaySec = if (date == today) LocalTime.now(WARSAW_ZONE).toSecondOfDay() else null
+                val (primaryBundle, prevBundle) = ensureDualSlotBundles(today.toEpochDay())
+                val selected = DualSlotScheduleSelector.selectSchedule(
+                    current = primaryBundle,
+                    previous = prevBundle,
+                    searchDate = date,
+                    timeOfDaySec = timeOfDaySec
+                )
+                if (selected != null) {
+                    val mmapSchedule = selected.primarySchedule
+                    if (date == today) {
+                        realtimeRepository?.bindBinaryStore(mmapSchedule.store)
                     }
+                    cachedStopGroups = groupStopsFromRaptorData(mmapSchedule)
+                    cachedAlternateDayGraph = null
+                    cachedRouteResults = null
+                    todayUncoveredByHybrid = false
+                    updateGraphState(mmapSchedule)
+                    return@withContext mmapSchedule
+                } else if (primaryBundle != null || prevBundle != null) {
+                    if (date == today) {
+                        todayUncoveredByHybrid = true
+                    }
+                    lastLoadError = "База расписания не покрывает выбранную дату ($date)"
                 }
                 // 1. Сверхбыстрый путь: бинарный кэш графа на диске (~50–120 мс вместо 4–6 сек из SQLite)
                 val dbFingerprint = databaseHolder.getDatabaseFingerprint()
@@ -1071,7 +1209,7 @@ class TransitGraphRepository(
 
     suspend fun getStopById(stopId: String): StopEntity? =
         withContext(Dispatchers.IO) {
-            uiCache?.let { cache ->
+            listOfNotNull(primaryUiCache, prevUiCache).forEach { cache ->
                 val idx = cache.stopIdToIndex[stopId]
                 if (idx != null) return@withContext cache.stops[idx]
             }
@@ -1084,6 +1222,11 @@ class TransitGraphRepository(
             val uiDb = uiMetaDatabase
             if (uiDb != null && uiDb.isAvailable()) {
                 val pts = uiDb.getShapePoints(shapeId)
+                if (pts.isNotEmpty()) return@withContext pts
+            }
+            val prevUiDb = prevUiMetaDatabase
+            if (prevUiDb != null && prevUiDb.isAvailable()) {
+                val pts = prevUiDb.getShapePoints(shapeId)
                 if (pts.isNotEmpty()) return@withContext pts
             }
             dao.getShapePoints(shapeId)
@@ -1142,8 +1285,18 @@ class TransitGraphRepository(
     }
 
     suspend fun clearGraphCachesAndReload(): RaptorSchedule? {
-        val hybridValid = isHybridFilesPresent() &&
-            RaptorBinaryStore.validateFile(databaseHolder.getRaptorBinFile(), verifyCrc = false).isValid
+        val hybridValid = isHybridFilesPresent() && (
+            RaptorBinaryStore.validateFile(
+                databaseHolder.getRaptorBinFile(),
+                verifyCrc = false,
+                allowFutureStart = true
+            ).isValid ||
+                RaptorBinaryStore.validateFile(
+                    databaseHolder.getRaptorPrevBinFile(),
+                    verifyCrc = false,
+                    allowFutureStart = false
+                ).isValid
+            )
         databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = hybridValid)
         databaseHolder.clearGraphCaches()
         cachedAlternateDayGraph = null
@@ -1155,13 +1308,16 @@ class TransitGraphRepository(
         databaseHolder.computeStorageBreakdown()
 
     suspend fun getDatabaseCounts(): Pair<Int, Int> = withContext(Dispatchers.IO) {
-        if (isHybridFilesPresent()) {
-            val todayEpochDay = LocalDate.now(WARSAW_ZONE).toEpochDay()
-            val v = RaptorBinaryStore.validateFile(databaseHolder.getRaptorBinFile(), verifyCrc = false, todayEpochDay = todayEpochDay)
-            val uiOk = uiMetaDatabase?.validateIntegrity(expectedStopsCount = v.numStops) ?: true
-            if (v.isValid && todayEpochDay >= v.baseEpochDay.toLong() && uiOk) {
-                return@withContext v.numStops to v.numTrips
-            }
+        val today = LocalDate.now(WARSAW_ZONE)
+        val (primary, previous) = ensureDualSlotBundles(today.toEpochDay())
+        val activeSlot = DualSlotScheduleSelector.selectSlot(
+            current = primary,
+            previous = previous,
+            searchDate = today,
+            timeOfDaySec = LocalTime.now(WARSAW_ZONE).toSecondOfDay()
+        ) ?: primary ?: previous
+        if (activeSlot != null) {
+            return@withContext activeSlot.store.numStops to activeSlot.store.numTrips
         }
         dao.getStopCount() to dao.getTripCount()
     }
@@ -1388,7 +1544,11 @@ class TransitGraphRepository(
      * даже если конкретная ветка ходит только по будням, чтобы вкладка «Поезда» не пустела.
      */
     suspend fun getAllRoutesSorted(date: LocalDate = LocalDate.now(WARSAW_ZONE)): List<RouteEntity> = withContext(Dispatchers.IO) {
-        ensureBinaryStoreAndUiCache()?.let { (store, cache) ->
+        val (primary, previous) = ensureDualSlotBundles()
+        val chosen = DualSlotScheduleSelector.selectSlot(primary, previous, date)
+        chosen?.let { slot ->
+            val store = slot.store
+            val cache = slot.uiCache
             val dayOffset = store.dayOffsetFor(date).coerceIn(0, 63)
             val activeRouteIds = HashSet<String>(cache.routesUi.size)
             for (p in 0 until store.numPatterns) {
@@ -1407,7 +1567,12 @@ class TransitGraphRepository(
                     }
                 }
             }
-            val distinct = uiMetaDatabase?.getDistinctRoutes() ?: emptyList()
+            val uiDbForSlot = if (slot.kind == ScheduleSlotKind.PREVIOUS && prevUiMetaDatabase?.isAvailable() == true) {
+                prevUiMetaDatabase
+            } else {
+                uiMetaDatabase
+            }
+            val distinct = uiDbForSlot?.getDistinctRoutes() ?: emptyList()
             val filtered = if (activeRouteIds.isNotEmpty()) {
                 distinct.filter { route ->
                     val isRail = route.routeType == 2 || route.routeType == 100 || route.routeType == 109 || route.routeId.startsWith(RAIL_SERVICE_PREFIX)
@@ -1492,12 +1657,20 @@ class TransitGraphRepository(
             TimetableDayType.SUNDAY -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
         }
 
-        ensureBinaryStoreAndUiCache()?.let { (store, cache) ->
+        val (primary, previous) = ensureDualSlotBundles()
+        val chosen = DualSlotScheduleSelector.selectSlot(primary, previous, targetDate)
+        chosen?.let { slot ->
+            val uiDbForSlot = if (slot.kind == ScheduleSlotKind.PREVIOUS && prevUiMetaDatabase?.isAvailable() == true) {
+                prevUiMetaDatabase
+            } else {
+                uiMetaDatabase
+            }
             return@withContext loadStaticTimetableFromBinaryStore(
-                store = store,
-                cache = cache,
+                store = slot.store,
+                cache = slot.uiCache,
                 route = route,
-                targetDate = targetDate
+                targetDate = targetDate,
+                uiDb = uiDbForSlot
             )
         }
         val activeServices = resolveActiveServicesForDate(targetDate, dayTypeOverride = dayType)
@@ -1585,7 +1758,8 @@ class TransitGraphRepository(
         store: RaptorBinaryStore,
         cache: UiMetaCache,
         route: RouteEntity,
-        targetDate: LocalDate
+        targetDate: LocalDate,
+        uiDb: UiMetaDatabase? = uiMetaDatabase
     ): List<StaticDirectionTimetable> {
         val dayOffset = store.dayOffsetFor(targetDate).coerceIn(0, 63)
         data class PatternTrips(val patternIdx: Int, val headsign: String, val trips: List<Int>)
@@ -1735,7 +1909,9 @@ class TransitGraphRepository(
             val fullestOverall = patternsWithMeta
                 .maxWithOrNull(compareBy<Triple<PatternTrips, Int, String>> { it.second }.thenBy { it.first.trips.size })!!
             val shapePts = fullestWithShape?.let { (_, _, sid) ->
-                uiMetaDatabase?.getShapePoints(sid)?.map { it.lat to it.lon }
+                (uiDb?.getShapePoints(sid)?.takeIf { it.isNotEmpty() }
+                    ?: uiMetaDatabase?.getShapePoints(sid))
+                    ?.map { it.lat to it.lon }
             }?.takeIf { it.size >= 2 }.orEmpty()
             val refPattern = fullestWithShape?.first ?: fullestOverall.first
             val refStopCoords = List(store.patternStopCount(refPattern.patternIdx)) { pos ->

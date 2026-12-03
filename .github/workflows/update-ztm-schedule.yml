@@ -58,7 +58,81 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="schedule-latest"
+          PREV_TAG="schedule-prev"
+
           if gh release view "$TAG" >/dev/null 2>&1; then
+            # 1. Ротация текущего schedule-latest -> schedule-prev (для «холодного старта» через releases?per_page=5)
+            rm -rf prev_dist existing_prev_meta
+            mkdir -p prev_dist existing_prev_meta
+            if gh release download "$TAG" \
+                -p "raptor_engine.bin.gz" \
+                -p "ui_meta.db.gz" \
+                -p "version.json" \
+                -D prev_dist 2>/dev/null; then
+              gh release download "$PREV_TAG" -p "version.json" -D existing_prev_meta 2>/dev/null || true
+              SHOULD_ROTATE=$(python - <<'PY'
+          import datetime as dt, json
+          from pathlib import Path
+
+          try:
+              from zoneinfo import ZoneInfo
+              today = dt.datetime.now(ZoneInfo("Europe/Warsaw")).date()
+          except Exception:
+              today = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)).date()
+          today_epoch = (today - dt.date(1970, 1, 1)).days
+
+          def load_meta(path):
+              p = Path(path)
+              if not p.exists():
+                  return None
+              try:
+                  return json.loads(p.read_text(encoding="utf-8"))
+              except Exception:
+                  return None
+
+          cur_meta = load_meta("prev_dist/version.json")
+          new_meta = load_meta("dist/version.json")
+          old_prev_meta = load_meta("existing_prev_meta/version.json")
+
+          if not cur_meta or not new_meta:
+              print("false")
+          elif not (Path("prev_dist/raptor_engine.bin.gz").is_file() and Path("prev_dist/ui_meta.db.gz").is_file()):
+              print("false")
+          elif int(cur_meta.get("format_version") or 0) < 2:
+              print("false")
+          elif cur_meta.get("raptor_bin_sha256") and cur_meta.get("raptor_bin_sha256") == new_meta.get("raptor_bin_sha256") and old_prev_meta:
+              # При force_rebuild того же выпуска не затираем существующий schedule-prev дубликатом
+              print("false")
+          else:
+              cur_base = int(cur_meta.get("base_epoch_day") or 0)
+              new_base = int(new_meta.get("base_epoch_day") or 0)
+              old_prev_base = int((old_prev_meta or {}).get("base_epoch_day") or 0)
+              cur_covers_today = 0 < cur_base <= today_epoch
+              new_covers_today = 0 < new_base <= today_epoch
+              old_prev_covers_today = 0 < old_prev_base <= today_epoch
+              if not cur_covers_today and not new_covers_today and old_prev_covers_today:
+                  # Повторное дневное обновление будущего фида: сохраняем schedule-prev, покрывающий сегодня
+                  print("false")
+              else:
+                  print("true")
+          PY
+          )
+              if [ "$SHOULD_ROTATE" = "true" ]; then
+                PREV_FEED_VER=$(python -c 'import json; print(json.load(open("prev_dist/version.json")).get("feed_version") or "prev")' 2>/dev/null || echo "prev")
+                # Пересоздаём релиз schedule-prev, чтобы его published_at всегда оставался в топ-5 releases?per_page=5
+                gh release delete "$PREV_TAG" --cleanup-tag -y 2>/dev/null || true
+                git push origin --delete "$PREV_TAG" 2>/dev/null || true
+                gh release create "$PREV_TAG" \
+                  prev_dist/raptor_engine.bin.gz \
+                  prev_dist/ui_meta.db.gz \
+                  prev_dist/version.json \
+                  --title "ZTM Poznań Hybrid Schedule — Previous ($PREV_FEED_VER)" \
+                  --notes "Резервный предыдущий выпуск расписания ZTM Poznań + KW/Polregio + SKA Swarzędz для бесшовного покрытия текущего дня при холодном старте PyrTransit."
+              fi
+            fi
+            rm -rf prev_dist existing_prev_meta
+
+            # 2. Обновляем основной релиз schedule-latest
             gh release upload "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json --clobber
             gh release delete-asset "$TAG" poznan_schedule.db.gz -y || true
             gh release delete-asset "$TAG" raptor_graphs.bundle.gz -y || true

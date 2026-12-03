@@ -88,8 +88,18 @@ object AppConfig {
     /** Локальное имя бинарного графа RAPTOR в `context.filesDir`. */
     const val LOCAL_RAPTOR_BIN_FILENAME = "raptor_engine.bin"
 
+    /** Резервный слот бинарного графа RAPTOR (предыдущий выпуск) для бесшовного покрытия сегодняшнего дня. */
+    const val LOCAL_RAPTOR_PREV_BIN_FILENAME = "raptor_engine_prev.bin"
+
     /** Локальное имя лёгкой UI SQLite-базы в `context.filesDir`. */
     const val LOCAL_UI_META_FILENAME = "ui_meta.db"
+
+    /** Резервный слот лёгкой UI SQLite-базы, парный к `raptor_engine_prev.bin`. */
+    const val LOCAL_UI_META_PREV_FILENAME = "ui_meta_prev.db"
+
+    /** GitHub Releases API для автоматического поиска предыдущего выпуска расписания при холодном старте. */
+    const val SCHEDULE_RELEASES_API_URL =
+        "https://api.github.com/repos/gomania6/pyrtransit/releases?per_page=5"
 
     /** Имя локального файла базы Room (для прямого GTFS ZIP fallback) */
     const val DATABASE_NAME = "ztm_poznan_gtfs.db"

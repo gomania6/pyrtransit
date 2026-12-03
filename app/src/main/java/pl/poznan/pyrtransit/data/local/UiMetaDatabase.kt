@@ -27,7 +27,10 @@ data class RouteUiRow(
  * Лёгкая обёртка над `ui_meta.db` (SQLite без `stop_times`, `trips` и `calendar`).
  * Содержит только `stops_ui` + `stops_fts` (FTS5), `routes_ui` и `shapes_ui` (Google Polyline).
  */
-class UiMetaDatabase(private val context: Context) : Closeable {
+class UiMetaDatabase(
+    private val context: Context,
+    private val fileName: String = AppConfig.LOCAL_UI_META_FILENAME
+) : Closeable {
 
     private var db: SQLiteDatabase? = null
 
@@ -38,7 +41,7 @@ class UiMetaDatabase(private val context: Context) : Closeable {
     var lastValidationError: String? = null
         private set
 
-    fun getFile(): File = File(context.filesDir, AppConfig.LOCAL_UI_META_FILENAME)
+    fun getFile(): File = File(context.filesDir, fileName)
 
     fun isAvailable(): Boolean {
         val f = getFile()

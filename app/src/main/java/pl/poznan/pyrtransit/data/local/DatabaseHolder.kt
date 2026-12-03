@@ -24,7 +24,11 @@ class DatabaseHolder(private val context: Context) {
 
     fun getRaptorBinFile(): File = File(context.filesDir, AppConfig.LOCAL_RAPTOR_BIN_FILENAME)
 
+    fun getRaptorPrevBinFile(): File = File(context.filesDir, AppConfig.LOCAL_RAPTOR_PREV_BIN_FILENAME)
+
     fun getUiMetaDbFile(): File = File(context.filesDir, AppConfig.LOCAL_UI_META_FILENAME)
+
+    fun getUiMetaPrevDbFile(): File = File(context.filesDir, AppConfig.LOCAL_UI_META_PREV_FILENAME)
 
     private val lock = Any()
 
@@ -63,20 +67,46 @@ class DatabaseHolder(private val context: Context) {
     }
 
     /**
-     * Атомарно удаляет повреждённые или несовместимые файлы гибридного графа
-     * (`raptor_engine.bin` и `ui_meta.db` + журналы), чтобы приложение чисто перекачало их с GitHub.
+     * Атомарно удаляет повреждённые или несовместимые файлы основного гибридного графа
+     * (`raptor_engine.bin` и `ui_meta.db` + журналы), не трогая резервный слот `prev`
+     * (если не передано [includePrev] = true).
      */
-    fun deleteHybridFilesAtomically() {
+    fun deleteHybridFilesAtomically(includePrev: Boolean = false) {
         val bin = getRaptorBinFile()
         val ui = getUiMetaDbFile()
         listOf(
             bin,
+            File(bin.parentFile, "raptor_engine.tmp"),
             File("${bin.absolutePath}.tmp"),
             ui,
             File("${ui.absolutePath}.tmp"),
             File("${ui.absolutePath}-wal"),
             File("${ui.absolutePath}-shm"),
             File("${ui.absolutePath}-journal")
+        ).forEach { f ->
+            runCatching { if (f.exists()) f.delete() }
+        }
+        if (includePrev) {
+            deletePrevHybridFilesAtomically()
+        }
+    }
+
+    /**
+     * Атомарно удаляет повреждённые или устаревшие файлы резервного слота
+     * (`raptor_engine_prev.bin` и `ui_meta_prev.db` + журналы).
+     */
+    fun deletePrevHybridFilesAtomically() {
+        val prevBin = getRaptorPrevBinFile()
+        val prevUi = getUiMetaPrevDbFile()
+        listOf(
+            prevBin,
+            File(prevBin.parentFile, "raptor_engine_prev.tmp"),
+            File("${prevBin.absolutePath}.tmp"),
+            prevUi,
+            File("${prevUi.absolutePath}.tmp"),
+            File("${prevUi.absolutePath}-wal"),
+            File("${prevUi.absolutePath}-shm"),
+            File("${prevUi.absolutePath}-journal")
         ).forEach { f ->
             runCatching { if (f.exists()) f.delete() }
         }
@@ -128,7 +158,9 @@ class DatabaseHolder(private val context: Context) {
                     if (!file.isFile) return@forEach
                     val name = file.name
                     val isPreserved = name == AppConfig.LOCAL_RAPTOR_BIN_FILENAME ||
+                        name == AppConfig.LOCAL_RAPTOR_PREV_BIN_FILENAME ||
                         name == AppConfig.LOCAL_UI_META_FILENAME ||
+                        name == AppConfig.LOCAL_UI_META_PREV_FILENAME ||
                         name == AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME ||
                         name.startsWith(AppConfig.LOCAL_ADDRESSES_DB_FILENAME) ||
                         name.endsWith(".pmtiles", ignoreCase = true)
@@ -170,7 +202,9 @@ class DatabaseHolder(private val context: Context) {
         fun File.safeSize(): Long = if (exists() && isFile) length() else 0L
 
         scheduleBytes += getRaptorBinFile().safeSize()
+        scheduleBytes += getRaptorPrevBinFile().safeSize()
         scheduleBytes += getUiMetaDbFile().safeSize()
+        scheduleBytes += getUiMetaPrevDbFile().safeSize()
         val roomDb = getDatabaseFile()
         scheduleBytes += roomDb.safeSize()
         scheduleBytes += File("${roomDb.absolutePath}-wal").safeSize()
@@ -184,7 +218,10 @@ class DatabaseHolder(private val context: Context) {
                 n.endsWith(".pmtiles", ignoreCase = true) ||
                     n == AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME ||
                     n.startsWith(AppConfig.LOCAL_ADDRESSES_DB_FILENAME) -> mapBytes += f.length()
-                n == AppConfig.LOCAL_RAPTOR_BIN_FILENAME || n == AppConfig.LOCAL_UI_META_FILENAME -> Unit
+                n == AppConfig.LOCAL_RAPTOR_BIN_FILENAME ||
+                    n == AppConfig.LOCAL_RAPTOR_PREV_BIN_FILENAME ||
+                    n == AppConfig.LOCAL_UI_META_FILENAME ||
+                    n == AppConfig.LOCAL_UI_META_PREV_FILENAME -> Unit
                 else -> cacheBytes += f.length()
             }
         }
@@ -288,6 +325,52 @@ class DatabaseHolder(private val context: Context) {
     }
 
     companion object {
+        /**
+         * Бесшовная двухслотовая ротация файлов расписания:
+         * 1. Если [rotateCurrentToPrev] == true и текущий рабочий [binFile] существует —
+         *    перемещает его в резервный слот [binPrevFile] (перезаписывая более старый `prev`),
+         *    аналогично переносит парный [uiFile] → [uiPrevFile].
+         * 2. Перемещает новый провалидированный [binTmp] → [binFile] (и [uiTmp] → [uiFile]).
+         */
+        fun rotateAndReplaceScheduleFiles(
+            binTmp: File,
+            binFile: File,
+            binPrevFile: File,
+            uiTmp: File? = null,
+            uiFile: File? = null,
+            uiPrevFile: File? = null,
+            rotateCurrentToPrev: Boolean = true
+        ) {
+            if (!binTmp.exists() || binTmp.length() <= 0L) {
+                throw IOException("Временный файл ${binTmp.name} отсутствует или пуст")
+            }
+            if (uiTmp != null && (!uiTmp.exists() || uiTmp.length() <= 0L)) {
+                throw IOException("Временный файл ${uiTmp.name} отсутствует или пуст")
+            }
+
+            if (rotateCurrentToPrev && binFile.exists() && binFile.length() > 0L) {
+                atomicReplaceFile(binFile, binPrevFile)
+                if (uiFile != null && uiPrevFile != null && uiFile.exists() && uiFile.length() > 0L) {
+                    cleanupSqliteJournals(uiPrevFile)
+                    cleanupSqliteJournals(uiFile)
+                    atomicReplaceFile(uiFile, uiPrevFile)
+                }
+            }
+
+            atomicReplaceFile(binTmp, binFile)
+            if (uiTmp != null && uiFile != null) {
+                cleanupSqliteJournals(uiFile)
+                atomicReplaceFile(uiTmp, uiFile)
+            }
+        }
+
+        fun cleanupSqliteJournals(dbFile: File) {
+            listOf("-wal", "-shm", "-journal").forEach { suffix ->
+                val f = File("${dbFile.absolutePath}$suffix")
+                if (f.exists()) runCatching { f.delete() }
+            }
+        }
+
         /**
          * Надёжная атомарная подмена целевого файла из временного `.tmp`-файла на Android:
          * 1. Проверяет, что `.tmp` существует и не пуст, и создаёт родительскую директорию цели.

@@ -1,8 +1,10 @@
 package pl.poznan.pyrtransit.domain.routing
 
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
+import pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver
 import pl.poznan.pyrtransit.data.local.RouteUiRow
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
+import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 
@@ -48,7 +50,8 @@ class MmapRaptorSchedule(
     val store: RaptorBinaryStore,
     val dayOffset: Int,
     val uiCache: UiMetaCache,
-    override val serviceDateYyyymmdd: Int
+    override val serviceDateYyyymmdd: Int,
+    val includeTargetDay: Boolean = true
 ) : RaptorSchedule {
 
     override val stopCount: Int = store.numStops
@@ -138,7 +141,7 @@ class MmapRaptorSchedule(
 
     private val activeOnTargetDayBits: LongArray by lazy {
         val bits = LongArray((tripCount + 63) ushr 6)
-        if (dayOffset in 0..63) {
+        if (includeTargetDay && dayOffset in 0..63) {
             val mask = 1L shl dayOffset
             for (t in 0 until tripCount) {
                 if ((store.tripServiceMask(t) and mask) != 0L) {
@@ -224,7 +227,155 @@ class MmapRaptorSchedule(
         return store.liveDelaysSec
     }
 
+    /**
+     * Быстрая проверка покрытия календарной даты [targetDate] базовым `mmap`-хранилищем.
+     */
+    fun hasServiceForDate(targetDate: LocalDate): Boolean =
+        store.hasServiceForDate(targetDate)
+
+    /**
+     * Быстрая проверка покрытия даты [targetDate] с учётом ночного окна `00:00–04:00`
+     * (при [timeOfDaySec] в `[0, 04:00)` дополнительно проверяет активные рейсы на [targetDate.minusDays(1)]).
+     */
+    fun hasServiceForDate(targetDate: LocalDate, timeOfDaySec: Int?): Boolean {
+        val isNight = timeOfDaySec != null && RaptorBinaryStore.isNightWindowSec(timeOfDaySec)
+        return store.coversDate(targetDate, requirePrevDayForNight = isNight)
+    }
+
+    /**
+     * Проверяет, содержит ли хранилище активные рейсы за предыдущие сутки `targetDate - 1`
+     * (для ночных `prev_`-рейсов после полуночи `24:00+`).
+     */
+    fun hasOvernightServiceFromPreviousDay(targetDate: LocalDate): Boolean =
+        store.hasServiceForDate(targetDate.minusDays(1))
+
     companion object {
         const val TRIP_IDX_PREFIX = "idx:"
+
+        /**
+         * Быстрая проверка покрытия даты [targetDate] для произвольного [RaptorBinaryStore]
+         * с опциональной проверкой вчерашних ночных рейсов в окне `00:00–04:00`.
+         */
+        fun hasServiceForDate(
+            store: RaptorBinaryStore,
+            targetDate: LocalDate,
+            timeOfDaySec: Int? = null
+        ): Boolean {
+            val isNight = timeOfDaySec != null && RaptorBinaryStore.isNightWindowSec(timeOfDaySec)
+            return store.coversDate(targetDate, requirePrevDayForNight = isNight)
+        }
+    }
+}
+
+enum class ScheduleSlotKind {
+    CURRENT,
+    PREVIOUS
+}
+
+data class ScheduleSlotBundle(
+    val kind: ScheduleSlotKind,
+    val store: RaptorBinaryStore,
+    val uiCache: UiMetaCache
+)
+
+/**
+ * Результат выбора активного слота расписания на конкретную дату [searchDate] и время суток:
+ * - [primarySchedule] — основной [MmapRaptorSchedule] для [searchDate] (`current` или `previous`),
+ * - [overnightComplementSchedule] — опциональный дополнительный [MmapRaptorSchedule] из `previous`
+ *   для ночного окна `00:00–04:00` переходного дня (когда `current` начинается с `searchDate`,
+ *   а вчерашние ночные `24:00+` рейсы остались только в `previous`).
+ */
+data class SelectedScheduleForDate(
+    val slotKind: ScheduleSlotKind,
+    val primarySchedule: MmapRaptorSchedule,
+    val overnightComplementSchedule: MmapRaptorSchedule? = null
+)
+
+/**
+ * Бесшовный селектор двухслотового расписания (`current` + `previous`) по дате и времени суток:
+ * - Если основной `raptor_engine.bin` покрывает `searchDate` (и `searchDate - 1` в ночном окне `00:00–04:00`) — выбирает его.
+ * - Если основной файл начинается с завтрашнего дня, а резервный `raptor_engine_prev.bin` покрывает `searchDate` — выбирает `previous`.
+ * - Для поиска на завтра и далее автоматически переключается на новый `raptor_engine.bin`.
+ */
+object DualSlotScheduleSelector {
+
+    fun selectSlot(
+        current: ScheduleSlotBundle?,
+        previous: ScheduleSlotBundle?,
+        searchDate: LocalDate,
+        timeOfDaySec: Int? = null
+    ): ScheduleSlotBundle? {
+        val isNight = timeOfDaySec != null && RaptorBinaryStore.isNightWindowSec(timeOfDaySec)
+
+        // 1. Основной слот полностью покрывает дату (и вчерашний день в ночном окне 00:00–04:00)
+        if (current != null && current.store.coversDate(searchDate, requirePrevDayForNight = isNight)) {
+            return current
+        }
+        // 2. Резервный слот полностью покрывает дату (и вчерашний день в ночном окне)
+        if (previous != null && previous.store.coversDate(searchDate, requirePrevDayForNight = isNight)) {
+            return previous
+        }
+        // 3. Основной слот покрывает саму дату searchDate (например, 01:00 переходного дня)
+        if (current != null && current.store.hasServiceForDate(searchDate)) {
+            return current
+        }
+        // 4. Резервный слот покрывает саму дату searchDate
+        if (previous != null && previous.store.hasServiceForDate(searchDate)) {
+            return previous
+        }
+        // 5. Ночное окно 00:00–04:00: даже если ни один слот не покрывает searchDate напрямую,
+        //    резервный слот может содержать вчерашние ночные prev_-рейсы (24:00+)
+        if (isNight && previous != null && previous.store.hasServiceForDate(searchDate.minusDays(1))) {
+            return previous
+        }
+        return null
+    }
+
+    fun selectSchedule(
+        current: ScheduleSlotBundle?,
+        previous: ScheduleSlotBundle?,
+        searchDate: LocalDate,
+        timeOfDaySec: Int? = null
+    ): SelectedScheduleForDate? {
+        val chosen = selectSlot(current, previous, searchDate, timeOfDaySec) ?: return null
+        val dateInt = ServiceCalendarResolver.toYyyymmdd(searchDate)
+        val primaryOffset = chosen.store.dayOffsetFor(searchDate)
+        val primarySchedule = MmapRaptorSchedule(
+            store = chosen.store,
+            dayOffset = primaryOffset,
+            uiCache = chosen.uiCache,
+            serviceDateYyyymmdd = dateInt
+        )
+
+        val isNight = timeOfDaySec != null && RaptorBinaryStore.isNightWindowSec(timeOfDaySec)
+        val overnightComplement = if (
+            isNight &&
+            chosen.kind == ScheduleSlotKind.CURRENT &&
+            !chosen.store.hasServiceForDate(searchDate.minusDays(1)) &&
+            previous != null &&
+            previous.store.hasServiceForDate(searchDate.minusDays(1)) &&
+            previous.store.hasOvernightServiceForDate(searchDate.minusDays(1))
+        ) {
+            val prevDayOffset = previous.store.dayOffsetFor(searchDate)
+            if (prevDayOffset in 1..63) {
+                MmapRaptorSchedule(
+                    store = previous.store,
+                    dayOffset = prevDayOffset,
+                    uiCache = previous.uiCache,
+                    serviceDateYyyymmdd = dateInt,
+                    includeTargetDay = false
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        return SelectedScheduleForDate(
+            slotKind = chosen.kind,
+            primarySchedule = primarySchedule,
+            overnightComplementSchedule = overnightComplement
+        )
     }
 }

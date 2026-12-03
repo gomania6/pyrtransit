@@ -294,14 +294,17 @@ class MainActivity : ComponentActivity() {
 
                 if (AppConfig.isPrebuiltScheduleConfigured()) {
                     val remote = prebuiltDbDownloader.fetchRemoteVersion()
-                    val remoteCoversToday = remote != null &&
-                        (remote.baseEpochDay <= 0 || todayEpochDay >= remote.baseEpochDay.toLong())
-                    if (remote != null && remoteCoversToday) {
+                    val remoteUsable = remote != null &&
+                        remote.formatVersion >= 2 &&
+                        (remote.baseEpochDay <= 0 ||
+                            todayEpochDay <= remote.baseEpochDay.toLong() + pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
+                    if (remote != null && remoteUsable) {
                         val hasRail = transitGraphRepository.hasRailData()
                         val needsRailRepair = remote.railTripsCount > 0 && !hasRail
                         val remoteBinSha = remote.raptorBinSha256
                         val isSame = hasData &&
                             !needsRailRepair &&
+                            !transitGraphRepository.todayUncoveredByHybrid &&
                             !remoteBinSha.isNullOrBlank() &&
                             localMeta.prebuiltDbSha256 != null &&
                             localMeta.prebuiltDbSha256.equals(remoteBinSha, ignoreCase = true)
