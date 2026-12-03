@@ -42,6 +42,7 @@ import pl.poznan.pyrtransit.domain.routing.RaptorEngine
 import pl.poznan.pyrtransit.domain.routing.RaptorSchedule
 import pl.poznan.pyrtransit.domain.routing.RealTimeTransferValidator
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
+import pl.poznan.pyrtransit.domain.routing.ViaRouteComposer
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 import java.time.LocalDate
 import java.time.LocalTime
@@ -59,6 +60,7 @@ enum class RouteSearchError {
 
 data class RouteResultsUiState(
     val fromStopName: String? = null,
+    val viaStopName: String? = null,
     val targetStopName: String = "",
     val isLoading: Boolean = true,
     val isLoadingEarlier: Boolean = false,
@@ -345,6 +347,7 @@ class RouteResultsViewModel(
                         _uiState.update {
                             it.copy(
                                 fromStopName = request.from?.displayName,
+                                viaStopName = request.via?.displayName,
                                 targetStopName = request.to.displayName,
                                 isLoading = false,
                                 isLoadingEarlier = false,
@@ -366,6 +369,7 @@ class RouteResultsViewModel(
             _uiState.update {
                 it.copy(
                     fromStopName = request.from?.displayName,
+                    viaStopName = request.via?.displayName,
                     targetStopName = request.to.displayName,
                     isLoading = true,
                     isLoadingEarlier = false,
@@ -473,8 +477,51 @@ class RouteResultsViewModel(
             }
             val activeDelays = if (initialDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
 
+            val viaEndpoint = request.via
             var results = withContext(Dispatchers.Default) {
-                val raw = if (planned.mode == TimeQueryMode.ARRIVE_BY && planned.timeSec != null) {
+                val raw = if (viaEndpoint != null) {
+                    if (planned.mode == TimeQueryMode.ARRIVE_BY && planned.timeSec != null) {
+                        ViaRouteComposer.searchArrivingByVia(
+                            raptorEngine = raptorEngine,
+                            data = graph,
+                            originStopId = originStopId,
+                            originLat = cachedOriginLat,
+                            originLon = cachedOriginLon,
+                            originName = originName,
+                            via = viaEndpoint,
+                            targetStopId = targetStopId,
+                            targetLat = targetAddr?.latitude,
+                            targetLon = targetAddr?.longitude,
+                            targetName = targetAddr?.displayName,
+                            arriveByTimeSec = planned.timeSec,
+                            viaPauseSec = request.viaPauseSec,
+                            tripDelays = activeDelays,
+                            tripSettings = settings,
+                            limit = INITIAL_RESULTS_LIMIT,
+                            pedestrianRouter = pedestrianRouter
+                        )
+                    } else {
+                        ViaRouteComposer.searchUpcomingVia(
+                            raptorEngine = raptorEngine,
+                            data = graph,
+                            originStopId = originStopId,
+                            originLat = cachedOriginLat,
+                            originLon = cachedOriginLon,
+                            originName = originName,
+                            via = viaEndpoint,
+                            targetStopId = targetStopId,
+                            targetLat = targetAddr?.latitude,
+                            targetLon = targetAddr?.longitude,
+                            targetName = targetAddr?.displayName,
+                            departureTimeSec = queryTimeSec,
+                            viaPauseSec = request.viaPauseSec,
+                            tripDelays = activeDelays,
+                            tripSettings = settings,
+                            limit = INITIAL_RESULTS_LIMIT,
+                            pedestrianRouter = pedestrianRouter
+                        )
+                    }
+                } else if (planned.mode == TimeQueryMode.ARRIVE_BY && planned.timeSec != null) {
                     raptorEngine.searchArrivingByJourneys(
                         data = graph,
                         originStopId = originStopId,
@@ -511,8 +558,8 @@ class RouteResultsViewModel(
             }
 
             // Если на выбранный день рейсов уже нет (например, поздно ночью) — сразу подгружаем рейсы на следующий день с 00:00
-            // (но НЕ для сверхкоротких расстояний <= 700 м, где быстрее дойти пешком)
-            if (results.isEmpty() && planned.mode == TimeQueryMode.DEPART_AT && directDistMeters > WALK_ONLY_THRESHOLD_METERS) {
+            // (но НЕ для сверхкоротких расстояний <= 700 м без промежуточной точки, где быстрее дойти пешком)
+            if (results.isEmpty() && planned.mode == TimeQueryMode.DEPART_AT && (viaEndpoint != null || directDistMeters > WALK_ONLY_THRESHOLD_METERS)) {
                 val nextOffset = initialDayOffset + 1
                 val nextDate = today.plusDays(nextOffset.toLong())
                 val nextGraph = transitGraphRepository.buildGraphForDate(nextDate)
@@ -534,7 +581,9 @@ class RouteResultsViewModel(
                             originName = originName,
                             targetLat = targetAddr?.latitude,
                             targetLon = targetAddr?.longitude,
-                            targetName = targetAddr?.displayName
+                            targetName = targetAddr?.displayName,
+                            via = viaEndpoint,
+                            viaPauseSec = request.viaPauseSec
                         ).map { shiftJourneyByDays(it, nextOffset, nextDate) }
                     }
                 }
@@ -640,25 +689,50 @@ class RouteResultsViewModel(
             val originName = request.from?.displayName ?: "GPS"
             val targetStopId = (request.to as? RouteEndpoint.Stop)?.group?.primaryStopId
             val targetAddr = request.to as? RouteEndpoint.Address
+            val viaEndpoint = request.via
 
             var earlier = withContext(Dispatchers.Default) {
-                raptorEngine.searchEarlierJourneys(
-                    data = dayGraph,
-                    originStopId = originStopId,
-                    originLat = cachedOriginLat,
-                    originLon = cachedOriginLon,
-                    targetStopId = targetStopId,
-                    beforeDepartureSec = localAnchorSec,
-                    tripDelays = delaysForDay,
-                    tripSettings = currentTripSettings,
-                    limit = 5,
-                    excludeIds = existingLocalIds,
-                    originName = originName,
-                    targetLat = targetAddr?.latitude,
-                    targetLon = targetAddr?.longitude,
-                    targetName = targetAddr?.displayName,
-                    existingJourneys = existingLocalJourneys
-                ).map { shiftJourneyByDays(it, earliestDayOffset, today.plusDays(earliestDayOffset.toLong())) }
+                val raw = if (viaEndpoint != null) {
+                    ViaRouteComposer.searchEarlierVia(
+                        raptorEngine = raptorEngine,
+                        data = dayGraph,
+                        originStopId = originStopId,
+                        originLat = cachedOriginLat,
+                        originLon = cachedOriginLon,
+                        originName = originName,
+                        via = viaEndpoint,
+                        targetStopId = targetStopId,
+                        targetLat = targetAddr?.latitude,
+                        targetLon = targetAddr?.longitude,
+                        targetName = targetAddr?.displayName,
+                        beforeDepartureSec = localAnchorSec,
+                        viaPauseSec = request.viaPauseSec,
+                        tripDelays = delaysForDay,
+                        tripSettings = currentTripSettings,
+                        limit = 5,
+                        excludeIds = existingLocalIds,
+                        pedestrianRouter = pedestrianRouter
+                    )
+                } else {
+                    raptorEngine.searchEarlierJourneys(
+                        data = dayGraph,
+                        originStopId = originStopId,
+                        originLat = cachedOriginLat,
+                        originLon = cachedOriginLon,
+                        targetStopId = targetStopId,
+                        beforeDepartureSec = localAnchorSec,
+                        tripDelays = delaysForDay,
+                        tripSettings = currentTripSettings,
+                        limit = 5,
+                        excludeIds = existingLocalIds,
+                        originName = originName,
+                        targetLat = targetAddr?.latitude,
+                        targetLon = targetAddr?.longitude,
+                        targetName = targetAddr?.displayName,
+                        existingJourneys = existingLocalJourneys
+                    )
+                }
+                raw.map { shiftJourneyByDays(it, earliestDayOffset, today.plusDays(earliestDayOffset.toLong())) }
             }
 
             // Если на этом дне раньше 00:00 рейсов нет, а это день > 0 — подгружаем конец предыдущего дня
@@ -674,23 +748,47 @@ class RouteResultsViewModel(
                     val prevDelays = if (prevOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
                     val prevExistingIds = unshiftedIdsForDay(current.journeys, prevOffset)
                     earlier = withContext(Dispatchers.Default) {
-                        raptorEngine.searchEarlierJourneys(
-                            data = prevGraph,
-                            originStopId = originStopId,
-                            originLat = cachedOriginLat,
-                            originLon = cachedOriginLon,
-                            targetStopId = targetStopId,
-                            beforeDepartureSec = 86_400,
-                            tripDelays = prevDelays,
-                            tripSettings = currentTripSettings,
-                            limit = 5,
-                            excludeIds = prevExistingIds,
-                            originName = originName,
-                            targetLat = targetAddr?.latitude,
-                            targetLon = targetAddr?.longitude,
-                            targetName = targetAddr?.displayName,
-                            existingJourneys = emptyList()
-                        ).map { shiftJourneyByDays(it, prevOffset, prevDate) }
+                        val rawPrev = if (viaEndpoint != null) {
+                            ViaRouteComposer.searchEarlierVia(
+                                raptorEngine = raptorEngine,
+                                data = prevGraph,
+                                originStopId = originStopId,
+                                originLat = cachedOriginLat,
+                                originLon = cachedOriginLon,
+                                originName = originName,
+                                via = viaEndpoint,
+                                targetStopId = targetStopId,
+                                targetLat = targetAddr?.latitude,
+                                targetLon = targetAddr?.longitude,
+                                targetName = targetAddr?.displayName,
+                                beforeDepartureSec = 86_400,
+                                viaPauseSec = request.viaPauseSec,
+                                tripDelays = prevDelays,
+                                tripSettings = currentTripSettings,
+                                limit = 5,
+                                excludeIds = prevExistingIds,
+                                pedestrianRouter = pedestrianRouter
+                            )
+                        } else {
+                            raptorEngine.searchEarlierJourneys(
+                                data = prevGraph,
+                                originStopId = originStopId,
+                                originLat = cachedOriginLat,
+                                originLon = cachedOriginLon,
+                                targetStopId = targetStopId,
+                                beforeDepartureSec = 86_400,
+                                tripDelays = prevDelays,
+                                tripSettings = currentTripSettings,
+                                limit = 5,
+                                excludeIds = prevExistingIds,
+                                originName = originName,
+                                targetLat = targetAddr?.latitude,
+                                targetLon = targetAddr?.longitude,
+                                targetName = targetAddr?.displayName,
+                                existingJourneys = emptyList()
+                            )
+                        }
+                        rawPrev.map { shiftJourneyByDays(it, prevOffset, prevDate) }
                     }
                 }
             }
@@ -738,6 +836,7 @@ class RouteResultsViewModel(
             val originName = request.from?.displayName ?: "GPS"
             val targetStopId = (request.to as? RouteEndpoint.Stop)?.group?.primaryStopId
             val targetAddr = request.to as? RouteEndpoint.Address
+            val viaEndpoint = request.via
 
             val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
             val currentDayDate = today.plusDays(loadedDayOffset.toLong())
@@ -761,7 +860,9 @@ class RouteResultsViewModel(
                     originName = originName,
                     targetLat = targetAddr?.latitude,
                     targetLon = targetAddr?.longitude,
-                    targetName = targetAddr?.displayName
+                    targetName = targetAddr?.displayName,
+                    via = viaEndpoint,
+                    viaPauseSec = request.viaPauseSec
                 ).map { shiftJourneyByDays(it, loadedDayOffset, currentDayDate) }
             }
 
@@ -790,7 +891,9 @@ class RouteResultsViewModel(
                             originName = originName,
                             targetLat = targetAddr?.latitude,
                             targetLon = targetAddr?.longitude,
-                            targetName = targetAddr?.displayName
+                            targetName = targetAddr?.displayName,
+                            via = viaEndpoint,
+                            viaPauseSec = request.viaPauseSec
                         ).map { shiftJourneyByDays(it, nextOffset, nextDate) }
                     }
                     loadedDayOffset = nextOffset
@@ -883,12 +986,32 @@ class RouteResultsViewModel(
                             endTimeSec = nextTransit.startTimeSec,
                             polyline = routed.points
                         )
+                        prevTransit != null && nextTransit != null -> {
+                            val clampedEnd = minOf(prevTransit.endTimeSec + dur, nextTransit.startTimeSec)
+                                .coerceAtLeast(prevTransit.endTimeSec)
+                            leg.copy(
+                                distanceMeters = routed.distanceMeters,
+                                startTimeSec = prevTransit.endTimeSec,
+                                endTimeSec = clampedEnd,
+                                polyline = routed.points
+                            )
+                        }
                         prevTransit != null -> leg.copy(
                             distanceMeters = routed.distanceMeters,
                             startTimeSec = prevTransit.endTimeSec,
                             endTimeSec = prevTransit.endTimeSec + dur,
                             polyline = routed.points
                         )
+                        nextTransit != null -> {
+                            val prevEnd = journey.legs.getOrNull(idx - 1)?.endTimeSec ?: leg.startTimeSec
+                            val start = (nextTransit.startTimeSec - dur).coerceAtLeast(prevEnd)
+                            leg.copy(
+                                distanceMeters = routed.distanceMeters,
+                                startTimeSec = start,
+                                endTimeSec = nextTransit.startTimeSec.coerceAtLeast(start),
+                                polyline = routed.points
+                            )
+                        }
                         else -> leg.copy(
                             distanceMeters = routed.distanceMeters,
                             endTimeSec = leg.startTimeSec + dur,
@@ -952,26 +1075,51 @@ class RouteResultsViewModel(
         originName: String,
         targetLat: Double?,
         targetLon: Double?,
-        targetName: String?
+        targetName: String?,
+        via: RouteEndpoint? = null,
+        viaPauseSec: Int = RouteSearchRequest.DEFAULT_VIA_PAUSE_SEC
     ): List<TransitJourney> {
         var cursorSec = initialDepartureTimeSec.coerceAtLeast(0)
         while (true) {
-            val found = raptorEngine.searchUpcomingJourneys(
-                data = data,
-                originStopId = originStopId,
-                originLat = originLat,
-                originLon = originLon,
-                targetStopId = targetStopId,
-                departureTimeSec = cursorSec,
-                tripDelays = tripDelays,
-                tripSettings = tripSettings,
-                limit = limit,
-                excludeIds = excludeIds,
-                originName = originName,
-                targetLat = targetLat,
-                targetLon = targetLon,
-                targetName = targetName
-            )
+            val found = if (via != null) {
+                ViaRouteComposer.searchUpcomingVia(
+                    raptorEngine = raptorEngine,
+                    data = data,
+                    originStopId = originStopId,
+                    originLat = originLat,
+                    originLon = originLon,
+                    originName = originName,
+                    via = via,
+                    targetStopId = targetStopId,
+                    targetLat = targetLat,
+                    targetLon = targetLon,
+                    targetName = targetName,
+                    departureTimeSec = cursorSec,
+                    viaPauseSec = viaPauseSec,
+                    tripDelays = tripDelays,
+                    tripSettings = tripSettings,
+                    limit = limit,
+                    excludeIds = excludeIds,
+                    pedestrianRouter = pedestrianRouter
+                )
+            } else {
+                raptorEngine.searchUpcomingJourneys(
+                    data = data,
+                    originStopId = originStopId,
+                    originLat = originLat,
+                    originLon = originLon,
+                    targetStopId = targetStopId,
+                    departureTimeSec = cursorSec,
+                    tripDelays = tripDelays,
+                    tripSettings = tripSettings,
+                    limit = limit,
+                    excludeIds = excludeIds,
+                    originName = originName,
+                    targetLat = targetLat,
+                    targetLon = targetLon,
+                    targetName = targetName
+                )
+            }
             if (found.isNotEmpty() || cursorSec >= 22 * 3600) {
                 return found
             }

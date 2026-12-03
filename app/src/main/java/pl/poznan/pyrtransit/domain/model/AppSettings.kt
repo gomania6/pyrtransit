@@ -131,7 +131,8 @@ data class TripSettings(
     val isUlgowyTicket: Boolean = false,
     val walkingPace: WalkingPace = WalkingPace.NORMAL,
     val maxOriginWalkMeters: Int = 800,
-    val considerRushHourTraffic: Boolean = true
+    val considerRushHourTraffic: Boolean = true,
+    val customTransfers: List<CustomTransfer> = emptyList()
 ) {
     val effectiveMaxTransfers: Int
         get() = if (avoidTransfers) 1 else 3

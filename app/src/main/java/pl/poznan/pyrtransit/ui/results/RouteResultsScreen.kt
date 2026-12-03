@@ -258,8 +258,9 @@ fun RouteResultsScreen(
                     }
                 )
 
-                // Минималистичная шапка маршрута Откуда -> Куда (нажатие слева возвращает к редактированию, ⇅ справа меняет местами)
+                // Минималистичная шапка маршрута Откуда (→ Через) → Куда (нажатие слева возвращает к редактированию, ⇅ справа меняет местами)
                 val fromLabel = state.fromStopName ?: s.myLocation
+                val viaLabel = state.viaStopName?.takeIf { it.isNotBlank() }
                 val toLabel = state.targetStopName.ifBlank { s.routeSearchTitle }
                 Row(
                     modifier = Modifier
@@ -287,12 +288,33 @@ fun RouteResultsScreen(
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary)
                             )
-                            Box(
-                                modifier = Modifier
-                                    .width(2.5.dp)
-                                    .height(18.dp)
-                                    .background(MaterialTheme.colorScheme.outline)
-                            )
+                            if (viaLabel != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.5.dp)
+                                        .height(10.dp)
+                                        .background(MaterialTheme.colorScheme.outline)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.secondary)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.5.dp)
+                                        .height(10.dp)
+                                        .background(MaterialTheme.colorScheme.outline)
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.5.dp)
+                                        .height(18.dp)
+                                        .background(MaterialTheme.colorScheme.outline)
+                                )
+                            }
                             Box(
                                 modifier = Modifier
                                     .size(11.dp)
@@ -302,7 +324,7 @@ fun RouteResultsScreen(
                         }
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (viaLabel != null) 4.dp else 6.dp)
                         ) {
                             Text(
                                 text = fromLabel,
@@ -312,6 +334,17 @@ fun RouteResultsScreen(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (viaLabel != null) {
+                                Text(
+                                    text = "${s.viaLabel}: $viaLabel",
+                                    fontSize = 13.5.sp,
+                                    lineHeight = 17.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Text(
                                 text = toLabel,
                                 fontSize = 14.5.sp,

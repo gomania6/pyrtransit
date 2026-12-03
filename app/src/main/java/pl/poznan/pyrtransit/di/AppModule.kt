@@ -26,6 +26,7 @@ import pl.poznan.pyrtransit.ui.home.HomeViewModel
 import pl.poznan.pyrtransit.ui.map.LiveMapViewModel
 import pl.poznan.pyrtransit.ui.onboarding.OnboardingViewModel
 import pl.poznan.pyrtransit.ui.results.RouteResultsViewModel
+import pl.poznan.pyrtransit.ui.settings.FavoriteTransfersViewModel
 import pl.poznan.pyrtransit.ui.settings.SettingsViewModel
 import pl.poznan.pyrtransit.ui.timetables.TimetablesViewModel
 import java.util.concurrent.TimeUnit
@@ -76,6 +77,7 @@ val appModule = module {
     viewModel { RouteResultsViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { RouteDetailsViewModel(get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get()) }
+    viewModel { FavoriteTransfersViewModel(get(), get(), get(), get(), get()) }
     viewModel { TimetablesViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { LiveMapViewModel(get(), get(), get(), get()) }
 }

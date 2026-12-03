@@ -194,9 +194,18 @@ fun HomeScreen(
     var permissionDeniedOnce by remember { mutableStateOf(false) }
 
     val fromFocusRequester = remember { FocusRequester() }
+    val viaFocusRequester = remember { FocusRequester() }
     val toFocusRequester = remember { FocusRequester() }
 
-    // Автоматический перевод фокуса ввода с поля «Откуда» на поле «Куда», если «Куда» ещё пустое
+    // Автоматический перевод фокуса на поле «Через» при нажатии «+»
+    LaunchedEffect(state.focusViaFieldNonce) {
+        if (state.focusViaFieldNonce > 0L) {
+            kotlinx.coroutines.delay(50L)
+            runCatching { viaFocusRequester.requestFocus() }
+        }
+    }
+
+    // Автоматический перевод фокуса ввода с поля «Откуда»/«Через» на поле «Куда», если «Куда» ещё пустое
     LaunchedEffect(state.focusToFieldNonce) {
         if (state.focusToFieldNonce > 0L) {
             runCatching { toFocusRequester.requestFocus() }
@@ -297,6 +306,7 @@ fun HomeScreen(
     val isSearchMode = state.activeField != null
     val activeQuery = when (state.activeField) {
         ActiveStopField.FROM -> state.fromQuery
+        ActiveStopField.VIA -> state.viaQuery
         ActiveStopField.TO -> state.toQuery
         null -> ""
     }
@@ -381,7 +391,11 @@ fun HomeScreen(
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
                         }
                         Text(
-                            text = if (state.activeField == ActiveStopField.FROM) s.pointALabel else s.pointBLabel,
+                            text = when (state.activeField) {
+                                ActiveStopField.FROM -> s.pointALabel
+                                ActiveStopField.VIA -> s.viaLabel
+                                ActiveStopField.TO, null -> s.pointBLabel
+                            },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -492,6 +506,103 @@ fun HomeScreen(
                             }
                         }
 
+                        // Поле «Через» (Via) между Откуда и Куда — плавно появляется по нажатию «+»
+                        AnimatedVisibility(
+                            visible = state.isViaVisible,
+                            enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+                            exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+                        ) {
+                            Surface(
+                                onClick = { viaFocusRequester.requestFocus() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 40.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.secondary)
+                                    )
+                                    Box(
+                                        modifier = Modifier.weight(1f),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (state.viaQuery.isEmpty()) {
+                                            Text(
+                                                text = s.viaPlaceholder,
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = state.viaQuery,
+                                            onValueChange = viewModel::onViaQueryChange,
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = 14.5.sp,
+                                                lineHeight = 19.sp,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                fontWeight = FontWeight.Medium
+                                            ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .focusRequester(viaFocusRequester)
+                                                .onFocusChanged { focusState ->
+                                                    if (focusState.isFocused) {
+                                                        viewModel.onFieldFocused(ActiveStopField.VIA)
+                                                    }
+                                                }
+                                        )
+                                    }
+                                    if (state.viaQuery.isNotEmpty() || state.viaEndpoint != null) {
+                                        IconButton(
+                                            onClick = viewModel::clearViaStop,
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Default.Close,
+                                                contentDescription = s.clear,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (state.activeField == ActiveStopField.VIA) {
+                                        IconButton(
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                mapPickerField = ActiveStopField.VIA
+                                                scope.launch {
+                                                    mapPickerStops = viewModel.getAllStopGroupsForMap()
+                                                }
+                                            },
+                                            modifier = Modifier.size(26.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Map,
+                                                contentDescription = s.pickOnMapLabel,
+                                                modifier = Modifier.size(18.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // Поле 2: Куда (янтарная точка) + иконка карты (в режиме поиска)
                         Surface(
                             onClick = { toFocusRequester.requestFocus() },
@@ -586,26 +697,60 @@ fun HomeScreen(
 
                     Spacer(Modifier.width(8.dp))
 
-                    // Круглая кнопка смены направления (↑↓) справа по вертикальному центру между полями
-                    val canSwap = state.fromEndpoint != null || state.toEndpoint != null
-                    Surface(
-                        onClick = viewModel::swapFromAndTo,
-                        enabled = canSwap,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier.size(36.dp)
+                    // Правая колонка: круглая кнопка реверса (⇅) и прямо под ней кнопка «+» / «×» для поля «Через»
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Default.SwapVert,
-                                contentDescription = s.swapTooltip,
-                                modifier = Modifier.size(20.dp),
-                                tint = if (canSwap) {
-                                    MaterialTheme.colorScheme.primary
+                        val canSwap = state.fromEndpoint != null || state.toEndpoint != null
+                        Surface(
+                            onClick = viewModel::swapFromAndTo,
+                            enabled = canSwap,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapVert,
+                                    contentDescription = s.swapTooltip,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (canSwap) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    }
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                if (state.isViaVisible) {
+                                    if (state.activeField == ActiveStopField.VIA) {
+                                        focusManager.clearFocus()
+                                    }
+                                    viewModel.hideAndClearViaField()
                                 } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    viewModel.showViaField()
                                 }
-                            )
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (state.isViaVisible) Icons.Default.Close else Icons.Default.Add,
+                                    contentDescription = if (state.isViaVisible) s.removeViaTooltip else s.addViaTooltip,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = if (state.isViaVisible) {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -815,14 +960,15 @@ fun HomeScreen(
                 }
             }
 
-            // Вспомогательные коллбеки выбора точки (с автопереводом фокуса с «Откуда» на «Куда»)
-            val excludedOppositeName = when (state.activeField) {
-                ActiveStopField.FROM -> state.toEndpoint?.displayName?.trim()?.lowercase()
-                ActiveStopField.TO -> state.fromEndpoint?.displayName?.trim()?.lowercase()
-                null -> null
-            }
-            val visibleRecentPlaces = if (excludedOppositeName != null) {
-                recentPlaces.filterNot { it.title.trim().lowercase() == excludedOppositeName }
+            // Вспомогательные коллбеки выбора точки (с автопереводом фокуса «Откуда» → «Через» → «Куда»)
+            val excludedOtherNames = when (state.activeField) {
+                ActiveStopField.FROM -> listOfNotNull(state.viaEndpoint, state.toEndpoint)
+                ActiveStopField.VIA -> listOfNotNull(state.fromEndpoint, state.toEndpoint)
+                ActiveStopField.TO -> listOfNotNull(state.fromEndpoint, state.viaEndpoint)
+                null -> emptyList()
+            }.map { it.displayName.trim().lowercase() }.toSet()
+            val visibleRecentPlaces = if (excludedOtherNames.isNotEmpty()) {
+                recentPlaces.filterNot { it.title.trim().lowercase() in excludedOtherNames }
             } else {
                 recentPlaces
             }
@@ -830,15 +976,22 @@ fun HomeScreen(
             fun onSelectStopForActiveField(group: StopGroup) {
                 when (state.activeField) {
                     ActiveStopField.FROM -> {
-                        if (state.toEndpoint != null) focusManager.clearFocus()
+                        val willAutoFocusNext = (state.isViaVisible && state.viaEndpoint == null) || state.toEndpoint == null
+                        if (!willAutoFocusNext) focusManager.clearFocus()
                         viewModel.selectFromStop(group)
+                    }
+                    ActiveStopField.VIA -> {
+                        if (state.toEndpoint != null) focusManager.clearFocus()
+                        viewModel.selectViaStop(group)
                     }
                     ActiveStopField.TO -> {
                         focusManager.clearFocus()
                         if (viewModel.selectToStop(group)) {
-                            proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
-                                viewModel.prepareRouteSearch(RouteEndpoint.Stop(group))
-                                onOpenRouteResults()
+                            if (!state.isViaVisible || state.viaEndpoint != null) {
+                                proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                    viewModel.prepareRouteSearch(RouteEndpoint.Stop(group))
+                                    onOpenRouteResults()
+                                }
                             }
                         }
                     }
@@ -849,15 +1002,22 @@ fun HomeScreen(
             fun onSelectAddressForActiveField(address: AddressResult) {
                 when (state.activeField) {
                     ActiveStopField.FROM -> {
-                        if (state.toEndpoint != null) focusManager.clearFocus()
+                        val willAutoFocusNext = (state.isViaVisible && state.viaEndpoint == null) || state.toEndpoint == null
+                        if (!willAutoFocusNext) focusManager.clearFocus()
                         viewModel.selectFromAddress(address)
+                    }
+                    ActiveStopField.VIA -> {
+                        if (state.toEndpoint != null) focusManager.clearFocus()
+                        viewModel.selectViaAddress(address)
                     }
                     ActiveStopField.TO -> {
                         focusManager.clearFocus()
                         viewModel.selectToAddress(address)
-                        proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
-                            viewModel.prepareRouteSearch(RouteEndpoint.Address(address))
-                            onOpenRouteResults()
+                        if (!state.isViaVisible || state.viaEndpoint != null) {
+                            proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                viewModel.prepareRouteSearch(RouteEndpoint.Address(address))
+                                onOpenRouteResults()
+                            }
                         }
                     }
                     null -> Unit
@@ -1252,6 +1412,15 @@ fun HomeScreen(
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
+                                                if (!item.viaName.isNullOrBlank()) {
+                                                    Text(
+                                                        text = "${s.viaLabel}: ${item.viaName}",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = MaterialTheme.colorScheme.secondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                                 Text(
                                                     text = item.toName,
                                                     style = MaterialTheme.typography.bodyLarge,
@@ -1322,7 +1491,11 @@ fun HomeScreen(
         val initLat = state.userLocation?.latitude ?: AppConfig.POZNAN_CENTER_LAT
         val initLon = state.userLocation?.longitude ?: AppConfig.POZNAN_CENTER_LON
         MapLocationPickerDialog(
-            title = if (pickerField == ActiveStopField.FROM) s.pointALabel else s.pointBLabel,
+            title = when (pickerField) {
+                ActiveStopField.FROM -> s.pointALabel
+                ActiveStopField.VIA -> s.viaLabel
+                ActiveStopField.TO -> s.pointBLabel
+            },
             localMapFile = remember { viewModel.getLocalMapFile() },
             initialLat = initLat,
             initialLon = initLon,
@@ -1334,11 +1507,14 @@ fun HomeScreen(
                 mapPickerField = null
                 when (pickerField) {
                     ActiveStopField.FROM -> viewModel.selectFromStop(group)
+                    ActiveStopField.VIA -> viewModel.selectViaStop(group)
                     ActiveStopField.TO -> {
                         if (viewModel.selectToStop(group)) {
-                            proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
-                                viewModel.prepareRouteSearch(RouteEndpoint.Stop(group))
-                                onOpenRouteResults()
+                            if (!state.isViaVisible || state.viaEndpoint != null) {
+                                proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                    viewModel.prepareRouteSearch(RouteEndpoint.Stop(group))
+                                    onOpenRouteResults()
+                                }
                             }
                         }
                     }
@@ -1348,11 +1524,14 @@ fun HomeScreen(
                 mapPickerField = null
                 when (pickerField) {
                     ActiveStopField.FROM -> viewModel.selectFromAddress(addr)
+                    ActiveStopField.VIA -> viewModel.selectViaAddress(addr)
                     ActiveStopField.TO -> {
                         viewModel.selectToAddress(addr)
-                        proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
-                            viewModel.prepareRouteSearch(RouteEndpoint.Address(addr))
-                            onOpenRouteResults()
+                        if (!state.isViaVisible || state.viaEndpoint != null) {
+                            proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                viewModel.prepareRouteSearch(RouteEndpoint.Address(addr))
+                                onOpenRouteResults()
+                            }
                         }
                     }
                 }

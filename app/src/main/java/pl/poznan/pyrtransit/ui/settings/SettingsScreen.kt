@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.GpsFixed
@@ -104,6 +105,7 @@ import kotlin.math.roundToInt
 
 private enum class SettingsSubpage {
     ROOT,
+    FAVORITE_TRANSFERS,
     NOTIFICATIONS,
     MAP_AND_LOCATION,
     DATA_AND_SCHEDULE,
@@ -131,6 +133,7 @@ fun SettingsScreen(
 
     val topBarTitle = when (currentSubpage) {
         SettingsSubpage.ROOT -> s.settingsTitle
+        SettingsSubpage.FAVORITE_TRANSFERS -> s.favoriteTransfersTitle
         SettingsSubpage.NOTIFICATIONS -> s.settingsNotificationsCategoryTitle
         SettingsSubpage.MAP_AND_LOCATION -> s.settingsMapLocationCategoryTitle
         SettingsSubpage.DATA_AND_SCHEDULE -> s.settingsDataScheduleCategoryTitle
@@ -192,6 +195,8 @@ fun SettingsScreen(
                     viewModel = viewModel,
                     onOpenSubpage = { currentSubpage = it }
                 )
+
+                SettingsSubpage.FAVORITE_TRANSFERS -> FavoriteTransfersSubpage()
 
                 SettingsSubpage.NOTIFICATIONS -> NotificationsSubpage(
                     settings = settings,
@@ -530,6 +535,18 @@ private fun SettingsRootContent(
             }
         }
 
+        // === Любимые пересадки ===
+        item(key = "favorite_transfers_card") {
+            val activeCount = trip.customTransfers.count { it.isEnabled }
+            SettingsCategoryCard(
+                icon = Icons.Default.CompareArrows,
+                title = s.favoriteTransfersTitle,
+                subtitle = s.favoriteTransfersCategoryDesc(activeCount),
+                badgeText = activeCount.toString(),
+                onClick = { onOpenSubpage(SettingsSubpage.FAVORITE_TRANSFERS) }
+            )
+        }
+
         // === Категории-переходы во вложенные подэкраны ===
         item(key = "categories_header") {
             SectionHeader(s.settingsMoreCategoriesHeader)
@@ -577,6 +594,7 @@ private fun SettingsCategoryCard(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    badgeText: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -624,6 +642,20 @@ private fun SettingsCategoryCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+            }
+            if (!badgeText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = badgeText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                    )
+                }
             }
             Icon(
                 imageVector = Icons.Default.ChevronRight,

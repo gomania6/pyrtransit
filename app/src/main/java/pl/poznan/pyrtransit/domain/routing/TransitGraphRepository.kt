@@ -18,8 +18,10 @@ import pl.poznan.pyrtransit.data.local.entity.ShapePointEntity
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import pl.poznan.pyrtransit.data.local.entity.StopTimeEntity
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.domain.model.PlatformLineDirection
 import pl.poznan.pyrtransit.domain.model.RouteSearchRequest
 import pl.poznan.pyrtransit.domain.model.StopGroup
+import pl.poznan.pyrtransit.domain.model.StopPlatformInfo
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -78,6 +80,9 @@ class TransitGraphRepository(
     private var cachedStopGroups: List<StopGroup>? = null
 
     @Volatile
+    private var cachedStopPlatforms: List<StopPlatformInfo>? = null
+
+    @Volatile
     private var cachedAlternateDayGraph: Pair<Int, RaptorSchedule>? = null
 
     /** Кэш активных `trip_id` на текущие календарные сутки (пересчитывается один раз при старте и смене суток) */
@@ -133,6 +138,7 @@ class TransitGraphRepository(
         uiCache = null
         uiMetaDatabase?.close()
         cachedStopGroups = null
+        cachedStopPlatforms = null
         cachedAlternateDayGraph = null
         cachedActiveTripIdsForDate = null
         cachedRouteResults = null
@@ -350,6 +356,7 @@ class TransitGraphRepository(
 
     suspend fun reloadForToday(preferDiskCache: Boolean = false): RaptorSchedule? {
         cachedStopGroups = null
+        cachedStopPlatforms = null
         cachedAlternateDayGraph = null
         cachedActiveTripIdsForDate = null
         cachedRouteResults = null
@@ -645,6 +652,149 @@ class TransitGraphRepository(
                 if (loaded.isNotEmpty()) cachedStopGroups = loaded
             }
         }
+
+    /**
+     * Возвращает список всех отдельных платформ (`stop_id`) с точными координатами,
+     * кодом платформы, расчётным азимутом движения и списком пар `линия → направление`
+     * для интерактивного конструктора «Любимых пересадок» на офлайн-карте.
+     */
+    suspend fun getAllStopPlatforms(): List<StopPlatformInfo> {
+        cachedStopPlatforms?.takeIf { it.isNotEmpty() }?.let { return it }
+        val schedule = ensureLoadedForToday() ?: return emptyList()
+        return withContext(Dispatchers.Default) {
+            val stopCodeById: Map<String, String> = withContext(Dispatchers.IO) {
+                val rawStops = uiCache?.stops
+                    ?: uiMetaDatabase?.takeIf { it.isAvailable() }?.getAllStops()
+                    ?: runCatching { dao.getAllStops() }.getOrDefault(emptyList())
+                rawStops.associate { it.stopId to it.stopCode }
+            }
+
+            val result = ArrayList<StopPlatformInfo>(schedule.stopCount)
+            val dirComparator = compareBy<PlatformLineDirection>(
+                { it.routeShortName.toIntOrNull() ?: Int.MAX_VALUE },
+                { it.routeShortName },
+                { it.headsign }
+            )
+
+            for (sIdx in 0 until schedule.stopCount) {
+                val lat = schedule.stopLats[sIdx]
+                val lon = schedule.stopLons[sIdx]
+                if (lat == 0.0 && lon == 0.0) continue
+
+                val alightingMap = LinkedHashMap<String, PlatformLineDirection>()
+                val boardingMap = LinkedHashMap<String, PlatformLineDirection>()
+                var hasTram = false
+                var hasBus = false
+                var hasRail = false
+                var sinSum = 0.0
+                var cosSum = 0.0
+                var bearingCount = 0
+                var fallbackSin = 0.0
+                var fallbackCos = 0.0
+                var fallbackCount = 0
+
+                val pStart = schedule.stopPatternStart(sIdx)
+                val pEnd = schedule.stopPatternEnd(sIdx)
+                for (k in pStart until pEnd) {
+                    val pIdx = schedule.stopPatternAt(k)
+                    val pos = schedule.stopPatternPosAt(k)
+                    val pCount = schedule.patternStopCount(pIdx)
+                    val line = schedule.patternRouteShortName[pIdx].trim()
+                    if (line.isEmpty()) continue
+                    val rType = schedule.patternRouteType[pIdx]
+                    val headsign = schedule.patternHeadsign[pIdx].trim()
+                    val color = schedule.patternRouteColor[pIdx]
+
+                    when (rType) {
+                        0, 900 -> hasTram = true
+                        2, 100, 109 -> hasRail = true
+                        else -> hasBus = true
+                    }
+
+                    val key = "${line.uppercase()}|${headsign.lowercase()}"
+                    val dir = PlatformLineDirection(
+                        routeShortName = line,
+                        routeType = rType,
+                        headsign = headsign,
+                        routeColorHex = color
+                    )
+                    if (pos > 0) {
+                        alightingMap.putIfAbsent(key, dir)
+                    }
+                    if (pos < pCount - 1) {
+                        boardingMap.putIfAbsent(key, dir)
+                        val nextStopIdx = schedule.patternStopAt(pIdx, pos + 1)
+                        val bRad = computeBearingRadians(
+                            lat, lon,
+                            schedule.stopLats[nextStopIdx], schedule.stopLons[nextStopIdx]
+                        )
+                        if (bRad != null) {
+                            sinSum += kotlin.math.sin(bRad)
+                            cosSum += kotlin.math.cos(bRad)
+                            bearingCount++
+                        }
+                    } else if (pos > 0) {
+                        val prevStopIdx = schedule.patternStopAt(pIdx, pos - 1)
+                        val bRad = computeBearingRadians(
+                            schedule.stopLats[prevStopIdx], schedule.stopLons[prevStopIdx],
+                            lat, lon
+                        )
+                        if (bRad != null) {
+                            fallbackSin += kotlin.math.sin(bRad)
+                            fallbackCos += kotlin.math.cos(bRad)
+                            fallbackCount++
+                        }
+                    }
+                }
+
+                val bearingDeg: Float? = when {
+                    bearingCount > 0 -> {
+                        val deg = Math.toDegrees(kotlin.math.atan2(sinSum, cosSum))
+                        (((deg % 360.0) + 360.0) % 360.0).toFloat()
+                    }
+                    fallbackCount > 0 -> {
+                        val deg = Math.toDegrees(kotlin.math.atan2(fallbackSin, fallbackCos))
+                        (((deg % 360.0) + 360.0) % 360.0).toFloat()
+                    }
+                    else -> null
+                }
+
+                val alighting = alightingMap.values.sortedWith(dirComparator)
+                val boarding = boardingMap.values.sortedWith(dirComparator)
+                val stopId = schedule.stopIds[sIdx]
+                result.add(
+                    StopPlatformInfo(
+                        stopId = stopId,
+                        stopName = schedule.stopNames[sIdx],
+                        stopCode = stopCodeById[stopId]?.takeIf { it.isNotBlank() },
+                        platformCode = schedule.stopPlatforms[sIdx],
+                        latitude = lat,
+                        longitude = lon,
+                        zoneId = schedule.stopZones[sIdx].ifBlank { "A" },
+                        hasTram = hasTram,
+                        hasBus = hasBus,
+                        hasRail = hasRail,
+                        bearingDegrees = bearingDeg,
+                        alightingDirections = alighting.ifEmpty { boarding },
+                        boardingDirections = boarding.ifEmpty { alighting }
+                    )
+                )
+            }
+            cachedStopPlatforms = result
+            result
+        }
+    }
+
+    private fun computeBearingRadians(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double? {
+        if (kotlin.math.abs(lat1 - lat2) < 1e-6 && kotlin.math.abs(lon1 - lon2) < 1e-6) return null
+        val phi1 = Math.toRadians(lat1)
+        val phi2 = Math.toRadians(lat2)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val y = kotlin.math.sin(dLon) * kotlin.math.cos(phi2)
+        val x = kotlin.math.cos(phi1) * kotlin.math.sin(phi2) -
+            kotlin.math.sin(phi1) * kotlin.math.cos(phi2) * kotlin.math.cos(dLon)
+        return kotlin.math.atan2(y, x)
+    }
 
     /**
      * Поиск остановок с автоматическим объединением одинаковых по названию платформ в одну [StopGroup],

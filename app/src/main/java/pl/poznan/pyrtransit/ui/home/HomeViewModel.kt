@@ -49,6 +49,7 @@ import java.time.ZoneId
 
 enum class ActiveStopField {
     FROM,
+    VIA,
     TO
 }
 
@@ -56,10 +57,15 @@ data class HomeUiState(
     /** Выбранный Пункт А (`null` = текущее GPS-местоположение) */
     val fromEndpoint: RouteEndpoint? = null,
     val fromQuery: String = "",
+    /** Показано ли поле промежуточной точки («Через» / `Via`) */
+    val isViaVisible: Boolean = false,
+    val viaEndpoint: RouteEndpoint? = null,
+    val viaQuery: String = "",
     /** Выбранный Пункт Б (остановка или адрес) */
     val toEndpoint: RouteEndpoint? = null,
     val toQuery: String = "",
     val activeField: ActiveStopField? = null,
+    val focusViaFieldNonce: Long = 0L,
     val focusToFieldNonce: Long = 0L,
     val matchedFrequentPlaces: List<RecentPlace> = emptyList(),
     val searchResults: List<StopGroup> = emptyList(),
@@ -165,6 +171,9 @@ class HomeViewModel(
                 it.copy(
                     fromEndpoint = req.from,
                     fromQuery = req.from?.displayName.orEmpty(),
+                    isViaVisible = req.via != null,
+                    viaEndpoint = req.via,
+                    viaQuery = req.via?.displayName.orEmpty(),
                     toEndpoint = req.to,
                     toQuery = req.to.displayName,
                     plannedTime = req.plannedTime
@@ -268,10 +277,65 @@ class HomeViewModel(
     fun onFieldFocused(field: ActiveStopField) {
         val currentQuery = when (field) {
             ActiveStopField.FROM -> _uiState.value.fromQuery
+            ActiveStopField.VIA -> _uiState.value.viaQuery
             ActiveStopField.TO -> _uiState.value.toQuery
         }
         _uiState.update { it.copy(activeField = field) }
         triggerSearch(currentQuery, immediate = true)
+    }
+
+    fun showViaField() {
+        _uiState.update {
+            it.copy(
+                isViaVisible = true,
+                activeField = ActiveStopField.VIA,
+                focusViaFieldNonce = it.focusViaFieldNonce + 1L
+            )
+        }
+        triggerSearch(_uiState.value.viaQuery, immediate = true)
+    }
+
+    fun hideAndClearViaField() {
+        val wasViaActive = _uiState.value.activeField == ActiveStopField.VIA
+        if (wasViaActive) {
+            searchJob?.cancel()
+            addressSearchJob?.cancel()
+        }
+        _uiState.update {
+            it.copy(
+                isViaVisible = false,
+                viaEndpoint = null,
+                viaQuery = "",
+                activeField = if (wasViaActive) null else it.activeField,
+                matchedFrequentPlaces = if (wasViaActive) emptyList() else it.matchedFrequentPlaces,
+                searchResults = if (wasViaActive) emptyList() else it.searchResults,
+                addressResults = if (wasViaActive) emptyList() else it.addressResults
+            )
+        }
+    }
+
+    fun onViaQueryChange(query: String) {
+        _uiState.update {
+            val matchesSelected = it.viaEndpoint?.displayName.equals(query.trim(), ignoreCase = true)
+            it.copy(
+                viaQuery = query,
+                viaEndpoint = if (query.isBlank() || !matchesSelected) null else it.viaEndpoint,
+                activeField = ActiveStopField.VIA
+            )
+        }
+        triggerSearch(query, immediate = false)
+    }
+
+    fun clearViaStop() {
+        _uiState.update {
+            it.copy(
+                viaEndpoint = null,
+                viaQuery = "",
+                matchedFrequentPlaces = emptyList(),
+                searchResults = emptyList(),
+                addressResults = emptyList()
+            )
+        }
     }
 
     fun dismissSuggestions() {
@@ -297,6 +361,7 @@ class HomeViewModel(
         val withTrailingSpace = if (clean.isEmpty()) "" else "$clean "
         when (_uiState.value.activeField) {
             ActiveStopField.FROM -> onFromQueryChange(withTrailingSpace)
+            ActiveStopField.VIA -> onViaQueryChange(withTrailingSpace)
             ActiveStopField.TO -> onToQueryChange(withTrailingSpace)
             null -> Unit
         }
@@ -326,13 +391,15 @@ class HomeViewModel(
         triggerSearch(query, immediate = false)
     }
 
-    private fun excludedOppositeStopName(field: ActiveStopField?): String? {
-        val opposite = when (field) {
-            ActiveStopField.FROM -> _uiState.value.toEndpoint
-            ActiveStopField.TO -> _uiState.value.fromEndpoint
-            null -> null
-        } ?: return null
-        return RaptorData.normalizeStopName(opposite.displayName)
+    private fun excludedOppositeStopNames(field: ActiveStopField?): Set<String> {
+        val state = _uiState.value
+        val others = when (field) {
+            ActiveStopField.FROM -> listOfNotNull(state.viaEndpoint, state.toEndpoint)
+            ActiveStopField.VIA -> listOfNotNull(state.fromEndpoint, state.toEndpoint)
+            ActiveStopField.TO -> listOfNotNull(state.fromEndpoint, state.viaEndpoint)
+            null -> emptyList()
+        }
+        return others.mapTo(HashSet()) { RaptorData.normalizeStopName(it.displayName) }
     }
 
     private fun triggerSearch(query: String, immediate: Boolean) {
@@ -340,7 +407,8 @@ class HomeViewModel(
         addressSearchJob?.cancel()
 
         val trimmed = query.trim()
-        val excludedName = excludedOppositeStopName(_uiState.value.activeField)
+        val excludedNames = excludedOppositeStopNames(_uiState.value.activeField)
+        val excludedName = excludedNames.firstOrNull()
 
         // При вводе >= 2 символов сразу поднимаем совпавшие популярные/частые остановки и адреса наверх
         val matchedFrequent = if (trimmed.length >= 2) {
@@ -353,8 +421,8 @@ class HomeViewModel(
                 hourOfDay = hour,
                 limit = 4
             ).let { list ->
-                if (excludedName != null) {
-                    list.filterNot { RaptorData.normalizeStopName(it.title) == excludedName }
+                if (excludedNames.isNotEmpty()) {
+                    list.filterNot { RaptorData.normalizeStopName(it.title) in excludedNames }
                 } else {
                     list
                 }
@@ -379,7 +447,7 @@ class HomeViewModel(
             }
             val filtered = rawMatches.filterNot { group ->
                 val norm = RaptorData.normalizeStopName(group.displayName)
-                (excludedName != null && norm == excludedName) || norm in frequentNormTitles
+                norm in excludedNames || norm in frequentNormTitles
             }
             _uiState.update { it.copy(searchResults = filtered) }
         }
@@ -389,6 +457,7 @@ class HomeViewModel(
             addressSearchJob = viewModelScope.launch {
                 val parsedCoord = CoordinateParser.parse(trimmed)
                 val savedMatches = buildSavedPlaceMatches(trimmed, excludedName)
+                    .filterNot { RaptorData.normalizeStopName(it.displayName) in excludedNames }
                 if (parsedCoord != null) {
                     val coordAddr = AddressResult(
                         id = "coord_${parsedCoord.latitude}_${parsedCoord.longitude}",
@@ -410,7 +479,7 @@ class HomeViewModel(
                 val addresses = addressSearchProvider.searchAddresses(trimmed, limit = 8)
                     .filterNot { addr ->
                         val norm = RaptorData.normalizeStopName(addr.displayName)
-                        (excludedName != null && norm == excludedName) || norm in frequentNormTitles
+                        norm in excludedNames || norm in frequentNormTitles
                     }
                 val merged = (savedMatches + addresses).distinctBy {
                     RaptorData.normalizeStopName(it.displayName)
@@ -424,6 +493,7 @@ class HomeViewModel(
             }
         } else {
             val savedDefaults = buildSavedPlaceMatches("", excludedName)
+                .filterNot { RaptorData.normalizeStopName(it.displayName) in excludedNames }
             _uiState.update {
                 it.copy(
                     addressResults = savedDefaults,
@@ -448,16 +518,23 @@ class HomeViewModel(
     }
 
     fun selectFromStop(group: StopGroup) {
-        val opposite = excludedOppositeStopName(ActiveStopField.FROM)
-        if (opposite != null && RaptorData.normalizeStopName(group.displayName) == opposite) return
+        val excluded = excludedOppositeStopNames(ActiveStopField.FROM)
+        if (RaptorData.normalizeStopName(group.displayName) in excluded) return
         recordRecentStop(group)
-        val shouldFocusTo = _uiState.value.toEndpoint == null
+        val cur = _uiState.value
+        val shouldFocusVia = cur.isViaVisible && cur.viaEndpoint == null
+        val shouldFocusTo = !shouldFocusVia && cur.toEndpoint == null
         _uiState.update {
             it.copy(
                 fromEndpoint = RouteEndpoint.Stop(group),
                 fromQuery = group.displayName,
                 toQuery = if (shouldFocusTo) "" else it.toQuery,
-                activeField = if (shouldFocusTo) ActiveStopField.TO else null,
+                activeField = when {
+                    shouldFocusVia -> ActiveStopField.VIA
+                    shouldFocusTo -> ActiveStopField.TO
+                    else -> null
+                },
+                focusViaFieldNonce = if (shouldFocusVia) it.focusViaFieldNonce + 1L else it.focusViaFieldNonce,
                 focusToFieldNonce = if (shouldFocusTo) it.focusToFieldNonce + 1L else it.focusToFieldNonce,
                 matchedFrequentPlaces = emptyList(),
                 searchResults = emptyList(),
@@ -468,13 +545,20 @@ class HomeViewModel(
 
     fun selectFromAddress(address: AddressResult) {
         recordRecentAddress(address)
-        val shouldFocusTo = _uiState.value.toEndpoint == null
+        val cur = _uiState.value
+        val shouldFocusVia = cur.isViaVisible && cur.viaEndpoint == null
+        val shouldFocusTo = !shouldFocusVia && cur.toEndpoint == null
         _uiState.update {
             it.copy(
                 fromEndpoint = RouteEndpoint.Address(address),
                 fromQuery = address.displayName,
                 toQuery = if (shouldFocusTo) "" else it.toQuery,
-                activeField = if (shouldFocusTo) ActiveStopField.TO else null,
+                activeField = when {
+                    shouldFocusVia -> ActiveStopField.VIA
+                    shouldFocusTo -> ActiveStopField.TO
+                    else -> null
+                },
+                focusViaFieldNonce = if (shouldFocusVia) it.focusViaFieldNonce + 1L else it.focusViaFieldNonce,
                 focusToFieldNonce = if (shouldFocusTo) it.focusToFieldNonce + 1L else it.focusToFieldNonce,
                 matchedFrequentPlaces = emptyList(),
                 searchResults = emptyList(),
@@ -483,13 +567,59 @@ class HomeViewModel(
         }
     }
 
-    /** Выбор «Моё местоположение (GPS)» для поля «Откуда» с автопереходом фокуса на «Куда», если оно пустое. */
+    /** Выбор «Моё местоположение (GPS)» для поля «Откуда» с автопереходом фокуса на «Через» или «Куда». */
     fun selectFromGps() {
-        val shouldFocusTo = _uiState.value.toEndpoint == null
+        val cur = _uiState.value
+        val shouldFocusVia = cur.isViaVisible && cur.viaEndpoint == null
+        val shouldFocusTo = !shouldFocusVia && cur.toEndpoint == null
         _uiState.update {
             it.copy(
                 fromEndpoint = null,
                 fromQuery = "",
+                toQuery = if (shouldFocusTo) "" else it.toQuery,
+                activeField = when {
+                    shouldFocusVia -> ActiveStopField.VIA
+                    shouldFocusTo -> ActiveStopField.TO
+                    else -> null
+                },
+                focusViaFieldNonce = if (shouldFocusVia) it.focusViaFieldNonce + 1L else it.focusViaFieldNonce,
+                focusToFieldNonce = if (shouldFocusTo) it.focusToFieldNonce + 1L else it.focusToFieldNonce,
+                matchedFrequentPlaces = emptyList(),
+                searchResults = emptyList(),
+                addressResults = emptyList()
+            )
+        }
+    }
+
+    fun selectViaStop(group: StopGroup): Boolean {
+        val excluded = excludedOppositeStopNames(ActiveStopField.VIA)
+        if (RaptorData.normalizeStopName(group.displayName) in excluded) return false
+        recordRecentStop(group)
+        val shouldFocusTo = _uiState.value.toEndpoint == null
+        _uiState.update {
+            it.copy(
+                isViaVisible = true,
+                viaEndpoint = RouteEndpoint.Stop(group),
+                viaQuery = group.displayName,
+                toQuery = if (shouldFocusTo) "" else it.toQuery,
+                activeField = if (shouldFocusTo) ActiveStopField.TO else null,
+                focusToFieldNonce = if (shouldFocusTo) it.focusToFieldNonce + 1L else it.focusToFieldNonce,
+                matchedFrequentPlaces = emptyList(),
+                searchResults = emptyList(),
+                addressResults = emptyList()
+            )
+        }
+        return true
+    }
+
+    fun selectViaAddress(address: AddressResult) {
+        recordRecentAddress(address)
+        val shouldFocusTo = _uiState.value.toEndpoint == null
+        _uiState.update {
+            it.copy(
+                isViaVisible = true,
+                viaEndpoint = RouteEndpoint.Address(address),
+                viaQuery = address.displayName,
                 toQuery = if (shouldFocusTo) "" else it.toQuery,
                 activeField = if (shouldFocusTo) ActiveStopField.TO else null,
                 focusToFieldNonce = if (shouldFocusTo) it.focusToFieldNonce + 1L else it.focusToFieldNonce,
@@ -513,8 +643,8 @@ class HomeViewModel(
     }
 
     fun selectToStop(group: StopGroup): Boolean {
-        val opposite = excludedOppositeStopName(ActiveStopField.TO)
-        if (opposite != null && RaptorData.normalizeStopName(group.displayName) == opposite) return false
+        val excluded = excludedOppositeStopNames(ActiveStopField.TO)
+        if (RaptorData.normalizeStopName(group.displayName) in excluded) return false
         recordRecentStop(group)
         _uiState.update {
             it.copy(
@@ -570,7 +700,9 @@ class HomeViewModel(
     }
 
     fun prepareRouteSearch(to: RouteEndpoint) {
-        val from = _uiState.value.fromEndpoint
+        val cur = _uiState.value
+        val from = cur.fromEndpoint
+        val via = if (cur.isViaVisible) cur.viaEndpoint else null
         _uiState.update {
             it.copy(
                 fromEndpoint = from,
@@ -586,10 +718,11 @@ class HomeViewModel(
             RouteSearchRequest(
                 from = from,
                 to = to,
-                plannedTime = _uiState.value.plannedTime
+                plannedTime = cur.plannedTime,
+                via = via
             )
         )
-        recordTripHistory(from, to)
+        recordTripHistory(from, to, via)
     }
 
     fun prepareRouteFromHistory(entry: TripHistoryEntry) {
@@ -614,6 +747,32 @@ class HomeViewModel(
                         subtitle = "Poznań",
                         latitude = entry.fromLat,
                         longitude = entry.fromLon
+                    )
+                )
+            else -> null
+        }
+
+        val via: RouteEndpoint? = when {
+            !entry.viaStopId.isNullOrBlank() && !entry.viaName.isNullOrBlank() ->
+                RouteEndpoint.Stop(
+                    StopGroup(
+                        displayName = entry.viaName,
+                        primaryStopId = entry.viaStopId,
+                        stopIds = listOf(entry.viaStopId),
+                        zones = listOf("A"),
+                        platformCount = 1,
+                        latitude = entry.viaLat ?: 0.0,
+                        longitude = entry.viaLon ?: 0.0
+                    )
+                )
+            !entry.viaName.isNullOrBlank() && entry.viaLat != null && entry.viaLon != null ->
+                RouteEndpoint.Address(
+                    AddressResult(
+                        id = "hist_via_${entry.id}",
+                        displayName = entry.viaName,
+                        subtitle = "Poznań",
+                        latitude = entry.viaLat,
+                        longitude = entry.viaLon
                     )
                 )
             else -> null
@@ -647,6 +806,9 @@ class HomeViewModel(
             it.copy(
                 fromEndpoint = from,
                 fromQuery = from?.displayName.orEmpty(),
+                isViaVisible = via != null,
+                viaEndpoint = via,
+                viaQuery = via?.displayName.orEmpty(),
                 toEndpoint = to,
                 toQuery = to.displayName,
                 activeField = null,
@@ -658,10 +820,11 @@ class HomeViewModel(
             RouteSearchRequest(
                 from = from,
                 to = to,
-                plannedTime = _uiState.value.plannedTime
+                plannedTime = _uiState.value.plannedTime,
+                via = via
             )
         )
-        recordTripHistory(from, to)
+        recordTripHistory(from, to, via)
     }
 
     fun removeTripHistory(id: String) {
@@ -717,10 +880,12 @@ class HomeViewModel(
         }
     }
 
-    private fun recordTripHistory(from: RouteEndpoint?, to: RouteEndpoint) {
+    private fun recordTripHistory(from: RouteEndpoint?, to: RouteEndpoint, via: RouteEndpoint? = null) {
         val fromStopId = (from as? RouteEndpoint.Stop)?.group?.primaryStopId
+        val viaStopId = (via as? RouteEndpoint.Stop)?.group?.primaryStopId
         val toStopId = (to as? RouteEndpoint.Stop)?.group?.primaryStopId
-        val key = "${fromStopId ?: from?.displayName ?: "GPS"}->${toStopId ?: to.displayName}"
+        val viaPart = if (via != null) "->${viaStopId ?: via.displayName}" else ""
+        val key = "${fromStopId ?: from?.displayName ?: "GPS"}$viaPart->${toStopId ?: to.displayName}"
         viewModelScope.launch {
             preferencesRepository.addTripHistory(
                 TripHistoryEntry(
@@ -729,6 +894,10 @@ class HomeViewModel(
                     fromName = from?.displayName,
                     fromLat = from?.latitude,
                     fromLon = from?.longitude,
+                    viaStopId = viaStopId,
+                    viaName = via?.displayName,
+                    viaLat = via?.latitude,
+                    viaLon = via?.longitude,
                     toStopId = toStopId,
                     toName = to.displayName,
                     toLat = to.latitude,

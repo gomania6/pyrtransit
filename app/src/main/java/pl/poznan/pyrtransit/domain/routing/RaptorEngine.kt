@@ -6,6 +6,7 @@ import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.domain.model.CatchabilityInfo
 import pl.poznan.pyrtransit.domain.model.CatchabilityStatus
+import pl.poznan.pyrtransit.domain.model.CustomTransfer
 import pl.poznan.pyrtransit.domain.model.JourneyAlternativeTag
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.LegStop
@@ -51,6 +52,45 @@ class RaptorEngine(
         val distanceMeters: Int,
         val polyline: List<Pair<Double, Double>> = emptyList()
     )
+
+    private data class VirtualCustomFootpath(
+        val toStopIdx: Int,
+        val walkSeconds: Int,
+        val distanceMeters: Int,
+        val transfer: CustomTransfer
+    )
+
+    /**
+     * Формирует карту строго односторонних виртуальных рёбер `fromStopIdx -> toStopIdx`
+     * из активных пользовательских пересадок (`CustomTransfer`), не хардкодя остановки в ядре.
+     */
+    private fun buildVirtualFootpaths(
+        data: RaptorSchedule,
+        customTransfers: List<CustomTransfer>
+    ): Map<Int, List<VirtualCustomFootpath>> {
+        if (customTransfers.isEmpty()) return emptyMap()
+        val result = HashMap<Int, MutableList<VirtualCustomFootpath>>(customTransfers.size * 2)
+        for (transfer in customTransfers) {
+            if (!transfer.isEnabled) continue
+            val fromIdx = data.stopIdToIndex[transfer.fromStopId] ?: continue
+            val toIdx = data.stopIdToIndex[transfer.toStopId] ?: continue
+            if (fromIdx == toIdx) continue
+            val straightDist = GeoUtils.haversineMeters(
+                data.stopLats[fromIdx], data.stopLons[fromIdx],
+                data.stopLats[toIdx], data.stopLons[toIdx]
+            ).roundToInt().coerceAtLeast(1)
+            val walkSec = transfer.walkDurationSec.coerceAtLeast(30)
+            result.getOrPut(fromIdx) { ArrayList(2) }.add(
+                VirtualCustomFootpath(
+                    toStopIdx = toIdx,
+                    walkSeconds = walkSec,
+                    distanceMeters = straightDist,
+                    transfer = transfer
+                )
+            )
+        }
+        return result
+    }
 
     private data class ResolvedQuery(
         val originAccesses: List<OriginAccess>,
@@ -718,7 +758,7 @@ class RaptorEngine(
         // 3. Дедупликация по цепочке рейсов (оставляем вариант с минимальным начальным подходом и самым поздним выходом)
         //    + отсеивание бессмысленных пересадок на ту же линию и абсурдных поездок
         val validCandidates = candidates.filter { j ->
-            !hasRedundantSameLineTransfer(j) && !isAbsurdJourney(j, query, directDistMeters)
+            !hasRedundantSameLineTransfer(j) && !isAbsurdJourney(j, query, directDistMeters, tripSettings)
         }
         val uniqueList = GeneralizedCostRanker.deduplicateByTripChain(validCandidates)
         if (uniqueList.isEmpty()) return emptyList()
@@ -833,7 +873,8 @@ class RaptorEngine(
     private fun isAbsurdJourney(
         journey: TransitJourney,
         query: ResolvedQuery,
-        directDistMeters: Double
+        directDistMeters: Double,
+        tripSettings: TripSettings = TripSettings()
     ): Boolean {
         val transit = journey.transitLegs
         if (transit.isEmpty()) return true
@@ -876,7 +917,9 @@ class RaptorEngine(
         }
 
         val totalWalkMeters = journey.totalWalkMeters.toDouble()
-        if (totalWalkMeters > 0.0) {
+        val usesCustomTransfer = tripSettings.customTransfers.isNotEmpty() &&
+            GeneralizedCostRanker.hasMatchingCustomTransfer(journey, tripSettings.customTransfers)
+        if (totalWalkMeters > 0.0 && !usesCustomTransfer) {
             if (totalWalkMeters >= directDistMeters) {
                 return true
             }
@@ -2030,6 +2073,7 @@ class RaptorEngine(
         val activePatterns = activeScratch.activePatterns
         val stopIsRail = data.stopIsRail
         val stopCrossModalHubMin = data.stopSameHubCrossModalMinTransferSec
+        val virtualFootpaths = buildVirtualFootpaths(data, tripSettings.customTransfers)
         
 
         // Целевые границы Парето для быстрого отсечения заведомо проигрышных ветвей
@@ -2503,7 +2547,8 @@ class RaptorEngine(
                 val base = s * stride
                 val fpStart = data.footpathStart(s)
                 val fpEnd = data.footpathEnd(s)
-                if (fpStart >= fpEnd) continue
+                val customFps = virtualFootpaths[s]
+                if (fpStart >= fpEnd && customFps.isNullOrEmpty()) continue
                 val fromIsRail = stopIsRail[s]
                 val fromGroup = data.stopGroupIds[s]
 
@@ -2583,6 +2628,42 @@ class RaptorEngine(
                             if (!nextMarked[toStop]) {
                                 nextMarked[toStop] = true
                                 nextMarkedList[nextMarkedCount++] = toStop
+                            }
+                        }
+                    }
+
+                    // Односторонние виртуальные рёбра «любимых пересадок» пользователя (строго fromStopId -> toStopId,
+                    // действуют даже если расстояние превышает стандартный радиус пересадок)
+                    if (!customFps.isNullOrEmpty()) {
+                        val srcTripIdx = arena.parentTrip[srcLabelId]
+                        val srcPatternIdx = if (srcTripIdx >= 0) data.tripPatternIndex(srcTripIdx) else -1
+                        val srcRoute = if (srcPatternIdx >= 0) data.patternRouteShortName[srcPatternIdx] else ""
+                        val srcHeadsign = if (srcPatternIdx >= 0) data.patternHeadsign[srcPatternIdx] else ""
+                        for (vfp in customFps) {
+                            if (srcPatternIdx >= 0 && !vfp.transfer.matchesIncoming(srcRoute, srcHeadsign)) continue
+                            val toStop = vfp.toStopIdx
+                            if (!allowedStop[toStop]) continue
+                            val walkArr = baseTime + vfp.walkSeconds
+                            if (targetBestArr < INF && walkArr > targetBestArr + PARETO_TARGET_SLACK_SEC) continue
+                            if (tryInsertLabel(
+                                    k = k,
+                                    stop = toStop,
+                                    arr = walkArr,
+                                    cumWalkSec = baseWalk + vfp.walkSeconds,
+                                    originStartTimeSec = arena.startTimeSec[srcLabelId],
+                                    pType = PARENT_FOOTPATH,
+                                    pStop = s,
+                                    pLabelId = srcLabelId,
+                                    pTrip = -1,
+                                    pBoardPos = -1,
+                                    pAlightPos = -1,
+                                    edgeWalkDist = vfp.distanceMeters
+                                )
+                            ) {
+                                if (!nextMarked[toStop]) {
+                                    nextMarked[toStop] = true
+                                    nextMarkedList[nextMarkedCount++] = toStop
+                                }
                             }
                         }
                     }
@@ -2891,9 +2972,14 @@ class RaptorEngine(
                         isSameStopPlatformChange = sameGroup
                     )
                     val dist = routedWalk?.distanceMeters ?: arena.walkDistMeters[curLabelId]
-                    val walkSec = routedWalk?.durationSeconds
+                    val rawWalkSec = routedWalk?.durationSeconds
                         ?: GeoUtils.walkingTimeSeconds(dist.toDouble(), tripSettings.walkingPace.speedMps)
                     val prevBaseTime = if (prevLabelId >= 0) arena.arrSec[prevLabelId] else INF
+                    val walkSec = if (prevBaseTime < INF && arrTime > prevBaseTime) {
+                        minOf(rawWalkSec, (arrTime - prevBaseTime).coerceAtLeast(1))
+                    } else {
+                        rawWalkSec
+                    }
                     val walkStart = if (prevBaseTime < INF) {
                         prevBaseTime
                     } else {
@@ -3215,7 +3301,11 @@ class RaptorEngine(
             val walk = legs.getOrNull(i + 1) as? JourneyLeg.WalkLeg
             val nextTransit = legs.getOrNull(i + 2) as? JourneyLeg.TransitLeg
 
-            if (current is JourneyLeg.TransitLeg && walk != null && nextTransit != null && walk.distanceMeters > 15) {
+            val isCustomTransferPair = current is JourneyLeg.TransitLeg &&
+                nextTransit != null &&
+                tripSettings.customTransfers.any { it.matchesTransfer(current, nextTransit) }
+
+            if (!isCustomTransferPair && current is JourneyLeg.TransitLeg && walk != null && nextTransit != null && walk.distanceMeters > 15) {
                 val tripIdx = data.findTripIndex(current.tripId)
                 if (tripIdx >= 0) {
                     val patternIdx = data.tripPatternIndex(tripIdx)

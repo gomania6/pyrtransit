@@ -64,5 +64,13 @@ data class RouteSearchRequest(
     /** `null` = старт от текущего GPS-местоположения */
     val from: RouteEndpoint? = null,
     val to: RouteEndpoint,
-    val plannedTime: PlannedTime = PlannedTime()
-)
+    val plannedTime: PlannedTime = PlannedTime(),
+    /** Опциональная промежуточная точка маршрута (`Via` / «Через») */
+    val via: RouteEndpoint? = null,
+    /** Минимальный буфер пересадки/паузы в точке `Via` в секундах (по умолчанию 2 минуты) */
+    val viaPauseSec: Int = DEFAULT_VIA_PAUSE_SEC
+) {
+    companion object {
+        const val DEFAULT_VIA_PAUSE_SEC: Int = 120
+    }
+}

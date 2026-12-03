@@ -107,7 +107,41 @@ data class AppExtendedStrings(
     val mapPinJumpToCoords: String = "Перейти к координатам",
     val mapPinMyLocationTooltip: String = "Моё местоположение",
     val mapPinSearchTooltip: String = "Поиск адреса или координат",
-    val mapPinClipboardNoCoords: String = "В буфере нет координат"
+    val mapPinClipboardNoCoords: String = "В буфере нет координат",
+
+    // Via intermediate waypoint
+    val viaLabel: String = "Через",
+    val viaPlaceholder: String = "Через остановку или адрес...",
+    val addViaTooltip: String = "Добавить промежуточную точку",
+    val removeViaTooltip: String = "Убрать промежуточную точку",
+
+    // Favorite directed transfers
+    val favoriteTransfersTitle: String = "Любимые пересадки",
+    val favoriteTransfersCategoryDesc: (Int) -> String = { active ->
+        if (active == 0) "Направленные пересадки с выбором платформы на карте"
+        else "Активных связок: $active"
+    },
+    val favoriteTransfersEmptyTitle: String = "Пока нет любимых пересадок",
+    val favoriteTransfersEmptyBody: String = "Выберите на карте конкретную платформу высадки и посадки — маршрутизатор учтёт этот переход только в нужном направлении.",
+    val addTransferFromMapAction: String = "Добавить с карты",
+    val anyTripFromPlatformLabel: String = "Любой рейс с этой платформы",
+    val anyTripShortLabel: String = "Любой рейс",
+    val transferStep1Title: String = "Шаг 1/2: Высадка",
+    val transferStep2Title: String = "Шаг 2/2: Посадка",
+    val transferStep1Hint: String = "Нажмите на маркер платформы высадки на карте",
+    val transferStep2Hint: String = "Нажмите на маркер платформы посадки (до 1200 м)",
+    val transferTooFarError: (Int) -> String = { dist ->
+        "Слишком далеко ($dist м). Выберите платформу в радиусе до 1200 м."
+    },
+    val transferNextStepAction: String = "Далее: выбрать посадку",
+    val transferSaveAction: String = "Сохранить пересадку",
+    val transferWalkBadge: (Int, Int) -> String = { mins, meters -> "🚶 $mins мин ($meters м)" },
+    val transferSearchStopHint: String = "Найти остановку на карте...",
+    val transferPlatformPrefix: String = "Платформа",
+    val transferChangeStep1Action: String = "Изменить",
+    val transferAlightFromLabel: String = "Высадка",
+    val transferBoardToLabel: String = "Посадка",
+    val transferLoadingPlatforms: String = "Загрузка платформ..."
 )
 
 data class AppStrings(
@@ -474,6 +508,31 @@ data class AppStrings(
     val mapPinMyLocationTooltip: String get() = ext.mapPinMyLocationTooltip
     val mapPinSearchTooltip: String get() = ext.mapPinSearchTooltip
     val mapPinClipboardNoCoords: String get() = ext.mapPinClipboardNoCoords
+    val viaLabel: String get() = ext.viaLabel
+    val viaPlaceholder: String get() = ext.viaPlaceholder
+    val addViaTooltip: String get() = ext.addViaTooltip
+    val removeViaTooltip: String get() = ext.removeViaTooltip
+    val favoriteTransfersTitle: String get() = ext.favoriteTransfersTitle
+    val favoriteTransfersCategoryDesc: (Int) -> String get() = ext.favoriteTransfersCategoryDesc
+    val favoriteTransfersEmptyTitle: String get() = ext.favoriteTransfersEmptyTitle
+    val favoriteTransfersEmptyBody: String get() = ext.favoriteTransfersEmptyBody
+    val addTransferFromMapAction: String get() = ext.addTransferFromMapAction
+    val anyTripFromPlatformLabel: String get() = ext.anyTripFromPlatformLabel
+    val anyTripShortLabel: String get() = ext.anyTripShortLabel
+    val transferStep1Title: String get() = ext.transferStep1Title
+    val transferStep2Title: String get() = ext.transferStep2Title
+    val transferStep1Hint: String get() = ext.transferStep1Hint
+    val transferStep2Hint: String get() = ext.transferStep2Hint
+    val transferTooFarError: (Int) -> String get() = ext.transferTooFarError
+    val transferNextStepAction: String get() = ext.transferNextStepAction
+    val transferSaveAction: String get() = ext.transferSaveAction
+    val transferWalkBadge: (Int, Int) -> String get() = ext.transferWalkBadge
+    val transferSearchStopHint: String get() = ext.transferSearchStopHint
+    val transferPlatformPrefix: String get() = ext.transferPlatformPrefix
+    val transferChangeStep1Action: String get() = ext.transferChangeStep1Action
+    val transferAlightFromLabel: String get() = ext.transferAlightFromLabel
+    val transferBoardToLabel: String get() = ext.transferBoardToLabel
+    val transferLoadingPlatforms: String get() = ext.transferLoadingPlatforms
 
     fun languageName(language: AppLanguage): String = when (language) {
         AppLanguage.SYSTEM -> languageSystemDefault
@@ -1236,7 +1295,37 @@ private val UkrainianStrings = AppStrings(
         mapPinJumpToCoords = "Перейти до координат",
         mapPinMyLocationTooltip = "Моє місцезнаходження",
         mapPinSearchTooltip = "Пошук адреси або координат",
-        mapPinClipboardNoCoords = "У буфері немає координат"
+        mapPinClipboardNoCoords = "У буфері немає координат",
+        viaLabel = "Через",
+        viaPlaceholder = "Через зупинку або адресу...",
+        addViaTooltip = "Додати проміжну точку",
+        removeViaTooltip = "Прибрати проміжну точку",
+        favoriteTransfersTitle = "Улюблені пересадки",
+        favoriteTransfersCategoryDesc = { active ->
+            if (active == 0) "Спрямовані пересадки з вибором платформи на мапі"
+            else "Активних зв'язок: $active"
+        },
+        favoriteTransfersEmptyTitle = "Поки немає улюблених пересадок",
+        favoriteTransfersEmptyBody = "Оберіть на мапі конкретну платформу висадки та посадки — маршрутизатор врахує цей перехід лише в потрібному напрямку.",
+        addTransferFromMapAction = "Додати з мапи",
+        anyTripFromPlatformLabel = "Будь-який рейс з цієї платформи",
+        anyTripShortLabel = "Будь-який рейс",
+        transferStep1Title = "Крок 1/2: Висадка",
+        transferStep2Title = "Крок 2/2: Посадка",
+        transferStep1Hint = "Торкніться маркера платформи висадки на мапі",
+        transferStep2Hint = "Торкніться маркера платформи посадки (до 1200 м)",
+        transferTooFarError = { dist ->
+            "Занадто далеко ($dist м). Оберіть платформу в радіусі до 1200 м."
+        },
+        transferNextStepAction = "Далі: обрати посадку",
+        transferSaveAction = "Зберегти пересадку",
+        transferWalkBadge = { mins, meters -> "🚶 $mins хв ($meters м)" },
+        transferSearchStopHint = "Знайти зупинку на мапі...",
+        transferPlatformPrefix = "Платформа",
+        transferChangeStep1Action = "Змінити",
+        transferAlightFromLabel = "Висадка",
+        transferBoardToLabel = "Посадка",
+        transferLoadingPlatforms = "Завантаження платформ..."
     )
 )
 
@@ -1601,7 +1690,37 @@ private val PolishStrings = AppStrings(
         mapPinJumpToCoords = "Przejdź do współrzędnych",
         mapPinMyLocationTooltip = "Moja lokalizacja",
         mapPinSearchTooltip = "Szukaj adresu lub współrzędnych",
-        mapPinClipboardNoCoords = "Brak współrzędnych w schowku"
+        mapPinClipboardNoCoords = "Brak współrzędnych w schowku",
+        viaLabel = "Przez",
+        viaPlaceholder = "Przez przystanek lub adres...",
+        addViaTooltip = "Dodaj punkt pośredni",
+        removeViaTooltip = "Usuń punkt pośredni",
+        favoriteTransfersTitle = "Ulubione przesiadki",
+        favoriteTransfersCategoryDesc = { active ->
+            if (active == 0) "Kierunkowe przesiadki z wyborem słupka na mapie"
+            else "Aktywnych połączeń: $active"
+        },
+        favoriteTransfersEmptyTitle = "Brak ulubionych przesiadek",
+        favoriteTransfersEmptyBody = "Wskaż na mapie konkretny słupek wysiadania i wsiadania — silnik uwzględni to przejście tylko w wybranym kierunku.",
+        addTransferFromMapAction = "Dodaj z mapy",
+        anyTripFromPlatformLabel = "Dowolny kurs z tego przystanku",
+        anyTripShortLabel = "Dowolny kurs",
+        transferStep1Title = "Krok 1/2: Wysiadanie",
+        transferStep2Title = "Krok 2/2: Wsiadanie",
+        transferStep1Hint = "Kliknij znacznik słupka wysiadania na mapie",
+        transferStep2Hint = "Kliknij znacznik słupka wsiadania (do 1200 m)",
+        transferTooFarError = { dist ->
+            "Za daleko ($dist m). Wybierz przystanek w promieniu do 1200 m."
+        },
+        transferNextStepAction = "Dalej: wybierz wsiadanie",
+        transferSaveAction = "Zapisz przesiadkę",
+        transferWalkBadge = { mins, meters -> "🚶 $mins min ($meters m)" },
+        transferSearchStopHint = "Znajdź przystanek na mapie...",
+        transferPlatformPrefix = "Słupek",
+        transferChangeStep1Action = "Zmień",
+        transferAlightFromLabel = "Wysiadanie",
+        transferBoardToLabel = "Wsiadanie",
+        transferLoadingPlatforms = "Ładowanie przystanków..."
     )
 )
 
@@ -1959,7 +2078,37 @@ private val EnglishStrings = AppStrings(
         mapPinJumpToCoords = "Go to coordinates",
         mapPinMyLocationTooltip = "My location",
         mapPinSearchTooltip = "Search address or coordinates",
-        mapPinClipboardNoCoords = "No coordinates in clipboard"
+        mapPinClipboardNoCoords = "No coordinates in clipboard",
+        viaLabel = "Via",
+        viaPlaceholder = "Via stop or address...",
+        addViaTooltip = "Add intermediate waypoint",
+        removeViaTooltip = "Remove intermediate waypoint",
+        favoriteTransfersTitle = "Favorite transfers",
+        favoriteTransfersCategoryDesc = { active ->
+            if (active == 0) "Directed transfers with platform selection on map"
+            else "Active links: $active"
+        },
+        favoriteTransfersEmptyTitle = "No favorite transfers yet",
+        favoriteTransfersEmptyBody = "Pick exact alighting and boarding platforms on the map — the router will apply this transfer strictly in the chosen direction.",
+        addTransferFromMapAction = "Add from map",
+        anyTripFromPlatformLabel = "Any trip from this platform",
+        anyTripShortLabel = "Any trip",
+        transferStep1Title = "Step 1/2: Alighting",
+        transferStep2Title = "Step 2/2: Boarding",
+        transferStep1Hint = "Tap the alighting platform marker on the map",
+        transferStep2Hint = "Tap the boarding platform marker (within 1200 m)",
+        transferTooFarError = { dist ->
+            "Too far ($dist m). Pick a platform within 1200 m."
+        },
+        transferNextStepAction = "Next: choose boarding",
+        transferSaveAction = "Save transfer",
+        transferWalkBadge = { mins, meters -> "🚶 $mins min ($meters m)" },
+        transferSearchStopHint = "Find stop on map...",
+        transferPlatformPrefix = "Platform",
+        transferChangeStep1Action = "Change",
+        transferAlightFromLabel = "Alight",
+        transferBoardToLabel = "Board",
+        transferLoadingPlatforms = "Loading platforms..."
     )
 )
 
@@ -2317,7 +2466,37 @@ private val GermanStrings = AppStrings(
         mapPinJumpToCoords = "Zu Koordinaten springen",
         mapPinMyLocationTooltip = "Mein Standort",
         mapPinSearchTooltip = "Adresse oder Koordinaten suchen",
-        mapPinClipboardNoCoords = "Keine Koordinaten in der Zwischenablage"
+        mapPinClipboardNoCoords = "Keine Koordinaten in der Zwischenablage",
+        viaLabel = "Über",
+        viaPlaceholder = "Über Haltestelle oder Adresse...",
+        addViaTooltip = "Zwischenstopp hinzufügen",
+        removeViaTooltip = "Zwischenstopp entfernen",
+        favoriteTransfersTitle = "Lieblingsumstiege",
+        favoriteTransfersCategoryDesc = { active ->
+            if (active == 0) "Gerichtete Umstiege mit Bahnsteigwahl auf der Karte"
+            else "Aktive Verbindungen: $active"
+        },
+        favoriteTransfersEmptyTitle = "Noch keine Lieblingsumstiege",
+        favoriteTransfersEmptyBody = "Wähle auf der Karte genaue Ausstiegs- und Einstiegssteige — der Router berücksichtigt diesen Umstieg nur in der gewählten Richtung.",
+        addTransferFromMapAction = "Von Karte hinzufügen",
+        anyTripFromPlatformLabel = "Jede Fahrt von diesem Steig",
+        anyTripShortLabel = "Jede Fahrt",
+        transferStep1Title = "Schritt 1/2: Ausstieg",
+        transferStep2Title = "Schritt 2/2: Einstieg",
+        transferStep1Hint = "Tippe auf den Ausstiegssteig auf der Karte",
+        transferStep2Hint = "Tippe auf den Einstiegssteig (bis 1200 m)",
+        transferTooFarError = { dist ->
+            "Zu weit entfernt ($dist m). Wähle einen Steig innerhalb von 1200 m."
+        },
+        transferNextStepAction = "Weiter: Einstieg wählen",
+        transferSaveAction = "Umstieg speichern",
+        transferWalkBadge = { mins, meters -> "🚶 $mins Min. ($meters m)" },
+        transferSearchStopHint = "Haltestelle auf Karte suchen...",
+        transferPlatformPrefix = "Steig",
+        transferChangeStep1Action = "Ändern",
+        transferAlightFromLabel = "Ausstieg",
+        transferBoardToLabel = "Einstieg",
+        transferLoadingPlatforms = "Bahnsteige werden geladen..."
     )
 )
 

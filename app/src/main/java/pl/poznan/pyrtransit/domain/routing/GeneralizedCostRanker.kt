@@ -4,6 +4,7 @@ import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.data.realtime.DepartureStatus
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
+import pl.poznan.pyrtransit.domain.model.CustomTransfer
 import pl.poznan.pyrtransit.domain.model.JourneyAlternativeTag
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.RoutePreference
@@ -24,6 +25,7 @@ object GeneralizedCostRanker {
     const val DEFAULT_DEPARTED_CUTOFF_SEC = RoutingConfig.DEFAULT_DEPARTED_CUTOFF_SEC
     const val DAY_MAX_TRANSFER_WAIT_SEC = RoutingConfig.DAY_MAX_TRANSFER_WAIT_SEC
     const val NIGHT_MAX_TRANSFER_WAIT_SEC = RoutingConfig.NIGHT_MAX_TRANSFER_WAIT_SEC
+    const val CUSTOM_TRANSFER_BONUS_SEC = RoutingConfig.CUSTOM_TRANSFER_BONUS_SEC
     private const val DIRECT_ADVANTAGE_THRESHOLD_SEC = RoutingConfig.DIRECT_ADVANTAGE_THRESHOLD_SEC
     private const val CHAIN_DEDUP_ARRIVAL_DIFF_SEC = RoutingConfig.CHAIN_DEDUP_ARRIVAL_DIFF_SEC
     private const val CHAIN_DEDUP_DEPARTURE_DIFF_SEC = RoutingConfig.CHAIN_DEDUP_DEPARTURE_DIFF_SEC
@@ -103,8 +105,42 @@ object GeneralizedCostRanker {
         } else if (transit.isNotEmpty() && transit.all { it.isTram } && RoutingConfig.TRAM_MODE_BONUS_SEC > 0) {
             base -= RoutingConfig.TRAM_MODE_BONUS_SEC / 60.0
         }
+        if (settings.customTransfers.isNotEmpty() && CUSTOM_TRANSFER_BONUS_SEC > 0) {
+            val customMatches = countMatchingCustomTransfers(journey, settings.customTransfers)
+            if (customMatches > 0) {
+                base -= customMatches * (CUSTOM_TRANSFER_BONUS_SEC / 60.0)
+            }
+        }
         return base
     }
+
+    /**
+     * Подсчитывает количество совпавших направленных пользовательских пересадок (`CustomTransfer`)
+     * в маршруте [journey]. Срабатывает строго при переходе `fromStopId -> toStopId`
+     * с учётом указанных линий и направлений (`headsign`).
+     */
+    fun countMatchingCustomTransfers(
+        journey: TransitJourney,
+        customTransfers: List<CustomTransfer>
+    ): Int {
+        if (customTransfers.isEmpty()) return 0
+        val transit = journey.transitLegs
+        if (transit.size < 2) return 0
+        var matches = 0
+        for (i in 0 until transit.lastIndex) {
+            val fromLeg = transit[i]
+            val toLeg = transit[i + 1]
+            if (customTransfers.any { it.matchesTransfer(fromLeg, toLeg) }) {
+                matches++
+            }
+        }
+        return matches
+    }
+
+    fun hasMatchingCustomTransfer(
+        journey: TransitJourney,
+        customTransfers: List<CustomTransfer>
+    ): Boolean = countMatchingCustomTransfers(journey, customTransfers) > 0
 
     /**
      * Скрывает уже ушедшие рейсы в режиме «Сейчас» (по умолчанию всё, что отправилось > 5 минут назад).

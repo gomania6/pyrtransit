@@ -18,6 +18,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import pl.poznan.pyrtransit.domain.model.AppLanguage
 import pl.poznan.pyrtransit.domain.model.AppSettings
+import pl.poznan.pyrtransit.domain.model.CustomTransfer
 import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
@@ -81,6 +82,10 @@ data class TripHistoryEntry(
     val fromName: String? = null,
     val fromLat: Double? = null,
     val fromLon: Double? = null,
+    val viaStopId: String? = null,
+    val viaName: String? = null,
+    val viaLat: Double? = null,
+    val viaLon: Double? = null,
     val toStopId: String? = null,
     val toName: String,
     val toLat: Double = 0.0,
@@ -194,6 +199,9 @@ class PreferencesRepository(private val context: Context) {
         val RECENT_STOPS_JSON = stringPreferencesKey("recent_stops_json")
         val RECENT_PLACES_JSON = stringPreferencesKey("recent_places_json")
         val RECENT_TIMETABLE_LINES_JSON = stringPreferencesKey("recent_timetable_lines_json")
+
+        // Custom / Favorite directed transfers
+        val CUSTOM_TRANSFERS_JSON = stringPreferencesKey("custom_transfers_json")
     }
 
     val onboardingCompleted: Flow<Boolean> = context.dataStore.data.map { prefs ->
@@ -509,7 +517,10 @@ class PreferencesRepository(private val context: Context) {
                 isUlgowyTicket = prefs[Keys.IS_ULGOWY_TICKET] ?: false,
                 walkingPace = WalkingPace.fromKey(prefs[Keys.WALKING_PACE]),
                 maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 800).coerceIn(300, 1000),
-                considerRushHourTraffic = prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] ?: true
+                considerRushHourTraffic = prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] ?: true,
+                customTransfers = prefs[Keys.CUSTOM_TRANSFERS_JSON]
+                    ?.let { runCatching { json.decodeFromString<List<CustomTransfer>>(it) }.getOrNull() }
+                    .orEmpty()
             ),
             tripNotifications = TripNotificationSettings(
                 exitAlertsEnabled = prefs[Keys.TRIP_EXIT_ALERTS_ENABLED] ?: true,
@@ -900,6 +911,41 @@ class PreferencesRepository(private val context: Context) {
                 current.remove(stopId)
             }
             prefs[Keys.FAVORITE_STOP_IDS] = current
+        }
+    }
+
+    val customTransfers: Flow<List<CustomTransfer>> = context.dataStore.data.map { prefs ->
+        val raw = prefs[Keys.CUSTOM_TRANSFERS_JSON] ?: return@map emptyList()
+        runCatching { json.decodeFromString<List<CustomTransfer>>(raw) }.getOrDefault(emptyList())
+    }
+
+    suspend fun addCustomTransfer(transfer: CustomTransfer) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_TRANSFERS_JSON]
+                ?.let { runCatching { json.decodeFromString<List<CustomTransfer>>(it) }.getOrNull() }
+                .orEmpty()
+            val updated = listOf(transfer) + current.filterNot { it.id == transfer.id }
+            prefs[Keys.CUSTOM_TRANSFERS_JSON] = json.encodeToString(updated.take(50))
+        }
+    }
+
+    suspend fun setCustomTransferEnabled(id: String, enabled: Boolean) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_TRANSFERS_JSON]
+                ?.let { runCatching { json.decodeFromString<List<CustomTransfer>>(it) }.getOrNull() }
+                .orEmpty()
+            val updated = current.map { if (it.id == id) it.copy(isEnabled = enabled) else it }
+            prefs[Keys.CUSTOM_TRANSFERS_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeCustomTransfer(id: String) {
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.CUSTOM_TRANSFERS_JSON]
+                ?.let { runCatching { json.decodeFromString<List<CustomTransfer>>(it) }.getOrNull() }
+                .orEmpty()
+            val updated = current.filterNot { it.id == id }
+            prefs[Keys.CUSTOM_TRANSFERS_JSON] = json.encodeToString(updated)
         }
     }
 
