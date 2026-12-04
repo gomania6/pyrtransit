@@ -789,4 +789,437 @@ class DualSlotScheduleTest {
         assertEquals(sha256Hex(prevTodayBytes), sha256Hex(binPrevFile.readBytes()))
         assertEquals(sha256Hex(secondTomorrowBytes), sha256Hex(binFile.readBytes()))
     }
+
+    /**
+     * Универсальный генератор PYRT v1 для тестов с произвольными остановками, флагами (`isRail`) и паттернами.
+     */
+    private fun buildCustomPyrtBytes(
+        baseEpochDay: Int,
+        numStops: Int,
+        stopFlags: IntArray,
+        patternStops: List<IntArray>,
+        trips: List<SyntheticTripSpec>
+    ): ByteArray {
+        val numPatterns = patternStops.size
+        val sortedByPattern = (0 until numPatterns).map { pIdx ->
+            trips.filter { it.patternIdx == pIdx }.sortedBy { it.firstDepSec }
+        }
+        val flatTrips = sortedByPattern.flatten()
+        val numTrips = flatTrips.size
+        val numStopTimes = flatTrips.sumOf { patternStops[it.patternIdx].size }
+
+        val out = ByteArrayOutputStream()
+        out.write(ByteArray(64))
+
+        // 1. Stops CSR
+        val offStops = out.size()
+        val stopPatternsLists = Array(numStops) { ArrayList<Int>() }
+        for (p in 0 until numPatterns) {
+            val stopsArr = patternStops[p]
+            for (pos in stopsArr.indices) {
+                stopPatternsLists[stopsArr[pos]].add((p shl 12) or pos)
+            }
+        }
+        var spCursor = 0
+        writeInt(out, 0)
+        for (s in 0 until numStops) {
+            spCursor += stopPatternsLists[s].size
+            writeInt(out, spCursor)
+        }
+        for (s in 0 until numStops) {
+            for (packed in stopPatternsLists[s]) writeInt(out, packed)
+        }
+        for (s in 0 until numStops) writeInt(out, stopFlags[s])
+        pad8(out)
+
+        // 2. Patterns CSR
+        val offPatterns = out.size()
+        var psCursor = 0
+        writeInt(out, 0)
+        for (p in 0 until numPatterns) {
+            psCursor += patternStops[p].size
+            writeInt(out, psCursor)
+        }
+        for (p in 0 until numPatterns) {
+            for (sIdx in patternStops[p]) writeInt(out, sIdx)
+        }
+        var ptCursor = 0
+        writeInt(out, 0)
+        for (pList in sortedByPattern) {
+            ptCursor += pList.size
+            writeInt(out, ptCursor)
+        }
+        for (p in 0 until numPatterns) writeInt(out, p)
+        pad8(out)
+
+        // 3. Trips
+        val offTrips = out.size()
+        for (t in flatTrips) writeLong(out, t.serviceMask)
+        for (t in flatTrips) writeInt(out, t.firstDepSec)
+        var stCursor = 0
+        writeInt(out, 0)
+        for (t in flatTrips) {
+            stCursor += patternStops[t.patternIdx].size
+            writeInt(out, stCursor)
+        }
+        for (t in flatTrips) writeInt(out, t.patternIdx)
+        pad8(out)
+
+        // 4. StopTimes
+        val offStopTimes = out.size()
+        for (t in flatTrips) {
+            val len = patternStops[t.patternIdx].size
+            for (pos in 0 until len) {
+                val delta = if (len <= 1) 0 else (t.durationSec * pos) / (len - 1)
+                writeInt(out, (delta shl 16) or delta)
+            }
+        }
+        pad8(out)
+
+        // 5. Transfers (empty)
+        val offTransfers = out.size()
+        for (i in 0..numStops) writeInt(out, 0)
+        pad8(out)
+
+        // 6. RtLookup
+        val offRtLookup = out.size()
+        val rtPairs = flatTrips.mapIndexed { idx, t ->
+            RaptorBinaryStore.fnv1a64(t.gtfsId) to idx
+        }.sortedBy { it.first }
+        for ((h, _) in rtPairs) writeLong(out, h)
+        for ((_, idx) in rtPairs) writeInt(out, idx)
+        pad8(out)
+
+        val bytes = out.toByteArray()
+        val hb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        hb.putInt(0, RaptorBinaryStore.MAGIC_PYRT)
+        hb.putInt(4, RaptorBinaryStore.FORMAT_VERSION)
+        hb.putInt(8, baseEpochDay)
+        hb.putInt(12, 0)
+        hb.putInt(16, numStops)
+        hb.putInt(20, numPatterns)
+        hb.putInt(24, numTrips)
+        hb.putInt(28, numStopTimes)
+        hb.putInt(32, 0)
+        hb.putInt(36, offStops)
+        hb.putInt(40, offPatterns)
+        hb.putInt(44, offTrips)
+        hb.putInt(48, offStopTimes)
+        hb.putInt(52, offTransfers)
+        hb.putInt(56, offRtLookup)
+        hb.putInt(60, bytes.size)
+
+        val crc = CRC32()
+        crc.update(bytes)
+        hb.putInt(12, crc.value.toInt())
+        return bytes
+    }
+
+    /**
+     * Воспроизведение инцидента **пятница, 4 декабря 2026, 13:13**:
+     * - `current` (`raptor_engine.bin` + `ui_meta.db`) собран 4 декабря (`baseEpochDay == today`),
+     *   содержит ж/д рейсы KW/PR на 4 декабря, но все городские рейсы ZTM начинаются только с 5 декабря (`tomorrow`),
+     *   причём `stop_id` и порядок индексов остановок в `ui_meta.db` изменились.
+     * - `prev` (`raptor_engine_prev.bin` + `ui_meta_prev.db`) покрывает 1–4 декабря со старыми `stop_id`.
+     * - Пользователь ищет `Górczyn PKM → Uniwersytet Przyrodniczy` в `13:13`, передавая `stop_id` из `ui_meta.db` (`current`):
+     *   1) Селектор гарантированно выбирает `prev` (не обманываясь ж/д рейсами в `current`).
+     *   2) `RaptorEngine` резолвит остановки по имени/координатам в `ui_meta_prev.db` и успешно строит маршрут по `prev`.
+     */
+    @Test
+    fun `friday dec 4 13_13 routes Gorczyn PKM to Uniwersytet Przyrodniczy via prev despite shifted stop_ids and rail trips in current`() {
+        val dec1 = LocalDate.of(2026, 12, 1)
+        val today = LocalDate.of(2026, 12, 4) // пятница
+        val tomorrow = LocalDate.of(2026, 12, 5) // суббота
+        val searchTimeSec = 13 * 3600 + 13 * 60 // 13:13
+
+        // prev: base = Dec 1, ZTM активен 1–4 декабря (bits 0..3 = 0b1111L)
+        val prevBytes = buildCustomPyrtBytes(
+            baseEpochDay = dec1.toEpochDay().toInt(),
+            numStops = 3,
+            stopFlags = intArrayOf(0 shl 16, 1 shl 16, 2 shl 16),
+            patternStops = listOf(
+                intArrayOf(0, 1), // P0: трамвай 5 (Górczyn PKM -> Rondo Kaponiera)
+                intArrayOf(1, 2), // P1: трамвай 11 (Rondo Kaponiera -> Uniwersytet Przyrodniczy)
+                intArrayOf(0, 2)  // P2: автобус 182 (Górczyn PKM -> Uniwersytet Przyrodniczy прямой)
+            ),
+            trips = listOf(
+                SyntheticTripSpec("PREV_T5_1318", patternIdx = 0, serviceMask = 0b1111L, firstDepSec = 13 * 3600 + 18 * 60, durationSec = 11 * 60),
+                SyntheticTripSpec("PREV_T11_1334", patternIdx = 1, serviceMask = 0b1111L, firstDepSec = 13 * 3600 + 34 * 60, durationSec = 10 * 60),
+                SyntheticTripSpec("PREV_B182_1320", patternIdx = 2, serviceMask = 0b1111L, firstDepSec = 13 * 3600 + 20 * 60, durationSec = 22 * 60)
+            )
+        )
+        val prevUiCache = UiMetaCache(
+            stops = listOf(
+                StopEntity("PREV_GORC_01", "GORC01", "Górczyn PKM", 52.3812, 16.8819, "A", "1"),
+                StopEntity("PREV_RKAP_01", "RKAP01", "Rondo Kaponiera", 52.4077, 16.9122, "A", "1"),
+                StopEntity("PREV_UPRZ_01", "UPRZ01", "Uniwersytet Przyrodniczy", 52.4266, 16.9016, "A", "1")
+            ),
+            routesUi = listOf(
+                RouteUiRow(0, "5", "5", "Tram 5", 0, "0066CC", "FFFFFF", "ZTM", "Rondo Kaponiera", "SH5"),
+                RouteUiRow(1, "11", "11", "Tram 11", 0, "0066CC", "FFFFFF", "ZTM", "Uniwersytet Przyrodniczy", "SH11"),
+                RouteUiRow(2, "182", "182", "Bus 182", 3, "1E293B", "FFFFFF", "ZTM", "Uniwersytet Przyrodniczy", "SH182")
+            )
+        )
+
+        // current: base = Dec 4 (today!), ж/д (flag 1 shl 3) активны с Dec 4 (bits 0..3),
+        // а ZTM активны ТОЛЬКО с Dec 5 по Dec 7 (bits 1..3 = 0b1110L), причём stop_id и индексы сдвинуты!
+        val railFlag = 1 shl 3
+        val curBytes = buildCustomPyrtBytes(
+            baseEpochDay = today.toEpochDay().toInt(),
+            numStops = 4,
+            stopFlags = intArrayOf(
+                (0 shl 16) or railFlag, // idx 0: ж/д станция Poznań Główny
+                (1 shl 16) or railFlag, // idx 1: ж/д станция Poznań Górczyn
+                2 shl 16,               // idx 2: Uniwersytet Przyrodniczy (сдвинут!)
+                3 shl 16                // idx 3: Górczyn PKM (сдвинут!)
+            ),
+            patternStops = listOf(
+                intArrayOf(0, 1), // P0: поезд KW на сегодня (Dec 4..Dec 7)
+                intArrayOf(3, 2)  // P1: автобус 182 ТОЛЬКО с завтра (Dec 5..Dec 7)
+            ),
+            trips = listOf(
+                SyntheticTripSpec("RAIL_KW_TODAY", patternIdx = 0, serviceMask = 0b1111L, firstDepSec = 13 * 3600 + 25 * 60, durationSec = 7 * 60),
+                SyntheticTripSpec("CUR_B182_TOMORROW", patternIdx = 1, serviceMask = 0b1110L, firstDepSec = 13 * 3600 + 30 * 60, durationSec = 20 * 60)
+            )
+        )
+        val curUiCache = UiMetaCache(
+            stops = listOf(
+                StopEntity("rail_PGL", "PGL", "Poznań Główny", 52.4021, 16.9119, "A", "1"),
+                StopEntity("rail_PGO", "PGO", "Poznań Górczyn", 52.3806, 16.8805, "A", "1"),
+                StopEntity("CUR_UPRZ_99", "UPRZ99", "Uniwersytet Przyrodniczy", 52.4266, 16.9016, "A", "2"),
+                StopEntity("CUR_GORC_99", "GORC99", "Górczyn PKM", 52.3812, 16.8819, "A", "4")
+            ),
+            routesUi = listOf(
+                RouteUiRow(0, "rail_KW", "KW", "Koleje Wielkopolskie", 2, "E6000A", "FFFFFF", "KW", "Poznań Górczyn", "SHKW"),
+                RouteUiRow(1, "182_new", "182", "Bus 182", 3, "1E293B", "FFFFFF", "ZTM", "Uniwersytet Przyrodniczy", "SH182N")
+            )
+        )
+
+        val prevFile = tmpDir.newFile("dec4_prev.bin").apply { writeBytes(prevBytes) }
+        val curFile = tmpDir.newFile("dec4_cur.bin").apply { writeBytes(curBytes) }
+
+        RaptorBinaryStore.open(curFile, verifyCrc = true, todayEpochDay = today.toEpochDay(), allowFutureStart = true).use { curStore ->
+            RaptorBinaryStore.open(prevFile, verifyCrc = true, todayEpochDay = today.toEpochDay(), allowFutureStart = false).use { prevStore ->
+                // 1. Ж/д рейсы в current НЕ должны обманывать проверку покрытия ZTM на 4 декабря
+                assertFalse("current has only rail trips on Dec 4 and must NOT report ZTM service for today", curStore.hasServiceForDate(today))
+                assertTrue("current must report service starting tomorrow (Dec 5)", curStore.hasServiceForDate(tomorrow))
+                assertEquals(tomorrow to LocalDate.of(2026, 12, 7), curStore.activeDateRange())
+
+                assertTrue("prev must cover today (Dec 4)", prevStore.hasServiceForDate(today))
+                assertEquals(dec1 to today, prevStore.activeDateRange())
+
+                // Также проверяем RandomAccessFile-инспектор без mmap
+                val curSummary = RaptorBinaryStore.inspectDateCoverage(curFile, todayEpochDay = today.toEpochDay(), allowFutureStart = true)
+                assertTrue(curSummary.isValid)
+                assertFalse(curSummary.hasServiceForDate(today))
+                assertTrue(curSummary.hasServiceForDate(tomorrow))
+                assertEquals(tomorrow to LocalDate.of(2026, 12, 7), curSummary.activeDateRange())
+
+                val curSlot = ScheduleSlotBundle(ScheduleSlotKind.CURRENT, curStore, curUiCache)
+                val prevSlot = ScheduleSlotBundle(ScheduleSlotKind.PREVIOUS, prevStore, prevUiCache)
+
+                // 2. Дневной поиск 4 декабря в 13:13 гарантированно выбирает слот PREVIOUS
+                val selectedToday = DualSlotScheduleSelector.selectSchedule(
+                    current = curSlot,
+                    previous = prevSlot,
+                    searchDate = today,
+                    timeOfDaySec = searchTimeSec
+                )
+                assertNotNull(selectedToday)
+                assertEquals(ScheduleSlotKind.PREVIOUS, selectedToday!!.slotKind)
+
+                // 3. Поиск маршрута с `stop_id` из будущего `ui_meta.db` (`CUR_GORC_99` -> `CUR_UPRZ_99`)
+                //    успешно резолвится в `ui_meta_prev.db` и строит маршрут в 13:13!
+                val engine = RaptorEngine()
+                val journeysByShiftedIdAndName = engine.searchUpcomingJourneys(
+                    data = selectedToday.primarySchedule,
+                    originStopId = "CUR_GORC_99",
+                    originLat = 52.3812,
+                    originLon = 16.8819,
+                    targetStopId = "CUR_UPRZ_99",
+                    departureTimeSec = searchTimeSec,
+                    originName = "Górczyn PKM",
+                    targetLat = 52.4266,
+                    targetLon = 16.9016,
+                    targetName = "Uniwersytet Przyrodniczy"
+                )
+                assertTrue(
+                    "Expected route Górczyn PKM -> Uniwersytet Przyrodniczy at 13:13 via prev slot",
+                    journeysByShiftedIdAndName.isNotEmpty()
+                )
+                assertTrue(
+                    "Expected direct 182 (13:20 -> 13:42) among today's results: $journeysByShiftedIdAndName",
+                    journeysByShiftedIdAndName.any { it.arrivalTimeSec == 13 * 3600 + 42 * 60 }
+                )
+
+                // 4. Даже если название слегка изменилось, fallback по координатам тоже находит маршрут в prev
+                val journeysByCoordFallback = engine.searchUpcomingJourneys(
+                    data = selectedToday.primarySchedule,
+                    originStopId = "CUR_GORC_99",
+                    originLat = 52.38125,
+                    originLon = 16.88195,
+                    targetStopId = "CUR_UPRZ_99",
+                    departureTimeSec = searchTimeSec,
+                    originName = "Górczyn PKM (new)",
+                    targetLat = 52.42655,
+                    targetLon = 16.90165,
+                    targetName = "Uniwersytet Przyrodniczy (new)"
+                )
+                assertTrue(
+                    "Expected coordinate fallback to resolve stops in prev slot",
+                    journeysByCoordFallback.isNotEmpty()
+                )
+
+                // 5. На завтра (5 декабря) автоматически выбирается новый слот CURRENT
+                val selectedTomorrow = DualSlotScheduleSelector.selectSchedule(
+                    current = curSlot,
+                    previous = prevSlot,
+                    searchDate = tomorrow,
+                    timeOfDaySec = searchTimeSec
+                )
+                assertNotNull(selectedTomorrow)
+                assertEquals(ScheduleSlotKind.CURRENT, selectedTomorrow!!.slotKind)
+                val tomorrowJourneys = engine.searchUpcomingJourneys(
+                    data = selectedTomorrow.primarySchedule,
+                    originStopId = "CUR_GORC_99",
+                    originLat = 52.3812,
+                    originLon = 16.8819,
+                    targetStopId = "CUR_UPRZ_99",
+                    departureTimeSec = searchTimeSec,
+                    originName = "Górczyn PKM",
+                    targetLat = 52.4266,
+                    targetLon = 16.9016,
+                    targetName = "Uniwersytet Przyrodniczy"
+                )
+                assertTrue(tomorrowJourneys.isNotEmpty())
+                assertEquals(13 * 3600 + 50 * 60, tomorrowJourneys.first().arrivalTimeSec)
+            }
+        }
+    }
+
+    /**
+     * Повторное ручное обновление и «холодный старт» через прямой URL `schedule-prev`:
+     * - На телефоне уже лежит `raptor_engine.bin` с совпадающим SHA-256 (ж/д на 4 дек, ZTM только с 5 дек),
+     *   а `raptor_engine_prev.bin` отсутствует.
+     * - GitHub REST API (`releases?per_page=10`) недоступен (403 rate limit).
+     * - Загрузчик напрямую подтягивает `schedule-prev` и при обычной проверке (`forceDownload = false`),
+     *   и при повторном ручном нажатии «Обновить расписание» (`forceDownload = true`), не затирая `prev` будущим файлом.
+     */
+    @Test
+    fun `manual and auto sync pull direct schedule-prev when current has future-only ZTM and prev is missing`() = runTest {
+        val today = LocalDate.of(2026, 12, 4)
+        val yesterday = today.minusDays(1)
+        val railFlag = 1 shl 3
+
+        val futureCurrentBytes = buildCustomPyrtBytes(
+            baseEpochDay = today.toEpochDay().toInt(),
+            numStops = 4,
+            stopFlags = intArrayOf(railFlag, railFlag, 0, 0),
+            patternStops = listOf(intArrayOf(0, 1), intArrayOf(2, 3)),
+            trips = listOf(
+                SyntheticTripSpec("RAIL_TODAY", patternIdx = 0, serviceMask = 0b11L, firstDepSec = 12 * 3600, durationSec = 10 * 60),
+                SyntheticTripSpec("ZTM_TOMORROW", patternIdx = 1, serviceMask = 0b10L, firstDepSec = 13 * 3600, durationSec = 15 * 60)
+            )
+        )
+        val prevTodayBytes = buildCustomPyrtBytes(
+            baseEpochDay = yesterday.toEpochDay().toInt(),
+            numStops = 3,
+            stopFlags = intArrayOf(0, 0, 0),
+            patternStops = listOf(intArrayOf(0, 2)),
+            trips = listOf(
+                SyntheticTripSpec("ZTM_TODAY_1320", patternIdx = 0, serviceMask = 0b11L, firstDepSec = 13 * 3600 + 20 * 60, durationSec = 20 * 60)
+            )
+        )
+        val curUiBytes = "UI_CUR_4STOPS".toByteArray()
+        val prevUiBytes = "UI_PREV_3STOPS".toByteArray()
+
+        val latestBaseUrl = "https://github.com/gomania6/pyrtransit/releases/download/schedule-latest"
+        val prevBaseUrl = "https://github.com/gomania6/pyrtransit/releases/download/schedule-prev"
+        val releasesApiUrl = "https://api.github.com/repos/gomania6/pyrtransit/releases?per_page=10"
+
+        val prevVersionJson = """
+            {
+              "build_date": "2026-12-03T02:15:00Z",
+              "format_version": 2,
+              "base_epoch_day": ${yesterday.toEpochDay()},
+              "raptor_bin_filename": "raptor_engine.bin.gz",
+              "raptor_bin_sha256": "${sha256Hex(prevTodayBytes)}",
+              "raptor_bin_size_bytes": ${prevTodayBytes.size},
+              "ui_meta_filename": "ui_meta.db.gz",
+              "ui_meta_sha256": "${sha256Hex(prevUiBytes)}",
+              "ui_meta_size_bytes": ${prevUiBytes.size},
+              "stops_count": 3,
+              "trips_count": 1
+            }
+        """.trimIndent()
+
+        val remoteLatest = PrebuiltScheduleVersion(
+            buildDate = "2026-12-04T10:30:00Z",
+            formatVersion = 2,
+            baseEpochDay = today.toEpochDay().toInt(),
+            raptorBinFilename = "raptor_engine.bin.gz",
+            raptorBinSha256 = sha256Hex(futureCurrentBytes),
+            raptorBinSizeBytes = futureCurrentBytes.size.toLong(),
+            uiMetaFilename = "ui_meta.db.gz",
+            uiMetaSha256 = sha256Hex(curUiBytes),
+            uiMetaSizeBytes = curUiBytes.size.toLong(),
+            stopsCount = 4,
+            tripsCount = 2
+        )
+
+        val client = mockHttpClient(
+            mapOf(
+                "$latestBaseUrl/raptor_engine.bin.gz" to ("application/gzip" to gzip(futureCurrentBytes)),
+                "$latestBaseUrl/ui_meta.db.gz" to ("application/gzip" to gzip(curUiBytes)),
+                "$prevBaseUrl/version.json" to ("application/json" to prevVersionJson.toByteArray()),
+                "$prevBaseUrl/raptor_engine.bin.gz" to ("application/gzip" to gzip(prevTodayBytes)),
+                "$prevBaseUrl/ui_meta.db.gz" to ("application/gzip" to gzip(prevUiBytes))
+                // releasesApiUrl намеренно отсутствует (404 / rate-limit) — должен сработать прямой schedule-prev!
+            )
+        )
+
+        // Случай A: на телефоне уже лежит futureCurrentBytes, prev отсутствует, forceDownload = false
+        val dirA = tmpDir.newFolder("direct_prev_auto")
+        val binA = File(dirA, "raptor_engine.bin").apply { writeBytes(futureCurrentBytes) }
+        val binPrevA = File(dirA, "raptor_engine_prev.bin")
+        val uiA = File(dirA, "ui_meta.db").apply { writeBytes(curUiBytes) }
+        val uiPrevA = File(dirA, "ui_meta_prev.db")
+
+        val updaterA = DualSlotScheduleUpdater(
+            okHttpClient = client,
+            binFile = binA,
+            binPrevFile = binPrevA,
+            uiFile = uiA,
+            uiPrevFile = uiPrevA,
+            versionUrl = "$latestBaseUrl/version.json",
+            releasesApiUrl = releasesApiUrl,
+            uiMetaValidator = { f, _ -> f.exists() && f.length() > 0L },
+            dateProvider = { today },
+            timeSecProvider = { 13 * 3600 + 13 * 60 }
+        )
+        val resA = updaterA.sync(
+            remote = remoteLatest,
+            localSha256 = sha256Hex(futureCurrentBytes),
+            localBinValid = true,
+            forceDownload = false
+        )
+        assertFalse("Primary already matched SHA so no redundant re-download", resA.primaryUpdated)
+        assertTrue("Must automatically download schedule-prev even when primary SHA matches", resA.prevDownloadedOnColdStart)
+        assertFalse(resA.primaryCoversToday)
+        assertTrue(resA.prevCoversToday)
+        assertEquals("UI_PREV_3STOPS", uiPrevA.readText())
+
+        // Случай B: пользователь повторно вручную нажимает «Обновить расписание» (forceDownload = true)
+        val resB = updaterA.sync(
+            remote = remoteLatest,
+            localSha256 = sha256Hex(futureCurrentBytes),
+            localBinValid = true,
+            forceDownload = true
+        )
+        assertTrue(resB.primaryUpdated)
+        assertFalse("Future-only current must NEVER overwrite working prev on forceDownload", resB.rotatedCurrentToPrev)
+        assertTrue(resB.prevCoversToday)
+        assertEquals("UI_PREV_3STOPS", uiPrevA.readText())
+        assertEquals(sha256Hex(prevTodayBytes), sha256Hex(binPrevA.readBytes()))
+    }
 }

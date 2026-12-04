@@ -89,6 +89,46 @@ class RaptorBinaryStore private constructor(
     }
 
     /**
+     * 64-битная маска дней `[0..63]`, в которые активен хотя бы один не-ж/д рейс (ZTM/SKA).
+     * Защищает двухслотовый выбор от «ложного покрытия», когда новый фид ZTM начинается только
+     * с завтрашнего дня, но `base_epoch_day == today` и внутри файла уже лежат ж/д рейсы KW/PR на сегодня.
+     */
+    val nonRailActiveDaysMask: Long by lazy {
+        if (closed || numTrips <= 0 || numPatterns <= 0 || numStops <= 0) {
+            0L
+        } else {
+            val patternIsNonRail = BooleanArray(numPatterns)
+            for (p in 0 until numPatterns) {
+                val sStart = patternStopOffsets.get(p)
+                val sEnd = patternStopOffsets.get(p + 1)
+                for (k in sStart until sEnd) {
+                    val sIdx = patternStops.get(k)
+                    if (sIdx in 0 until numStops && !stopIsRail(sIdx)) {
+                        patternIsNonRail[p] = true
+                        break
+                    }
+                }
+            }
+            var mask = 0L
+            for (t in 0 until numTrips) {
+                val p = tripPatternIdx.get(t)
+                if (p in 0 until numPatterns && patternIsNonRail[p]) {
+                    mask = mask or tripServiceMasks.get(t)
+                }
+            }
+            mask
+        }
+    }
+
+    /**
+     * Эффективная маска покрытия дат: если файл содержит городские/пригородные рейсы ZTM/SKA,
+     * ориентируемся строго на их календарь (чтобы 1–2% ж/д рейсов не маскировали отсутствие ZTM на сегодня).
+     * Для чисто железнодорожных/тестовых графов без не-ж/д рейсов используется общая [activeDaysMask].
+     */
+    val effectiveActiveDaysMask: Long
+        get() = if (nonRailActiveDaysMask != 0L) nonRailActiveDaysMask else activeDaysMask
+
+    /**
      * 64-битная маска дней `[0..63]`, в которые есть активные ночные рейсы,
      * выходящие за полночь (`>= 24:00:00`, т.е. `prev_`-рейсы для окна `00:00–04:00` следующего дня).
      */
@@ -96,18 +136,44 @@ class RaptorBinaryStore private constructor(
         if (closed || numTrips <= 0) {
             0L
         } else {
-            var mask = 0L
+            var allMask = 0L
+            var nonRailMask = 0L
+            val useNonRail = nonRailActiveDaysMask != 0L
+            val patternIsNonRail = if (useNonRail && numPatterns > 0 && numStops > 0) {
+                BooleanArray(numPatterns).also { arr ->
+                    for (p in 0 until numPatterns) {
+                        val sStart = patternStopOffsets.get(p)
+                        val sEnd = patternStopOffsets.get(p + 1)
+                        for (k in sStart until sEnd) {
+                            val sIdx = patternStops.get(k)
+                            if (sIdx in 0 until numStops && !stopIsRail(sIdx)) {
+                                arr[p] = true
+                                break
+                            }
+                        }
+                    }
+                }
+            } else {
+                null
+            }
             for (t in 0 until numTrips) {
                 val stStart = tripStopTimeOffsets.get(t)
                 val stEnd = tripStopTimeOffsets.get(t + 1)
                 if (stEnd > stStart) {
                     val lastPos = stEnd - stStart - 1
                     if (tripDepartureSec(t, lastPos) >= 86_400 || tripArrivalSec(t, lastPos) >= 86_400) {
-                        mask = mask or tripServiceMasks.get(t)
+                        val m = tripServiceMasks.get(t)
+                        allMask = allMask or m
+                        if (patternIsNonRail != null) {
+                            val p = tripPatternIdx.get(t)
+                            if (p in 0 until numPatterns && patternIsNonRail[p]) {
+                                nonRailMask = nonRailMask or m
+                            }
+                        }
                     }
                 }
             }
-            mask
+            if (nonRailMask != 0L) nonRailMask else allMask
         }
     }
 
@@ -118,8 +184,15 @@ class RaptorBinaryStore private constructor(
         if (closed || numTrips <= 0) return false
         val offset = dayOffsetFor(targetDate)
         if (offset !in 0..VALIDITY_WINDOW_DAYS.toInt().coerceAtMost(63)) return false
-        return (activeDaysMask and (1L shl offset)) != 0L
+        return (effectiveActiveDaysMask and (1L shl offset)) != 0L
     }
+
+    /**
+     * Возвращает фактический диапазон дат `(firstActiveDate, lastActiveDate)` действия слота
+     * по эффективной битовой маске календаря (в окне `[0..VALIDITY_WINDOW_DAYS]`).
+     */
+    fun activeDateRange(): Pair<LocalDate, LocalDate>? =
+        computeDateRangeFromMask(baseEpochDay, effectiveActiveDaysMask)
 
     /**
      * Проверяет, содержит ли файл активные ночные рейсы (`>= 24:00:00`) за дату [targetDate]
@@ -328,19 +401,65 @@ class RaptorBinaryStore private constructor(
         data class DateCoverageSummary(
             val isValid: Boolean,
             val baseEpochDay: Int = 0,
-            val activeDaysMask: Long = 0L
+            val activeDaysMask: Long = 0L,
+            val nonRailActiveDaysMask: Long = 0L,
+            val numStops: Int = 0,
+            val numTrips: Int = 0
         ) {
+            val effectiveActiveDaysMask: Long
+                get() = if (nonRailActiveDaysMask != 0L) nonRailActiveDaysMask else activeDaysMask
+
             fun hasServiceForDate(targetDate: LocalDate): Boolean {
                 if (!isValid) return false
                 val offset = (targetDate.toEpochDay() - baseEpochDay.toLong()).toInt()
                 if (offset !in 0..VALIDITY_WINDOW_DAYS.toInt().coerceAtMost(63)) return false
-                return (activeDaysMask and (1L shl offset)) != 0L
+                return (effectiveActiveDaysMask and (1L shl offset)) != 0L
+            }
+
+            fun activeDateRange(): Pair<LocalDate, LocalDate>? {
+                if (!isValid) return null
+                return computeDateRangeFromMask(baseEpochDay, effectiveActiveDaysMask)
             }
         }
 
+        fun computeDateRangeFromMask(baseEpochDay: Int, mask: Long): Pair<LocalDate, LocalDate>? {
+            val maxBit = VALIDITY_WINDOW_DAYS.toInt().coerceAtMost(63)
+            var minOff = -1
+            var maxOff = -1
+            for (bit in 0..maxBit) {
+                if ((mask and (1L shl bit)) != 0L) {
+                    if (minOff == -1) minOff = bit
+                    maxOff = bit
+                }
+            }
+            if (minOff == -1) return null
+            return LocalDate.ofEpochDay(baseEpochDay.toLong() + minOff) to
+                LocalDate.ofEpochDay(baseEpochDay.toLong() + maxOff)
+        }
+
+        private fun readIntArray(raf: RandomAccessFile, byteOffset: Long, count: Int): IntArray {
+            val out = IntArray(count)
+            if (count <= 0) return out
+            raf.seek(byteOffset)
+            val chunk = ByteArray(minOf(64 * 1024, count * 4))
+            val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
+            var idx = 0
+            while (idx < count) {
+                val toReadInts = minOf(count - idx, chunk.size / 4)
+                raf.readFully(chunk, 0, toReadInts * 4)
+                bb.position(0)
+                for (i in 0 until toReadInts) {
+                    out[idx + i] = bb.getInt(i * 4)
+                }
+                idx += toReadInts
+            }
+            return out
+        }
+
         /**
-         * Сверхбыстрая проверка покрытия дат без `mmap` (через последовательное чтение `tripServiceMasks`
-         * из `RandomAccessFile`), чтобы не удерживать файловое отображение перед атомарной ротацией/заменой.
+         * Сверхбыстрая проверка покрытия дат без `mmap` (через последовательное чтение
+         * `stopFlags`, `patternStops`, `tripPatternIdx` и `tripServiceMasks` из `RandomAccessFile`),
+         * чтобы не удерживать файловое отображение перед атомарной ротацией/заменой.
          */
         fun inspectDateCoverage(
             file: File,
@@ -359,44 +478,109 @@ class RaptorBinaryStore private constructor(
                     val magic = hb.getInt(0)
                     val version = hb.getInt(4)
                     val baseEpochDay = hb.getInt(8)
+                    val numStops = hb.getInt(16)
+                    val numPatterns = hb.getInt(20)
                     val numTrips = hb.getInt(24)
+                    val offStops = hb.getInt(36).toLong() and 0xFFFFFFFFL
+                    val offPatterns = hb.getInt(40).toLong() and 0xFFFFFFFFL
                     val offTrips = hb.getInt(44).toLong() and 0xFFFFFFFFL
                     val totalSize = hb.getInt(60).toLong() and 0xFFFFFFFFL
 
-                    if (magic != MAGIC_PYRT || version != FORMAT_VERSION || totalSize != len || numTrips <= 0) {
+                    if (magic != MAGIC_PYRT || version != FORMAT_VERSION || totalSize != len || numTrips <= 0 || numStops <= 0 || numPatterns <= 0) {
                         return DateCoverageSummary(isValid = false)
                     }
                     val startsInFuture = todayEpochDay < baseEpochDay.toLong()
                     if (startsInFuture && (!allowFutureStart || baseEpochDay.toLong() > todayEpochDay + VALIDITY_WINDOW_DAYS)) {
-                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay)
+                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay, numStops = numStops, numTrips = numTrips)
                     }
                     if (todayEpochDay > baseEpochDay.toLong() + VALIDITY_WINDOW_DAYS) {
-                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay)
+                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay, numStops = numStops, numTrips = numTrips)
                     }
                     val masksByteLen = numTrips.toLong() * 8L
                     if (offTrips + masksByteLen > len) {
-                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay)
+                        return DateCoverageSummary(isValid = false, baseEpochDay = baseEpochDay, numStops = numStops, numTrips = numTrips)
+                    }
+
+                    // Определяем не-ж/д паттерны по stopFlags (бит 3 = isRail), чтобы 1–2% ж/д рейсов
+                    // не скрывали отсутствие городских рейсов ZTM на сегодняшнюю дату.
+                    val patternIsNonRail: BooleanArray? = runCatching {
+                        val lastStopPatOffPos = offStops + numStops.toLong() * 4L
+                        if (lastStopPatOffPos + 4L > len) return@runCatching null
+                        raf.seek(lastStopPatOffPos)
+                        val tmp4 = ByteArray(4)
+                        raf.readFully(tmp4)
+                        val totalStopPatterns = ByteBuffer.wrap(tmp4).order(ByteOrder.LITTLE_ENDIAN).getInt(0)
+                        if (totalStopPatterns < 0) return@runCatching null
+
+                        val stopFlagsOff = offStops + (numStops.toLong() + 1L + totalStopPatterns.toLong()) * 4L
+                        if (stopFlagsOff + numStops.toLong() * 4L > len) return@runCatching null
+                        val stopFlagsArr = readIntArray(raf, stopFlagsOff, numStops)
+
+                        val patOffsetsBytes = (numPatterns.toLong() + 1L) * 4L
+                        if (offPatterns + patOffsetsBytes > len) return@runCatching null
+                        val patStopOffsets = readIntArray(raf, offPatterns, numPatterns + 1)
+                        val totalPatternStops = patStopOffsets[numPatterns]
+                        if (totalPatternStops < 0) return@runCatching null
+                        val patStopsOff = offPatterns + patOffsetsBytes
+                        if (patStopsOff + totalPatternStops.toLong() * 4L > len) return@runCatching null
+                        val patStops = readIntArray(raf, patStopsOff, totalPatternStops)
+
+                        val nonRail = BooleanArray(numPatterns)
+                        for (p in 0 until numPatterns) {
+                            val sStart = patStopOffsets[p]
+                            val sEnd = patStopOffsets[p + 1]
+                            for (k in sStart until sEnd) {
+                                val sIdx = patStops[k]
+                                if (sIdx in 0 until numStops && (stopFlagsArr[sIdx] and (1 shl 3)) == 0) {
+                                    nonRail[p] = true
+                                    break
+                                }
+                            }
+                        }
+                        nonRail
+                    }.getOrNull()
+
+                    val tripPatternIdxArr: IntArray? = if (patternIsNonRail != null) {
+                        val tripPatOff = offTrips + masksByteLen + (2L * numTrips.toLong() + 1L) * 4L
+                        if (tripPatOff + numTrips.toLong() * 4L <= len) {
+                            runCatching { readIntArray(raf, tripPatOff, numTrips) }.getOrNull()
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
                     }
 
                     raf.seek(offTrips)
                     var combinedMask = 0L
-                    var remainingTrips = numTrips
+                    var nonRailMask = 0L
+                    var tripCursor = 0
                     val chunk = ByteArray(minOf(64 * 1024, numTrips * 8))
                     val bb = ByteBuffer.wrap(chunk).order(ByteOrder.LITTLE_ENDIAN)
-                    while (remainingTrips > 0) {
-                        val tripsInChunk = minOf(remainingTrips, chunk.size / 8)
+                    while (tripCursor < numTrips) {
+                        val tripsInChunk = minOf(numTrips - tripCursor, chunk.size / 8)
                         val bytesToRead = tripsInChunk * 8
                         raf.readFully(chunk, 0, bytesToRead)
                         bb.position(0)
                         for (i in 0 until tripsInChunk) {
-                            combinedMask = combinedMask or bb.getLong(i * 8)
+                            val m = bb.getLong(i * 8)
+                            combinedMask = combinedMask or m
+                            if (patternIsNonRail != null && tripPatternIdxArr != null) {
+                                val p = tripPatternIdxArr[tripCursor + i]
+                                if (p in 0 until numPatterns && patternIsNonRail[p]) {
+                                    nonRailMask = nonRailMask or m
+                                }
+                            }
                         }
-                        remainingTrips -= tripsInChunk
+                        tripCursor += tripsInChunk
                     }
                     DateCoverageSummary(
                         isValid = true,
                         baseEpochDay = baseEpochDay,
-                        activeDaysMask = combinedMask
+                        activeDaysMask = combinedMask,
+                        nonRailActiveDaysMask = nonRailMask,
+                        numStops = numStops,
+                        numTrips = numTrips
                     )
                 }
             } catch (_: Exception) {

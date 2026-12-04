@@ -158,14 +158,26 @@ class RaptorEngine(
         departureTimeSec: Int,
         tripDelays: Map<String, Int> = emptyMap(),
         maxTransfers: Int = AppConfig.RAPTOR_MAX_TRANSFERS,
-        tripSettings: TripSettings = TripSettings()
+        tripSettings: TripSettings = TripSettings(),
+        originName: String? = null,
+        originLat: Double? = null,
+        originLon: Double? = null,
+        targetName: String? = null,
+        targetLat: Double? = null,
+        targetLon: Double? = null
     ): List<TransitJourney> {
         val resolved = resolveStopQuery(
             data = data,
             originStopId = originStopId,
             targetStopId = targetStopId,
             tripSettings = tripSettings,
-            isEveningOrNight = isEveningOrNight(departureTimeSec)
+            isEveningOrNight = isEveningOrNight(departureTimeSec),
+            originName = originName,
+            originLat = originLat,
+            originLon = originLon,
+            targetName = targetName,
+            targetLat = targetLat,
+            targetLon = targetLon
         ) ?: return emptyList()
 
         val effectiveMaxTransfers = minOf(maxTransfers, tripSettings.effectiveMaxTransfers)
@@ -1297,6 +1309,44 @@ class RaptorEngine(
         return regular + rail
     }
 
+    /**
+     * Разрешает стартовую или конечную остановку внутри конкретного слота [data] (`current` или `prev`):
+     * 1. Точный поиск по `stop_id` и всем его соседним платформам с тем же названием.
+     * 2. Fallback по нормализованному названию остановки (`stopIndicesByNormalizedName`) — спасает,
+     *    если `stop_id` пришёл из `ui_meta.db` будущего слота, истории поездок или избранного, а поиск идёт по `prev`.
+     * 3. Fallback по координатам (ближайшая остановка в радиусе [CROSS_SLOT_STOP_SNAP_METERS]) с расширением на все её платформы.
+     */
+    private fun resolveStopIndicesInSchedule(
+        data: RaptorSchedule,
+        stopId: String?,
+        stopName: String?,
+        lat: Double?,
+        lon: Double?
+    ): IntArray {
+        if (!stopId.isNullOrBlank()) {
+            val byId = data.findSiblingStopIndices(stopId)
+            if (byId.isNotEmpty()) return byId
+        }
+        if (!stopName.isNullOrBlank() && !stopName.equals("GPS", ignoreCase = true)) {
+            val norm = RaptorData.normalizeStopName(stopName)
+            if (norm.isNotEmpty()) {
+                val byName = data.stopIndicesByNormalizedName[norm]
+                if (byName != null && byName.isNotEmpty()) return byName
+            }
+        }
+        if (lat != null && lon != null && (lat != 0.0 || lon != 0.0)) {
+            val nearby = data.findStopsWithinRadiusCached(lat, lon, CROSS_SLOT_STOP_SNAP_METERS)
+            val nearest = nearby.minByOrNull { it.second }
+            if (nearest != null) {
+                val nearestId = data.stopIds[nearest.first]
+                val siblings = data.findSiblingStopIndices(nearestId)
+                if (siblings.isNotEmpty()) return siblings
+                return intArrayOf(nearest.first)
+            }
+        }
+        return IntArray(0)
+    }
+
     private fun resolveGeneralQuery(
         data: RaptorSchedule,
         originStopId: String?,
@@ -1313,15 +1363,22 @@ class RaptorEngine(
         val originAccesses: List<OriginAccess>
         val resolvedOriginLat: Double
         val resolvedOriginLon: Double
+        val ownOriginSet: Set<Int>
         val baseWalkMax = tripSettings.maxOriginWalkMeters.toDouble().coerceIn(300.0, 1000.0)
         val multiSourceRadiusMeters = maxOf(baseWalkMax, MULTI_SOURCE_WALK_RADIUS_METERS)
 
         if (!originStopId.isNullOrBlank()) {
-            val originIndices = data.findSiblingStopIndices(originStopId)
+            val originIndices = resolveStopIndicesInSchedule(
+                data = data,
+                stopId = originStopId,
+                stopName = originName,
+                lat = originLat,
+                lon = originLon
+            )
             if (originIndices.isEmpty()) return null
             resolvedOriginLat = data.stopLats[originIndices[0]]
             resolvedOriginLon = data.stopLons[originIndices[0]]
-            val ownSet = originIndices.toHashSet()
+            ownOriginSet = originIndices.toHashSet()
             val ownAccesses = originIndices.map { OriginAccess(it, 0, 0) }
             // Stop Cluster (350 м обычные остановки, 700 м ж/д станции PKM/KW/REG)
             val allowRegular = tripSettings.routePreference != RoutePreference.CONVENIENT || isEveningOrNight
@@ -1329,7 +1386,7 @@ class RaptorEngine(
                 data = data,
                 lat = resolvedOriginLat,
                 lon = resolvedOriginLon,
-                ownStopSet = ownSet,
+                ownStopSet = ownOriginSet,
                 excludeStopSet = emptySet(),
                 tripSettings = tripSettings,
                 allowRegularNearby = allowRegular
@@ -1346,6 +1403,7 @@ class RaptorEngine(
             if (originAccesses.isEmpty()) return null
             resolvedOriginLat = originLat
             resolvedOriginLon = originLon
+            ownOriginSet = emptySet()
         }
 
         val targetStopIndices: IntArray
@@ -1353,13 +1411,21 @@ class RaptorEngine(
         val resolvedTargetLon: Double
         val targetEgressMap: Map<Int, OriginAccess>
         val ownTargetSet: Set<Int>
+        var resolvedTargetStopName: String? = null
 
         if (!targetStopId.isNullOrBlank()) {
-            val ownTargets = data.findSiblingStopIndices(targetStopId)
+            val ownTargets = resolveStopIndicesInSchedule(
+                data = data,
+                stopId = targetStopId,
+                stopName = targetName,
+                lat = targetLat,
+                lon = targetLon
+            )
             if (ownTargets.isEmpty()) return null
             ownTargetSet = ownTargets.toHashSet()
             resolvedTargetLat = data.stopLats[ownTargets[0]]
             resolvedTargetLon = data.stopLons[ownTargets[0]]
+            resolvedTargetStopName = data.stopNames[ownTargets[0]]
             // Финишный Stop Cluster: 350 м для обычных остановок + 700 м для ж/д станций (PKM / KW / REG)
             val nearbyEgress = findStopClusterWithRailAccesses(
                 data = data,
@@ -1391,11 +1457,6 @@ class RaptorEngine(
         }
 
         // Проверяем совпадение только среди собственных платформ старта и финиша (чтобы короткие поездки < 500 м не отменялись!)
-        val ownOriginSet = if (!originStopId.isNullOrBlank()) {
-            data.findSiblingStopIndices(originStopId).toHashSet()
-        } else {
-            emptySet()
-        }
         if (ownOriginSet.isNotEmpty() && !targetStopId.isNullOrBlank() && ownOriginSet.any { it in ownTargetSet }) {
             return null
         }
@@ -1404,9 +1465,11 @@ class RaptorEngine(
         val cleanedOriginAccesses = originAccesses.filter { it.stopIdx !in ownTargetSet }
         if (cleanedOriginAccesses.isEmpty()) return null
 
-        val resolvedTargetDisplayName = targetName ?: targetStopId?.let { id ->
-            data.stopIdToIndex[id]?.let { data.stopNames[it] }
-        }
+        val resolvedTargetDisplayName = resolvedTargetStopName?.takeIf { it.isNotBlank() }
+            ?: targetName
+            ?: targetStopId?.let { id ->
+                data.stopIdToIndex[id]?.let { data.stopNames[it] }
+            }
 
         val allowOriginFootpathExpansion = originStopId.isNullOrBlank() ||
             tripSettings.routePreference != RoutePreference.CONVENIENT ||
@@ -1473,10 +1536,16 @@ class RaptorEngine(
         originStopId: String,
         targetStopId: String,
         tripSettings: TripSettings = TripSettings(),
-        isEveningOrNight: Boolean = false
+        isEveningOrNight: Boolean = false,
+        originName: String? = null,
+        originLat: Double? = null,
+        originLon: Double? = null,
+        targetName: String? = null,
+        targetLat: Double? = null,
+        targetLon: Double? = null
     ): ResolvedQuery? {
-        val originIndices = data.findSiblingStopIndices(originStopId)
-        val targetIndices = data.findSiblingStopIndices(targetStopId)
+        val originIndices = resolveStopIndicesInSchedule(data, originStopId, originName, originLat, originLon)
+        val targetIndices = resolveStopIndicesInSchedule(data, targetStopId, targetName, targetLat, targetLon)
         if (originIndices.isEmpty() || targetIndices.isEmpty()) return null
 
         val ownOriginSet = originIndices.toHashSet()
@@ -3645,7 +3714,15 @@ class RaptorEngine(
                         if (alightStopId in targetStopIds) continue
                         val arrSec = todayData.tripArrivalAt(t, pos) + delay
                         if (arrSec < CROSS_MIDNIGHT_START_SEC || arrSec > 86_400 + 3 * 3600) continue
-                        val tomorrowStopIdx = tomorrowData.stopIdToIndex[alightStopId] ?: continue
+                        val tomorrowStopIdx = tomorrowData.stopIdToIndex[alightStopId]
+                            ?: resolveStopIndicesInSchedule(
+                                data = tomorrowData,
+                                stopId = alightStopId,
+                                stopName = todayData.stopNames[alightIdx],
+                                lat = todayData.stopLats[alightIdx],
+                                lon = todayData.stopLons[alightIdx]
+                            ).firstOrNull()
+                            ?: continue
                         if (!hasEarlyMorningDeparture(tomorrowData, tomorrowStopIdx, maxSec = 4 * 3600)) continue
                         val prevBest = earliestArrivalByMidStopId[alightStopId]
                         if (prevBest == null || arrSec < prevBest) {
@@ -3685,10 +3762,19 @@ class RaptorEngine(
             if (stage1List.isEmpty()) continue
             val bestStage1 = stage1List.minByOrNull { it.arrivalTimeSec } ?: continue
             val tomorrowDepFloor = (bestStage1.arrivalTimeSec + minTransferSec - 86_400).coerceAtLeast(0)
-            val midIdxTomorrow = tomorrowData.stopIdToIndex[midStopId] ?: continue
+            val midIdxTomorrow = tomorrowData.stopIdToIndex[midStopId]
+                ?: resolveStopIndicesInSchedule(
+                    data = tomorrowData,
+                    stopId = midStopId,
+                    stopName = todayData.stopNames[midIdxToday],
+                    lat = todayData.stopLats[midIdxToday],
+                    lon = todayData.stopLons[midIdxToday]
+                ).firstOrNull()
+                ?: continue
+            val midStopIdTomorrow = tomorrowData.stopIds[midIdxTomorrow]
             val stage2List = searchUpcomingJourneys(
                 data = tomorrowData,
-                originStopId = midStopId,
+                originStopId = midStopIdTomorrow,
                 originLat = tomorrowData.stopLats[midIdxTomorrow],
                 originLon = tomorrowData.stopLons[midIdxTomorrow],
                 targetStopId = targetStopId,
@@ -3847,5 +3933,6 @@ class RaptorEngine(
         private const val MIN_WALK_SAVING_METERS = RoutingConfig.MIN_WALK_SAVING_METERS
         private const val SHORT_TRIP_WALK_RATIO_MAX_DIST_METERS = RoutingConfig.SHORT_TRIP_WALK_RATIO_MAX_DIST_METERS
         private const val MAX_SHORT_TRIP_WALK_RATIO = RoutingConfig.MAX_SHORT_TRIP_WALK_RATIO
+        private const val CROSS_SLOT_STOP_SNAP_METERS = 300.0
     }
 }

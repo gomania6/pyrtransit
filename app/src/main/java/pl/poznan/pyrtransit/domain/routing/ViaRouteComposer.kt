@@ -49,8 +49,7 @@ object ViaRouteComposer {
     ): List<TransitJourney> {
         val effectiveBufferSec = viaPauseSec.coerceAtLeast(DEFAULT_VIA_MIN_BUFFER_SEC)
         val viaStopId = (via as? RouteEndpoint.Stop)?.group?.primaryStopId
-        val viaAddr = via as? RouteEndpoint.Address
-        val (viaLat, viaLon) = resolveEndpointCoords(data, viaStopId, via.latitude, via.longitude)
+        val (viaLat, viaLon) = resolveEndpointCoords(data, viaStopId, via.displayName, via.latitude, via.longitude)
 
         // Этап 1: Откуда → Через
         val stage1Raw = raptorEngine.searchUpcomingJourneys(
@@ -64,8 +63,8 @@ object ViaRouteComposer {
             tripSettings = tripSettings,
             limit = STAGE1_FETCH_LIMIT,
             originName = originName,
-            targetLat = viaAddr?.latitude,
-            targetLon = viaAddr?.longitude,
+            targetLat = viaLat.takeIf { it != 0.0 },
+            targetLon = viaLon.takeIf { it != 0.0 },
             targetName = via.displayName
         )
         if (stage1Raw.isEmpty()) return emptyList()
@@ -130,8 +129,7 @@ object ViaRouteComposer {
     ): List<TransitJourney> {
         val effectiveBufferSec = viaPauseSec.coerceAtLeast(DEFAULT_VIA_MIN_BUFFER_SEC)
         val viaStopId = (via as? RouteEndpoint.Stop)?.group?.primaryStopId
-        val viaAddr = via as? RouteEndpoint.Address
-        val (viaLat, viaLon) = resolveEndpointCoords(data, viaStopId, via.latitude, via.longitude)
+        val (viaLat, viaLon) = resolveEndpointCoords(data, viaStopId, via.displayName, via.latitude, via.longitude)
 
         val stage2Raw = raptorEngine.searchArrivingByJourneys(
             data = data,
@@ -168,8 +166,8 @@ object ViaRouteComposer {
                 tripSettings = tripSettings,
                 limit = STAGE2_PER_STAGE1_LIMIT,
                 originName = originName,
-                targetLat = viaAddr?.latitude,
-                targetLon = viaAddr?.longitude,
+                targetLat = viaLat.takeIf { it != 0.0 },
+                targetLon = viaLon.takeIf { it != 0.0 },
                 targetName = via.displayName
             )
             for (s1 in stage1Candidates) {
@@ -215,8 +213,7 @@ object ViaRouteComposer {
     ): List<TransitJourney> {
         val effectiveBufferSec = viaPauseSec.coerceAtLeast(DEFAULT_VIA_MIN_BUFFER_SEC)
         val viaStopId = (via as? RouteEndpoint.Stop)?.group?.primaryStopId
-        val viaAddr = via as? RouteEndpoint.Address
-        val (viaLat, viaLon) = resolveEndpointCoords(data, viaStopId, via.latitude, via.longitude)
+        val (viaLat, viaLon) = resolveEndpointCoords(data, viaStopId, via.displayName, via.latitude, via.longitude)
 
         val stage1Earlier = raptorEngine.searchEarlierJourneys(
             data = data,
@@ -229,8 +226,8 @@ object ViaRouteComposer {
             tripSettings = tripSettings,
             limit = STAGE1_TOP_ARRIVALS_LIMIT,
             originName = originName,
-            targetLat = viaAddr?.latitude,
-            targetLon = viaAddr?.longitude,
+            targetLat = viaLat.takeIf { it != 0.0 },
+            targetLon = viaLon.takeIf { it != 0.0 },
             targetName = via.displayName
         )
         if (stage1Earlier.isEmpty()) return emptyList()
@@ -443,11 +440,19 @@ object ViaRouteComposer {
     private fun resolveEndpointCoords(
         data: RaptorSchedule,
         stopId: String?,
+        stopName: String?,
         fallbackLat: Double,
         fallbackLon: Double
     ): Pair<Double, Double> {
         if (!stopId.isNullOrBlank()) {
             val idx = data.stopIdToIndex[stopId]
+            if (idx != null) {
+                return data.stopLats[idx] to data.stopLons[idx]
+            }
+        }
+        if (!stopName.isNullOrBlank()) {
+            val norm = RaptorData.normalizeStopName(stopName)
+            val idx = data.stopIndicesByNormalizedName[norm]?.firstOrNull()
             if (idx != null) {
                 return data.stopLats[idx] to data.stopLons[idx]
             }

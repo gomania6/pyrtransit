@@ -70,12 +70,45 @@ class TransitGraphRepository(
     @Volatile
     private var prevUiCache: UiMetaCache? = null
 
+    @Volatile
+    private var activeTodaySlotKind: ScheduleSlotKind? = null
+
     private val prevUiMetaDatabase: UiMetaDatabase? = uiMetaDatabase?.let {
         UiMetaDatabase(databaseHolder.appContext, AppConfig.LOCAL_UI_META_PREV_FILENAME)
     }
 
+    private fun resolveActiveSlotKind(): ScheduleSlotKind? {
+        val g = _graph.value as? MmapRaptorSchedule
+        if (g != null) {
+            if (prevBinaryStore != null && g.store === prevBinaryStore) return ScheduleSlotKind.PREVIOUS
+            if (primaryBinaryStore != null && g.store === primaryBinaryStore) return ScheduleSlotKind.CURRENT
+        }
+        return activeTodaySlotKind
+    }
+
     private val uiCache: UiMetaCache?
-        get() = primaryUiCache ?: prevUiCache
+        get() = (_graph.value as? MmapRaptorSchedule)?.uiCache
+            ?: if (resolveActiveSlotKind() == ScheduleSlotKind.PREVIOUS) {
+                prevUiCache ?: primaryUiCache
+            } else {
+                primaryUiCache ?: prevUiCache
+            }
+
+    private fun activeUiMetaDatabase(): UiMetaDatabase? {
+        val preferPrev = resolveActiveSlotKind() == ScheduleSlotKind.PREVIOUS
+        return if (preferPrev) {
+            prevUiMetaDatabase?.takeIf { it.isAvailable() } ?: uiMetaDatabase?.takeIf { it.isAvailable() }
+        } else {
+            uiMetaDatabase?.takeIf { it.isAvailable() } ?: prevUiMetaDatabase?.takeIf { it.isAvailable() }
+        }
+    }
+
+    private fun fallbackUiMetaDatabase(primary: UiMetaDatabase?): UiMetaDatabase? =
+        if (primary === prevUiMetaDatabase) {
+            uiMetaDatabase?.takeIf { it.isAvailable() }
+        } else {
+            prevUiMetaDatabase?.takeIf { it.isAvailable() }
+        }
 
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
@@ -159,6 +192,7 @@ class TransitGraphRepository(
         primaryUiCache = null
         prevBinaryStore = null
         prevUiCache = null
+        activeTodaySlotKind = null
         uiMetaDatabase?.close()
         prevUiMetaDatabase?.close()
         cachedStopGroups = null
@@ -459,13 +493,80 @@ class TransitGraphRepository(
         dao.getRailRouteCount() > 0 && dao.getRailTripCount() > 0
     }
 
+    /**
+     * Возвращает прозрачный статус обоих слотов (`current` и `prev`) с фактическими диапазонами
+     * дат действия (по эффективной маске не-ж/д рейсов ZTM/SKA) и указанием, какой слот обслуживает сегодня.
+     */
+    suspend fun getDualSlotStatus(
+        today: LocalDate = LocalDate.now(WARSAW_ZONE),
+        nowTimeSec: Int = LocalTime.now(WARSAW_ZONE).toSecondOfDay()
+    ): DualSlotStatusInfo = withContext(Dispatchers.IO) {
+        val todayEpochDay = today.toEpochDay()
+        val (primary, previous) = ensureDualSlotBundles(todayEpochDay)
+
+        fun inspectSlot(
+            bundle: ScheduleSlotBundle?,
+            file: java.io.File,
+            allowFutureStart: Boolean
+        ): ScheduleSlotStatus {
+            if (bundle != null) {
+                val range = bundle.store.activeDateRange()
+                return ScheduleSlotStatus(
+                    isPresent = true,
+                    isValid = true,
+                    startDate = range?.first,
+                    endDate = range?.second,
+                    coversToday = bundle.store.hasServiceForDate(today)
+                )
+            }
+            if (!file.exists() || file.length() <= RaptorBinaryStore.HEADER_SIZE_BYTES) {
+                return ScheduleSlotStatus(isPresent = false, isValid = false)
+            }
+            val summary = RaptorBinaryStore.inspectDateCoverage(
+                file = file,
+                todayEpochDay = todayEpochDay,
+                allowFutureStart = allowFutureStart
+            )
+            if (!summary.isValid) {
+                return ScheduleSlotStatus(isPresent = true, isValid = false)
+            }
+            val range = summary.activeDateRange()
+            return ScheduleSlotStatus(
+                isPresent = true,
+                isValid = true,
+                startDate = range?.first,
+                endDate = range?.second,
+                coversToday = summary.hasServiceForDate(today)
+            )
+        }
+
+        val currentStatus = inspectSlot(primary, databaseHolder.getRaptorBinFile(), allowFutureStart = true)
+        val prevStatus = inspectSlot(previous, databaseHolder.getRaptorPrevBinFile(), allowFutureStart = false)
+        val selected = DualSlotScheduleSelector.selectSlot(primary, previous, today, nowTimeSec)
+        val activeSlot = selected?.kind ?: when {
+            currentStatus.coversToday -> ScheduleSlotKind.CURRENT
+            prevStatus.coversToday -> ScheduleSlotKind.PREVIOUS
+            else -> null
+        }
+
+        DualSlotStatusInfo(
+            currentSlot = currentStatus,
+            prevSlot = prevStatus,
+            activeSlotForToday = activeSlot
+        )
+    }
+
     suspend fun ensureLoadedForToday(): RaptorSchedule? {
         val today = LocalDate.now(WARSAW_ZONE)
         val todayInt = ServiceCalendarResolver.toYyyymmdd(today)
+        val nowTimeSec = LocalTime.now(WARSAW_ZONE).toSecondOfDay()
         val existing = _graph.value
         if (existing != null && existing.serviceDateYyyymmdd == todayInt && existing.stopCount > 0) {
-            _isReady.value = true
-            return existing
+            val coversNow = existing !is MmapRaptorSchedule || existing.hasServiceForDate(today, nowTimeSec)
+            if (coversNow) {
+                _isReady.value = true
+                return existing
+            }
         }
         return loadOrRebuildForDate(date = today, forceRebuild = false)
     }
@@ -610,6 +711,7 @@ class TransitGraphRepository(
                 if (selected != null) {
                     val mmapSchedule = selected.primarySchedule
                     if (date == today) {
+                        activeTodaySlotKind = selected.slotKind
                         realtimeRepository?.bindBinaryStore(mmapSchedule.store)
                     }
                     cachedStopGroups = groupStopsFromRaptorData(mmapSchedule)
@@ -620,6 +722,7 @@ class TransitGraphRepository(
                     return@withContext mmapSchedule
                 } else if (primaryBundle != null || prevBundle != null) {
                     if (date == today) {
+                        activeTodaySlotKind = null
                         todayUncoveredByHybrid = true
                     }
                     lastLoadError = "База расписания не покрывает выбранную дату ($date)"
@@ -758,7 +861,7 @@ class TransitGraphRepository(
     suspend fun searchStops(query: String, limit: Int = 25): List<StopEntity> =
         withContext(Dispatchers.IO) {
             val trimmed = query.trim()
-            val uiDb = uiMetaDatabase
+            val uiDb = activeUiMetaDatabase()
             if (uiDb != null && uiDb.isAvailable()) {
                 return@withContext if (trimmed.isEmpty()) {
                     (uiCache?.stops ?: uiDb.getAllStops()).take(limit)
@@ -784,7 +887,22 @@ class TransitGraphRepository(
 
     suspend fun getAllStopGroups(): List<StopGroup> =
         cachedStopGroups?.takeIf { it.isNotEmpty() } ?: withContext(Dispatchers.IO) {
-            val uiStops = uiCache?.stops ?: uiMetaDatabase?.takeIf { it.isAvailable() }?.getAllStops()
+            val activeSchedule = _graph.value
+            if (activeSchedule != null && activeSchedule.stopCount > 0) {
+                return@withContext groupStopsFromRaptorData(activeSchedule).also { loaded ->
+                    if (loaded.isNotEmpty()) cachedStopGroups = loaded
+                }
+            }
+            val today = LocalDate.now(WARSAW_ZONE)
+            val nowSec = LocalTime.now(WARSAW_ZONE).toSecondOfDay()
+            val (primary, previous) = ensureDualSlotBundles(today.toEpochDay())
+            val selectedSlot = DualSlotScheduleSelector.selectSlot(primary, previous, today, nowSec)
+            if (selectedSlot != null) {
+                activeTodaySlotKind = selectedSlot.kind
+            }
+            val uiStops = selectedSlot?.uiCache?.stops
+                ?: uiCache?.stops
+                ?: activeUiMetaDatabase()?.getAllStops()
             val stops = uiStops ?: dao.getAllStops()
             groupStopsByName(stops).also { loaded ->
                 if (loaded.isNotEmpty()) cachedStopGroups = loaded
@@ -801,8 +919,9 @@ class TransitGraphRepository(
         val schedule = ensureLoadedForToday() ?: return emptyList()
         return withContext(Dispatchers.Default) {
             val stopCodeById: Map<String, String> = withContext(Dispatchers.IO) {
-                val rawStops = uiCache?.stops
-                    ?: uiMetaDatabase?.takeIf { it.isAvailable() }?.getAllStops()
+                val rawStops = (schedule as? MmapRaptorSchedule)?.uiCache?.stops
+                    ?: uiCache?.stops
+                    ?: activeUiMetaDatabase()?.getAllStops()
                     ?: runCatching { dao.getAllStops() }.getOrDefault(emptyList())
                 rawStops.associate { it.stopId to it.stopCode }
             }
@@ -1209,7 +1328,12 @@ class TransitGraphRepository(
 
     suspend fun getStopById(stopId: String): StopEntity? =
         withContext(Dispatchers.IO) {
-            listOfNotNull(primaryUiCache, prevUiCache).forEach { cache ->
+            val orderedCaches = if (resolveActiveSlotKind() == ScheduleSlotKind.PREVIOUS) {
+                listOfNotNull(prevUiCache, primaryUiCache)
+            } else {
+                listOfNotNull(primaryUiCache, prevUiCache)
+            }
+            orderedCaches.forEach { cache ->
                 val idx = cache.stopIdToIndex[stopId]
                 if (idx != null) return@withContext cache.stops[idx]
             }
@@ -1219,14 +1343,14 @@ class TransitGraphRepository(
     suspend fun getShapePoints(shapeId: String): List<ShapePointEntity> =
         withContext(Dispatchers.IO) {
             if (shapeId.isBlank()) return@withContext emptyList()
-            val uiDb = uiMetaDatabase
-            if (uiDb != null && uiDb.isAvailable()) {
-                val pts = uiDb.getShapePoints(shapeId)
+            val firstDb = activeUiMetaDatabase()
+            if (firstDb != null && firstDb.isAvailable()) {
+                val pts = firstDb.getShapePoints(shapeId)
                 if (pts.isNotEmpty()) return@withContext pts
             }
-            val prevUiDb = prevUiMetaDatabase
-            if (prevUiDb != null && prevUiDb.isAvailable()) {
-                val pts = prevUiDb.getShapePoints(shapeId)
+            val secondDb = fallbackUiMetaDatabase(firstDb)
+            if (secondDb != null && secondDb.isAvailable()) {
+                val pts = secondDb.getShapePoints(shapeId)
                 if (pts.isNotEmpty()) return@withContext pts
             }
             dao.getShapePoints(shapeId)
@@ -1544,8 +1668,10 @@ class TransitGraphRepository(
      * даже если конкретная ветка ходит только по будням, чтобы вкладка «Поезда» не пустела.
      */
     suspend fun getAllRoutesSorted(date: LocalDate = LocalDate.now(WARSAW_ZONE)): List<RouteEntity> = withContext(Dispatchers.IO) {
-        val (primary, previous) = ensureDualSlotBundles()
-        val chosen = DualSlotScheduleSelector.selectSlot(primary, previous, date)
+        val today = LocalDate.now(WARSAW_ZONE)
+        val timeOfDaySec = if (date == today) LocalTime.now(WARSAW_ZONE).toSecondOfDay() else null
+        val (primary, previous) = ensureDualSlotBundles(today.toEpochDay())
+        val chosen = DualSlotScheduleSelector.selectSlot(primary, previous, date, timeOfDaySec)
         chosen?.let { slot ->
             val store = slot.store
             val cache = slot.uiCache
@@ -1572,7 +1698,20 @@ class TransitGraphRepository(
             } else {
                 uiMetaDatabase
             }
-            val distinct = uiDbForSlot?.getDistinctRoutes() ?: emptyList()
+            val distinct = uiDbForSlot?.getDistinctRoutes()?.takeIf { it.isNotEmpty() }
+                ?: cache.routesUi
+                    .distinctBy { it.routeId }
+                    .map { rui ->
+                        RouteEntity(
+                            routeId = rui.routeId,
+                            agencyId = rui.agency,
+                            shortName = rui.shortName,
+                            longName = rui.longName,
+                            routeType = rui.routeType,
+                            routeColor = rui.color,
+                            routeTextColor = rui.textColor
+                        )
+                    }
             val filtered = if (activeRouteIds.isNotEmpty()) {
                 distinct.filter { route ->
                     val isRail = route.routeType == 2 || route.routeType == 100 || route.routeType == 109 || route.routeId.startsWith(RAIL_SERVICE_PREFIX)
@@ -1657,8 +1796,9 @@ class TransitGraphRepository(
             TimetableDayType.SUNDAY -> today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
         }
 
-        val (primary, previous) = ensureDualSlotBundles()
-        val chosen = DualSlotScheduleSelector.selectSlot(primary, previous, targetDate)
+        val timeOfDaySec = if (dayType == TimetableDayType.TODAY) LocalTime.now(WARSAW_ZONE).toSecondOfDay() else null
+        val (primary, previous) = ensureDualSlotBundles(today.toEpochDay())
+        val chosen = DualSlotScheduleSelector.selectSlot(primary, previous, targetDate, timeOfDaySec)
         chosen?.let { slot ->
             val uiDbForSlot = if (slot.kind == ScheduleSlotKind.PREVIOUS && prevUiMetaDatabase?.isAvailable() == true) {
                 prevUiMetaDatabase
@@ -1764,25 +1904,47 @@ class TransitGraphRepository(
         val dayOffset = store.dayOffsetFor(targetDate).coerceIn(0, 63)
         data class PatternTrips(val patternIdx: Int, val headsign: String, val trips: List<Int>)
 
-        val matchingPatterns = ArrayList<PatternTrips>()
-        for (p in 0 until store.numPatterns) {
-            val rui = cache.routeUiByIdx.getOrNull(store.patternRouteUiIdx(p)) ?: continue
-            if (rui.routeId != route.routeId) continue
-            val tStart = store.patternTripStart(p)
-            val tEnd = store.patternTripEnd(p)
-            val activeTrips = ArrayList<Int>()
-            for (t in tStart until tEnd) {
-                if (store.isTripActiveOnDayOffset(t, dayOffset)) {
-                    activeTrips.add(t)
-                }
-            }
-            if (activeTrips.isEmpty()) continue
-            val hs = rui.headsign.ifBlank {
-                val pCount = store.patternStopCount(p)
-                if (pCount > 0) cache.stopNames[store.patternStopAt(p, pCount - 1)] else "→"
-            }
-            matchingPatterns.add(PatternTrips(p, hs, activeTrips))
+        fun routeCategory(routeType: Int, routeId: String): Int = when {
+            routeType == 0 || routeType == 900 -> 0
+            routeType == 2 || routeType == 100 || routeType == 109 || routeId.startsWith(RAIL_SERVICE_PREFIX) -> 2
+            else -> 3
         }
+
+        val targetShortNorm = route.shortName.trim()
+        val targetCat = routeCategory(route.routeType, route.routeId)
+
+        fun collectPatterns(matchByShortName: Boolean): ArrayList<PatternTrips> {
+            val out = ArrayList<PatternTrips>()
+            for (p in 0 until store.numPatterns) {
+                val rui = cache.routeUiByIdx.getOrNull(store.patternRouteUiIdx(p)) ?: continue
+                val matches = if (!matchByShortName) {
+                    rui.routeId == route.routeId
+                } else {
+                    targetShortNorm.isNotEmpty() &&
+                        rui.shortName.trim().equals(targetShortNorm, ignoreCase = true) &&
+                        routeCategory(rui.routeType, rui.routeId) == targetCat
+                }
+                if (!matches) continue
+                val tStart = store.patternTripStart(p)
+                val tEnd = store.patternTripEnd(p)
+                val activeTrips = ArrayList<Int>()
+                for (t in tStart until tEnd) {
+                    if (store.isTripActiveOnDayOffset(t, dayOffset)) {
+                        activeTrips.add(t)
+                    }
+                }
+                if (activeTrips.isEmpty()) continue
+                val hs = rui.headsign.ifBlank {
+                    val pCount = store.patternStopCount(p)
+                    if (pCount > 0) cache.stopNames[store.patternStopAt(p, pCount - 1)] else "→"
+                }
+                out.add(PatternTrips(p, hs, activeTrips))
+            }
+            return out
+        }
+
+        val matchingPatterns = collectPatterns(matchByShortName = false)
+            .ifEmpty { collectPatterns(matchByShortName = true) }
         if (matchingPatterns.isEmpty()) return emptyList()
 
         // Группируем по конечному направлению (или по 2 главным направлениям для городских линий)
@@ -1910,7 +2072,7 @@ class TransitGraphRepository(
                 .maxWithOrNull(compareBy<Triple<PatternTrips, Int, String>> { it.second }.thenBy { it.first.trips.size })!!
             val shapePts = fullestWithShape?.let { (_, _, sid) ->
                 (uiDb?.getShapePoints(sid)?.takeIf { it.isNotEmpty() }
-                    ?: uiMetaDatabase?.getShapePoints(sid))
+                    ?: fallbackUiMetaDatabase(uiDb)?.getShapePoints(sid))
                     ?.map { it.lat to it.lon }
             }?.takeIf { it.size >= 2 }.orEmpty()
             val refPattern = fullestWithShape?.first ?: fullestOverall.first
@@ -2260,6 +2422,20 @@ data class StaticDirectionTimetable(
     val stops: List<StaticStopTimetable>,
     val routeShapePoints: List<Pair<Double, Double>> = emptyList(),
     val referenceStopPoints: List<Pair<Double, Double>> = emptyList()
+)
+
+data class ScheduleSlotStatus(
+    val isPresent: Boolean,
+    val isValid: Boolean,
+    val startDate: LocalDate? = null,
+    val endDate: LocalDate? = null,
+    val coversToday: Boolean = false
+)
+
+data class DualSlotStatusInfo(
+    val currentSlot: ScheduleSlotStatus,
+    val prevSlot: ScheduleSlotStatus,
+    val activeSlotForToday: ScheduleSlotKind?
 )
 
 data class LocalScheduleStatus(

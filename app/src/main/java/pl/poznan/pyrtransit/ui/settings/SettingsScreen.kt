@@ -100,7 +100,13 @@ import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.WalkingPace
+import pl.poznan.pyrtransit.domain.routing.ScheduleSlotKind
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.scheduleCurrentSlotLabel
+import pl.poznan.pyrtransit.ui.localization.schedulePrevSlotLabel
+import pl.poznan.pyrtransit.ui.localization.scheduleSlotActiveTodayBadge
+import pl.poznan.pyrtransit.ui.localization.scheduleSlotMissing
+import pl.poznan.pyrtransit.ui.localization.scheduleTodayUncoveredWarning
 import kotlin.math.roundToInt
 
 private enum class SettingsSubpage {
@@ -946,6 +952,26 @@ private fun DataAndScheduleSubpage(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            ScheduleSlotStatusRow(
+                                label = s.scheduleCurrentSlotLabel,
+                                dateRange = storage.currentSlotDateRange ?: s.scheduleSlotMissing,
+                                isActiveToday = storage.activeSlotForToday == ScheduleSlotKind.CURRENT,
+                                activeBadgeText = s.scheduleSlotActiveTodayBadge
+                            )
+                            ScheduleSlotStatusRow(
+                                label = s.schedulePrevSlotLabel,
+                                dateRange = storage.prevSlotDateRange ?: s.scheduleSlotMissing,
+                                isActiveToday = storage.activeSlotForToday == ScheduleSlotKind.PREVIOUS,
+                                activeBadgeText = s.scheduleSlotActiveTodayBadge
+                            )
+                            if (storage.hasAnyHybridSlot && storage.activeSlotForToday == null) {
+                                Text(
+                                    text = s.scheduleTodayUncoveredWarning,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                             Text(
                                 text = s.mapUpdatedDateLabel(storage.mapUpdatedDate.ifBlank { "—" }),
                                 style = MaterialTheme.typography.bodySmall,
@@ -1179,6 +1205,44 @@ private fun AboutSubpage(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ScheduleSlotStatusRow(
+    label: String,
+    dateRange: String,
+    isActiveToday: Boolean,
+    activeBadgeText: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = "$label: $dateRange",
+            style = MaterialTheme.typography.labelSmall,
+            color = if (isActiveToday) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            fontWeight = if (isActiveToday) FontWeight.SemiBold else FontWeight.Normal
+        )
+        if (isActiveToday) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Text(
+                    text = activeBadgeText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                )
             }
         }
     }

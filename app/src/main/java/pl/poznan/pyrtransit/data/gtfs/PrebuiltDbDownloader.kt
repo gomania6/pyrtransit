@@ -58,7 +58,8 @@ class PrebuiltDbDownloader(
         versionUrl = AppConfig.SCHEDULE_VERSION_URL,
         releasesApiUrl = AppConfig.SCHEDULE_RELEASES_API_URL,
         uiMetaValidator = ::validateUiMetaSqlite,
-        beforeAtomicReplace = { transitGraphRepository?.closeBinaryStoreForAtomicReplace() }
+        beforeAtomicReplace = { transitGraphRepository?.closeBinaryStoreForAtomicReplace() },
+        prevVersionUrl = AppConfig.SCHEDULE_PREV_VERSION_URL
     )
 
     init {

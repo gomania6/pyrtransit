@@ -17,7 +17,10 @@ import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.WalkingPace
+import pl.poznan.pyrtransit.domain.routing.ScheduleSlotKind
+import pl.poznan.pyrtransit.domain.routing.ScheduleSlotStatus
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 data class StorageStatusInfo(
@@ -25,6 +28,10 @@ data class StorageStatusInfo(
     val tripsCount: Int = 0,
     val buildDate: String = "",
     val feedVersion: String = "",
+    val currentSlotDateRange: String? = null,
+    val prevSlotDateRange: String? = null,
+    val activeSlotForToday: ScheduleSlotKind? = null,
+    val hasAnyHybridSlot: Boolean = false,
     val mapSizeMb: String? = null,
     val mapUpdatedDate: String = "",
     val scheduleSizeMb: String = "0.0",
@@ -101,6 +108,11 @@ class SettingsViewModel(
                 } else {
                     "—"
                 }
+            val dualSlot = runCatching { transitGraphRepository.getDualSlotStatus() }.getOrNull()
+            val currentRange = dualSlot?.currentSlot?.let(::formatSlotDateRange)
+            val prevRange = dualSlot?.prevSlot?.let(::formatSlotDateRange)
+            val hasAnyHybrid = (dualSlot?.currentSlot?.isPresent == true) || (dualSlot?.prevSlot?.isPresent == true)
+
             val breakdown = runCatching { transitGraphRepository.getStorageBreakdown() }.getOrNull()
             val schedMb = String.format(Locale.US, "%.1f", (breakdown?.scheduleBytes ?: 0L) / (1024.0 * 1024.0))
             val cacheMb = String.format(Locale.US, "%.1f", (breakdown?.cacheBytes ?: 0L) / (1024.0 * 1024.0))
@@ -111,6 +123,10 @@ class SettingsViewModel(
                     tripsCount = trips,
                     buildDate = buildDate,
                     feedVersion = feedVersion,
+                    currentSlotDateRange = currentRange,
+                    prevSlotDateRange = prevRange,
+                    activeSlotForToday = dualSlot?.activeSlotForToday,
+                    hasAnyHybridSlot = hasAnyHybrid,
                     mapSizeMb = mapMb,
                     mapUpdatedDate = mapDate,
                     scheduleSizeMb = schedMb,
@@ -119,6 +135,17 @@ class SettingsViewModel(
                 )
             }
         }
+    }
+
+    private fun formatSlotDateRange(slot: ScheduleSlotStatus): String? {
+        if (!slot.isPresent || !slot.isValid) return null
+        val start = slot.startDate ?: return null
+        val end = slot.endDate ?: start
+        return "${start.format(SLOT_DATE_FMT)} – ${end.format(SLOT_DATE_FMT)}"
+    }
+
+    companion object {
+        private val SLOT_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM")
     }
 
     fun setLanguage(language: AppLanguage) {

@@ -69,9 +69,12 @@ jobs:
                 -p "ui_meta.db.gz" \
                 -p "version.json" \
                 -D prev_dist 2>/dev/null; then
-              gh release download "$PREV_TAG" -p "version.json" -D existing_prev_meta 2>/dev/null || true
+              gh release download "$PREV_TAG" \
+                -p "version.json" \
+                -p "raptor_engine.bin.gz" \
+                -D existing_prev_meta 2>/dev/null || true
               SHOULD_ROTATE=$(python - <<'PY'
-          import datetime as dt, json
+          import datetime as dt, gzip, json, struct
           from pathlib import Path
 
           try:
@@ -90,6 +93,49 @@ jobs:
               except Exception:
                   return None
 
+          def pyrt_covers_day(gz_path, target_epoch):
+              p = Path(gz_path)
+              if not p.is_file():
+                  return False
+              try:
+                  raw = gzip.decompress(p.read_bytes())
+                  if len(raw) < 64:
+                      return False
+                  magic, ver, base_day, _crc, n_stops, n_pat, n_trips, _n_st, _n_tr, off_s, off_p, off_t, _off_st, _off_tr, _off_rt, tot = struct.unpack_from("<4sIiI12i", raw, 0)
+                  if magic != b"PYRT" or ver != 1 or tot != len(raw) or n_trips <= 0 or n_stops <= 0 or n_pat <= 0:
+                      return False
+                  offset = target_epoch - base_day
+                  if offset < 0 or offset > 60:
+                      return False
+                  total_stop_pat = struct.unpack_from("<i", raw, off_s + n_stops * 4)[0]
+                  stop_flags_off = off_s + (n_stops + 1 + total_stop_pat) * 4
+                  stop_flags = struct.unpack_from(f"<{n_stops}i", raw, stop_flags_off)
+                  pat_stop_offs = struct.unpack_from(f"<{n_pat + 1}i", raw, off_p)
+                  total_pat_stops = pat_stop_offs[n_pat]
+                  pat_stops = struct.unpack_from(f"<{total_pat_stops}i", raw, off_p + (n_pat + 1) * 4)
+                  pat_non_rail = [False] * n_pat
+                  for pi in range(n_pat):
+                      for k in range(pat_stop_offs[pi], pat_stop_offs[pi + 1]):
+                          s_idx = pat_stops[k]
+                          if 0 <= s_idx < n_stops and (stop_flags[s_idx] & (1 << 3)) == 0:
+                              pat_non_rail[pi] = True
+                              break
+                  masks = struct.unpack_from(f"<{n_trips}Q", raw, off_t)
+                  trip_pat_off = off_t + n_trips * 8 + (2 * n_trips + 1) * 4
+                  trip_pats = struct.unpack_from(f"<{n_trips}i", raw, trip_pat_off)
+                  all_mask = 0
+                  non_rail_mask = 0
+                  for ti in range(n_trips):
+                      m = masks[ti]
+                      all_mask |= m
+                      pi = trip_pats[ti]
+                      if 0 <= pi < n_pat and pat_non_rail[pi]:
+                          non_rail_mask |= m
+                  eff_mask = non_rail_mask if non_rail_mask != 0 else all_mask
+                  return (eff_mask & (1 << offset)) != 0
+              except Exception:
+                  return False
+
           cur_meta = load_meta("prev_dist/version.json")
           new_meta = load_meta("dist/version.json")
           old_prev_meta = load_meta("existing_prev_meta/version.json")
@@ -104,14 +150,11 @@ jobs:
               # При force_rebuild того же выпуска не затираем существующий schedule-prev дубликатом
               print("false")
           else:
-              cur_base = int(cur_meta.get("base_epoch_day") or 0)
-              new_base = int(new_meta.get("base_epoch_day") or 0)
-              old_prev_base = int((old_prev_meta or {}).get("base_epoch_day") or 0)
-              cur_covers_today = 0 < cur_base <= today_epoch
-              new_covers_today = 0 < new_base <= today_epoch
-              old_prev_covers_today = 0 < old_prev_base <= today_epoch
-              if not cur_covers_today and not new_covers_today and old_prev_covers_today:
-                  # Повторное дневное обновление будущего фида: сохраняем schedule-prev, покрывающий сегодня
+              cur_covers_today = pyrt_covers_day("prev_dist/raptor_engine.bin.gz", today_epoch)
+              old_prev_covers_today = pyrt_covers_day("existing_prev_meta/raptor_engine.bin.gz", today_epoch)
+              if not cur_covers_today and old_prev_covers_today:
+                  # Текущий schedule-latest не покрывает сегодня (например, повторная дневная сборка будущего фида),
+                  # а существующий schedule-prev покрывает сегодня — сохраняем schedule-prev неприкосновенным!
                   print("false")
               else:
                   print("true")

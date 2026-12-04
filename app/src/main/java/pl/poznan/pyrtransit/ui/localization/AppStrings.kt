@@ -2535,3 +2535,48 @@ val AppStrings.onboardingStepDone: String
         this === GermanStrings -> "Bereit für Offline-Nutzung!"
         else -> "Ready for offline use!"
     }
+
+val AppStrings.scheduleCurrentSlotLabel: String
+    get() = when {
+        this === RussianStrings -> "Основной слот (current)"
+        this === UkrainianStrings -> "Основний слот (current)"
+        this === PolishStrings -> "Slot główny (current)"
+        this === GermanStrings -> "Hauptslot (current)"
+        else -> "Primary slot (current)"
+    }
+
+val AppStrings.schedulePrevSlotLabel: String
+    get() = when {
+        this === RussianStrings -> "Резервный слот (prev)"
+        this === UkrainianStrings -> "Резервний слот (prev)"
+        this === PolishStrings -> "Slot zapasowy (prev)"
+        this === GermanStrings -> "Reserveslot (prev)"
+        else -> "Backup slot (prev)"
+    }
+
+val AppStrings.scheduleSlotMissing: String
+    get() = when {
+        this === RussianStrings -> "отсутствует"
+        this === UkrainianStrings -> "відсутній"
+        this === PolishStrings -> "brak"
+        this === GermanStrings -> "fehlt"
+        else -> "missing"
+    }
+
+val AppStrings.scheduleSlotActiveTodayBadge: String
+    get() = when {
+        this === RussianStrings -> "сегодня"
+        this === UkrainianStrings -> "сьогодні"
+        this === PolishStrings -> "dziś"
+        this === GermanStrings -> "heute"
+        else -> "today"
+    }
+
+val AppStrings.scheduleTodayUncoveredWarning: String
+    get() = when {
+        this === RussianStrings -> "Сегодняшний день не покрыт — нажмите «Проверить обновления»"
+        this === UkrainianStrings -> "Сьогоднішній день не покрито — натисніть «Перевірити оновлення»"
+        this === PolishStrings -> "Dzisiejszy dzień nie jest pokryty — kliknij «Sprawdź aktualizacje»"
+        this === GermanStrings -> "Heute nicht abgedeckt — «Nach Updates suchen» antippen"
+        else -> "Today is not covered — tap “Check for updates”"
+    }

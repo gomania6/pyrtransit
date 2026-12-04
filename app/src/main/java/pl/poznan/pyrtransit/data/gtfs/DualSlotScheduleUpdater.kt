@@ -75,7 +75,8 @@ class DualSlotScheduleUpdater(
     private val uiMetaValidator: (File, Int) -> Boolean,
     private val beforeAtomicReplace: () -> Unit = {},
     private val dateProvider: () -> LocalDate = { LocalDate.now(WARSAW_ZONE) },
-    private val timeSecProvider: () -> Int = { LocalTime.now(WARSAW_ZONE).toSecondOfDay() }
+    private val timeSecProvider: () -> Int = { LocalTime.now(WARSAW_ZONE).toSecondOfDay() },
+    private val prevVersionUrl: String? = derivePrevVersionUrl(versionUrl)
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -277,27 +278,33 @@ class DualSlotScheduleUpdater(
         }
 
         // Проверяем покрытие дат у актуального raptor_engine.bin (today и yesterday для ночного окна 00:00–04:00)
-        val (primaryCoversToday, primaryCoversYesterday) = inspectFileCoverage(
+        val primarySummary = RaptorBinaryStore.inspectDateCoverage(
             file = binFile,
-            today = today,
-            yesterday = yesterday,
+            todayEpochDay = todayEpochDay,
             allowFutureStart = true
         )
+        val primaryCoversToday = primarySummary.isValid && primarySummary.hasServiceForDate(today)
+        val primaryCoversYesterday = primarySummary.isValid && primarySummary.hasServiceForDate(yesterday)
 
-        var (prevCoversToday, prevCoversYesterday) = inspectFileCoverage(
+        var prevSummary = RaptorBinaryStore.inspectDateCoverage(
             file = binPrevFile,
-            today = today,
-            yesterday = yesterday,
+            todayEpochDay = todayEpochDay,
             allowFutureStart = false
         )
+        var prevCoversToday = prevSummary.isValid && prevSummary.hasServiceForDate(today)
+        var prevCoversYesterday = prevSummary.isValid && prevSummary.hasServiceForDate(yesterday)
+        // Проверяем также наличие и валидность парной базы ui_meta_prev.db (либо точное совпадение числа остановок с ui_meta.db),
+        // чтобы TransitGraphRepository не отбросил raptor_engine_prev.bin из-за отсутствующей/несовместимой ui_meta_prev.db.
+        val prevUiValid = prevSummary.isValid && isPrevUiMetaCompatible(prevSummary.numStops)
 
         var prevDownloadedOnColdStart = false
 
-        // Холодный старт: если новый raptor_engine.bin начинается с завтрашнего дня (today не покрыта),
-        // а резервный raptor_engine_prev.bin отсутствует или не покрывает сегодня — подкачиваем предыдущий релиз!
-        // Если основной raptor_engine.bin уже покрывает сегодня — второй архив НЕ скачиваем для экономии трафика.
-        val needsColdStartPrev = !primaryCoversToday &&
-            !(prevCoversToday || (isNightWindow && prevCoversYesterday))
+        // Холодный старт / восстановление слота prev:
+        // если актуальный raptor_engine.bin не покрывает сегодня (начинается с завтрашнего дня),
+        // а резервный raptor_engine_prev.bin + ui_meta_prev.db отсутствует, невалиден или не покрывает сегодня —
+        // автоматически подтягиваем `schedule-prev` с GitHub Releases (даже при повторном ручном нажатии «Обновить расписание»).
+        val hasUsablePrevSlot = prevUiValid && (prevCoversToday || (isNightWindow && prevCoversYesterday))
+        val needsColdStartPrev = !primaryCoversToday && !hasUsablePrevSlot
 
         if (needsColdStartPrev) {
             onProgress(
@@ -317,14 +324,13 @@ class DualSlotScheduleUpdater(
                 rowsImported = remote.tripsCount
             )
             if (prevDownloadedOnColdStart) {
-                val updatedPrevCoverage = inspectFileCoverage(
+                prevSummary = RaptorBinaryStore.inspectDateCoverage(
                     file = binPrevFile,
-                    today = today,
-                    yesterday = yesterday,
+                    todayEpochDay = todayEpochDay,
                     allowFutureStart = false
                 )
-                prevCoversToday = updatedPrevCoverage.first
-                prevCoversYesterday = updatedPrevCoverage.second
+                prevCoversToday = prevSummary.isValid && prevSummary.hasServiceForDate(today)
+                prevCoversYesterday = prevSummary.isValid && prevSummary.hasServiceForDate(yesterday)
             }
         }
 
@@ -394,9 +400,20 @@ class DualSlotScheduleUpdater(
             }
         }
 
+        // Никогда не ротируем в `prev` текущий файл, который сам НЕ покрывает ни сегодня, ни вчера
+        // (например, при повторном ручном обновлении будущего фида на телефоне без `prev` или с рабочим `prev`).
+        val (currentCoversToday, currentCoversYesterday) = inspectFileCoverage(
+            file = binFile,
+            today = today,
+            yesterday = today.minusDays(1),
+            allowFutureStart = true
+        )
+        if (!currentCoversToday && !currentCoversYesterday) {
+            return false
+        }
+
         // Защита от потери сегодняшнего дня при повторном обновлении в тот же день,
-        // когда и старый current, и новый tmp начинаются с завтра, а prev уже покрывает сегодня
-        val currentCoversToday = inspectFileCoverage(binFile, today, today.minusDays(1), allowFutureStart = true).first
+        // когда старый current не покрывает сегодня, новый tmp тоже начинается с завтра, а prev уже покрывает сегодня
         if (!currentCoversToday) {
             val tmpCoversToday = inspectFileCoverage(binTmp, today, today.minusDays(1), allowFutureStart = true).first
             val prevCoversToday = inspectFileCoverage(binPrevFile, today, today.minusDays(1), allowFutureStart = false).first
@@ -408,6 +425,130 @@ class DualSlotScheduleUpdater(
         return true
     }
 
+    private fun isPrevUiMetaCompatible(expectedPrevStops: Int): Boolean {
+        if (expectedPrevStops <= 0) return false
+        if (uiPrevFile.exists() && uiPrevFile.length() > 0L) {
+            return uiMetaValidator(uiPrevFile, expectedPrevStops)
+        }
+        return false
+    }
+
+    private suspend fun tryDownloadAndInstallPrevCandidate(
+        tagLabel: String,
+        raptorUrl: String,
+        uiUrl: String?,
+        candidateVersion: PrebuiltScheduleVersion?,
+        expectedRaptorSize: Long,
+        expectedUiSize: Long,
+        today: LocalDate,
+        yesterday: LocalDate,
+        isNightWindow: Boolean,
+        currentBinUrl: String,
+        currentBinSha: String,
+        onProgress: suspend (GtfsImportProgress) -> Unit,
+        rowsImported: Int
+    ): Boolean {
+        if (raptorUrl.isBlank() || raptorUrl == currentBinUrl) return false
+        val todayEpochDay = today.toEpochDay()
+        if (candidateVersion != null) {
+            if (candidateVersion.formatVersion < 2) return false
+            val candSha = candidateVersion.raptorBinSha256
+            if (!candSha.isNullOrBlank() && currentBinSha.isNotBlank() &&
+                candSha.equals(currentBinSha, ignoreCase = true)
+            ) {
+                return false
+            }
+            if (candidateVersion.baseEpochDay > 0) {
+                if (todayEpochDay < candidateVersion.baseEpochDay.toLong()) return false
+                if (todayEpochDay > candidateVersion.baseEpochDay.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS) {
+                    return false
+                }
+            }
+        }
+
+        val prevBinTmp = File(binPrevFile.parentFile, TEMP_RAPTOR_PREV_FILENAME)
+        val prevUiTmp = File(uiPrevFile.parentFile, "${uiPrevFile.name}.tmp")
+        try {
+            if (prevBinTmp.exists()) prevBinTmp.delete()
+            if (prevUiTmp.exists()) prevUiTmp.delete()
+
+            onProgress(
+                GtfsImportProgress(
+                    stage = "Скачивание предыдущего расписания ($tagLabel)…",
+                    progress = 0.92f,
+                    rowsImported = rowsImported
+                )
+            )
+            downloadGunzipAndVerifySha256(
+                url = raptorUrl,
+                destTmp = prevBinTmp,
+                expectedSha256 = candidateVersion?.raptorBinSha256.orEmpty(),
+                expectedSizeBytes = candidateVersion?.raptorBinSizeBytes ?: expectedRaptorSize
+            ) { ratio ->
+                onProgress(
+                    GtfsImportProgress(
+                        stage = "Распаковка резервного расписания…",
+                        progress = 0.92f + ratio * 0.05f,
+                        rowsImported = rowsImported
+                    )
+                )
+            }
+
+            val prevValidation = RaptorBinaryStore.validateFile(
+                file = prevBinTmp,
+                verifyCrc = true,
+                todayEpochDay = todayEpochDay,
+                allowFutureStart = false
+            )
+            if (!prevValidation.isValid || prevValidation.numStops <= 0 || prevValidation.numTrips <= 0) {
+                prevBinTmp.delete()
+                return false
+            }
+
+            // Сверяем фактическое не-ж/д покрытие дат: предыдущий выпуск должен покрывать сегодня
+            // (или вчерашнюю дату для ночных prev_-рейсов в окне 00:00–04:00)
+            val (coversToday, coversYesterday) = inspectFileCoverage(
+                file = prevBinTmp,
+                today = today,
+                yesterday = yesterday,
+                allowFutureStart = false
+            )
+            if (!coversToday && !(isNightWindow && coversYesterday)) {
+                prevBinTmp.delete()
+                return false
+            }
+
+            var hasValidUiTmp = false
+            if (!uiUrl.isNullOrBlank()) {
+                downloadGunzipAndVerifySha256(
+                    url = uiUrl,
+                    destTmp = prevUiTmp,
+                    expectedSha256 = candidateVersion?.uiMetaSha256.orEmpty(),
+                    expectedSizeBytes = candidateVersion?.uiMetaSizeBytes ?: expectedUiSize
+                ) { }
+                if (uiMetaValidator(prevUiTmp, prevValidation.numStops)) {
+                    hasValidUiTmp = true
+                } else {
+                    prevUiTmp.delete()
+                    prevBinTmp.delete()
+                    return false
+                }
+            }
+
+            beforeAtomicReplace()
+            DatabaseHolder.atomicReplaceFile(prevBinTmp, binPrevFile)
+            if (hasValidUiTmp) {
+                DatabaseHolder.cleanupSqliteJournals(uiPrevFile)
+                DatabaseHolder.atomicReplaceFile(prevUiTmp, uiPrevFile)
+            }
+            return true
+        } catch (_: Exception) {
+            if (prevBinTmp.exists()) runCatching { prevBinTmp.delete() }
+            if (prevUiTmp.exists()) runCatching { prevUiTmp.delete() }
+            return false
+        }
+    }
+
     private suspend fun fetchAndInstallPreviousRelease(
         today: LocalDate,
         yesterday: LocalDate,
@@ -417,16 +558,47 @@ class DualSlotScheduleUpdater(
         onProgress: suspend (GtfsImportProgress) -> Unit,
         rowsImported: Int
     ): Boolean {
+        // 1. Быстрый прямой путь через фиксированный релиз `schedule-prev`
+        //    (не зависит от лимитов 60 req/h GitHub REST API и от `per_page` при наличии APK-релизов).
+        val directPrevVerUrl = prevVersionUrl?.takeIf { it.isNotBlank() && it != versionUrl }
+        if (directPrevVerUrl != null) {
+            val directVersion = fetchRemoteVersion(directPrevVerUrl)
+            if (directVersion != null) {
+                val prevBaseDir = directPrevVerUrl.substringBeforeLast('/')
+                val prevBinUrl = directVersion.raptorBinFilename?.let { "$prevBaseDir/$it" }
+                    ?: "$prevBaseDir/$RAPTOR_ASSET_NAME"
+                val prevUiUrl = directVersion.uiMetaFilename?.let { "$prevBaseDir/$it" }
+                    ?: "$prevBaseDir/$UI_META_ASSET_NAME"
+                val installedDirect = tryDownloadAndInstallPrevCandidate(
+                    tagLabel = PREV_RELEASE_TAG,
+                    raptorUrl = prevBinUrl,
+                    uiUrl = prevUiUrl,
+                    candidateVersion = directVersion,
+                    expectedRaptorSize = directVersion.raptorBinSizeBytes,
+                    expectedUiSize = directVersion.uiMetaSizeBytes,
+                    today = today,
+                    yesterday = yesterday,
+                    isNightWindow = isNightWindow,
+                    currentBinUrl = currentBinUrl,
+                    currentBinSha = currentBinSha,
+                    onProgress = onProgress,
+                    rowsImported = rowsImported
+                )
+                if (installedDirect) return true
+            }
+        }
+
+        // 2. Резервный путь: поиск среди последних релизов через GitHub API (с приоритетом schedule-prev)
         val releases = fetchGitHubReleases(releasesApiUrl)
         if (releases.isEmpty()) return false
 
-        val todayEpochDay = today.toEpochDay()
-        val prevBinTmp = File(binPrevFile.parentFile, TEMP_RAPTOR_PREV_FILENAME)
-        val prevUiTmp = File(uiPrevFile.parentFile, "${uiPrevFile.name}.tmp")
-
-        val scheduleReleases = releases.filter { rel ->
-            !rel.draft && rel.assets.any { it.name.equals(RAPTOR_ASSET_NAME, ignoreCase = true) }
-        }
+        val scheduleReleases = releases
+            .filter { rel ->
+                !rel.draft && rel.assets.any { it.name.equals(RAPTOR_ASSET_NAME, ignoreCase = true) }
+            }
+            .sortedBy { rel ->
+                if (rel.tagName.equals(PREV_RELEASE_TAG, ignoreCase = true)) 0 else 1
+            }
 
         for (release in scheduleReleases) {
             val raptorAsset = release.assets.firstOrNull {
@@ -446,101 +618,22 @@ class DualSlotScheduleUpdater(
                 ?.takeIf { it.isNotBlank() }
                 ?.let { fetchRemoteVersion(it) }
 
-            if (candidateVersion != null) {
-                if (candidateVersion.formatVersion < 2) continue
-                val candSha = candidateVersion.raptorBinSha256
-                if (!candSha.isNullOrBlank() && currentBinSha.isNotBlank() &&
-                    candSha.equals(currentBinSha, ignoreCase = true)
-                ) {
-                    continue
-                }
-                if (candidateVersion.baseEpochDay > 0) {
-                    if (todayEpochDay < candidateVersion.baseEpochDay.toLong()) continue
-                    if (todayEpochDay > candidateVersion.baseEpochDay.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS) {
-                        continue
-                    }
-                }
-            }
-
-            try {
-                if (prevBinTmp.exists()) prevBinTmp.delete()
-                if (prevUiTmp.exists()) prevUiTmp.delete()
-
-                onProgress(
-                    GtfsImportProgress(
-                        stage = "Скачивание предыдущего расписания (${release.tagName})…",
-                        progress = 0.92f,
-                        rowsImported = rowsImported
-                    )
-                )
-                downloadGunzipAndVerifySha256(
-                    url = raptorAsset.browserDownloadUrl,
-                    destTmp = prevBinTmp,
-                    expectedSha256 = candidateVersion?.raptorBinSha256.orEmpty(),
-                    expectedSizeBytes = candidateVersion?.raptorBinSizeBytes ?: raptorAsset.size
-                ) { ratio ->
-                    onProgress(
-                        GtfsImportProgress(
-                            stage = "Распаковка резервного расписания…",
-                            progress = 0.92f + ratio * 0.05f,
-                            rowsImported = rowsImported
-                        )
-                    )
-                }
-
-                val prevValidation = RaptorBinaryStore.validateFile(
-                    file = prevBinTmp,
-                    verifyCrc = true,
-                    todayEpochDay = todayEpochDay,
-                    allowFutureStart = false
-                )
-                if (!prevValidation.isValid || prevValidation.numStops <= 0 || prevValidation.numTrips <= 0) {
-                    prevBinTmp.delete()
-                    continue
-                }
-
-                // Сверяем покрытие дат: предыдущий выпуск должен покрывать сегодня
-                // (или вчерашнюю дату для ночных prev_-рейсов в окне 00:00–04:00)
-                val (coversToday, coversYesterday) = inspectFileCoverage(
-                    file = prevBinTmp,
-                    today = today,
-                    yesterday = yesterday,
-                    allowFutureStart = false
-                )
-                if (!coversToday && !(isNightWindow && coversYesterday)) {
-                    prevBinTmp.delete()
-                    continue
-                }
-
-                var hasValidUiTmp = false
-                if (uiAsset != null && uiAsset.browserDownloadUrl.isNotBlank()) {
-                    downloadGunzipAndVerifySha256(
-                        url = uiAsset.browserDownloadUrl,
-                        destTmp = prevUiTmp,
-                        expectedSha256 = candidateVersion?.uiMetaSha256.orEmpty(),
-                        expectedSizeBytes = candidateVersion?.uiMetaSizeBytes ?: uiAsset.size
-                    ) { }
-                    if (uiMetaValidator(prevUiTmp, prevValidation.numStops)) {
-                        hasValidUiTmp = true
-                    } else {
-                        prevUiTmp.delete()
-                        prevBinTmp.delete()
-                        continue
-                    }
-                }
-
-                beforeAtomicReplace()
-                DatabaseHolder.atomicReplaceFile(prevBinTmp, binPrevFile)
-                if (hasValidUiTmp) {
-                    DatabaseHolder.cleanupSqliteJournals(uiPrevFile)
-                    DatabaseHolder.atomicReplaceFile(prevUiTmp, uiPrevFile)
-                }
-                return true
-            } catch (_: Exception) {
-                if (prevBinTmp.exists()) runCatching { prevBinTmp.delete() }
-                if (prevUiTmp.exists()) runCatching { prevUiTmp.delete() }
-                // Переходим к следующему кандидату в списке релизов
-            }
+            val installed = tryDownloadAndInstallPrevCandidate(
+                tagLabel = release.tagName,
+                raptorUrl = raptorAsset.browserDownloadUrl,
+                uiUrl = uiAsset?.browserDownloadUrl?.takeIf { it.isNotBlank() },
+                candidateVersion = candidateVersion,
+                expectedRaptorSize = raptorAsset.size,
+                expectedUiSize = uiAsset?.size ?: 0L,
+                today = today,
+                yesterday = yesterday,
+                isNightWindow = isNightWindow,
+                currentBinUrl = currentBinUrl,
+                currentBinSha = currentBinSha,
+                onProgress = onProgress,
+                rowsImported = rowsImported
+            )
+            if (installed) return true
         }
         return false
     }
@@ -643,10 +736,18 @@ class DualSlotScheduleUpdater(
     companion object {
         private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
         private const val USER_AGENT = "PyrTransit-Android"
+        const val PREV_RELEASE_TAG = "schedule-prev"
         const val TEMP_RAPTOR_FILENAME = "raptor_engine.tmp"
         const val TEMP_RAPTOR_PREV_FILENAME = "raptor_engine_prev.tmp"
         const val RAPTOR_ASSET_NAME = "raptor_engine.bin.gz"
         const val UI_META_ASSET_NAME = "ui_meta.db.gz"
         const val VERSION_ASSET_NAME = "version.json"
+
+        fun derivePrevVersionUrl(versionUrl: String): String? {
+            if (versionUrl.contains("/schedule-latest/")) {
+                return versionUrl.replace("/schedule-latest/", "/$PREV_RELEASE_TAG/")
+            }
+            return null
+        }
     }
 }

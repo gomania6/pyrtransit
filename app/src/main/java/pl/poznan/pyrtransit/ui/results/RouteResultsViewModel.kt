@@ -394,7 +394,7 @@ class RouteResultsViewModel(
                 8 * 3600
             }
 
-            val graph = if (initialDayOffset == 0) {
+            val graph = if (initialDayOffset == 0 && planned.timeSec == null) {
                 transitGraphRepository.ensureLoadedForToday()
             } else {
                 transitGraphRepository.buildGraphForDate(targetDate, timeOfDaySec = queryTimeSec)
@@ -466,10 +466,12 @@ class RouteResultsViewModel(
             val originStopId = (request.from as? RouteEndpoint.Stop)?.group?.primaryStopId
             val originName = request.from?.displayName ?: "GPS"
             val targetStopId = (request.to as? RouteEndpoint.Stop)?.group?.primaryStopId
-            val targetAddr = request.to as? RouteEndpoint.Address
+            val targetLat = request.to.latitude.takeIf { it != 0.0 }
+            val targetLon = request.to.longitude.takeIf { it != 0.0 }
+            val targetDisplayName = request.to.displayName
 
-            val (effOriginLat, effOriginLon) = resolveCoords(graph, originStopId, cachedOriginLat, cachedOriginLon)
-            val (effTargetLat, effTargetLon) = resolveCoords(graph, targetStopId, request.to.latitude, request.to.longitude)
+            val (effOriginLat, effOriginLon) = resolveCoords(graph, originStopId, originName, cachedOriginLat, cachedOriginLon)
+            val (effTargetLat, effTargetLon) = resolveCoords(graph, targetStopId, targetDisplayName, request.to.latitude, request.to.longitude)
             val directDistMeters = if (effOriginLat != 0.0 && effTargetLat != 0.0) {
                 GeoUtils.haversineMeters(effOriginLat, effOriginLon, effTargetLat, effTargetLon)
             } else {
@@ -508,9 +510,9 @@ class RouteResultsViewModel(
                             originName = originName,
                             via = viaEndpoint,
                             targetStopId = targetStopId,
-                            targetLat = targetAddr?.latitude,
-                            targetLon = targetAddr?.longitude,
-                            targetName = targetAddr?.displayName,
+                            targetLat = targetLat,
+                            targetLon = targetLon,
+                            targetName = targetDisplayName,
                             arriveByTimeSec = planned.timeSec,
                             viaPauseSec = request.viaPauseSec,
                             tripDelays = activeDelays,
@@ -528,9 +530,9 @@ class RouteResultsViewModel(
                             originName = originName,
                             via = viaEndpoint,
                             targetStopId = targetStopId,
-                            targetLat = targetAddr?.latitude,
-                            targetLon = targetAddr?.longitude,
-                            targetName = targetAddr?.displayName,
+                            targetLat = targetLat,
+                            targetLon = targetLon,
+                            targetName = targetDisplayName,
                             departureTimeSec = queryTimeSec,
                             viaPauseSec = request.viaPauseSec,
                             tripDelays = activeDelays,
@@ -551,9 +553,9 @@ class RouteResultsViewModel(
                         tripSettings = settings,
                         limit = INITIAL_RESULTS_LIMIT,
                         originName = originName,
-                        targetLat = targetAddr?.latitude,
-                        targetLon = targetAddr?.longitude,
-                        targetName = targetAddr?.displayName
+                        targetLat = targetLat,
+                        targetLon = targetLon,
+                        targetName = targetDisplayName
                     )
                 } else if (tomorrowGraphForMidnight != null || overnightComplementGraph != null) {
                     raptorEngine.searchUpcomingDualSlot(
@@ -570,9 +572,9 @@ class RouteResultsViewModel(
                         tripSettings = settings,
                         limit = INITIAL_RESULTS_LIMIT,
                         originName = originName,
-                        targetLat = targetAddr?.latitude,
-                        targetLon = targetAddr?.longitude,
-                        targetName = targetAddr?.displayName
+                        targetLat = targetLat,
+                        targetLon = targetLon,
+                        targetName = targetDisplayName
                     )
                 } else {
                     raptorEngine.searchUpcomingJourneys(
@@ -586,9 +588,9 @@ class RouteResultsViewModel(
                         tripSettings = settings,
                         limit = INITIAL_RESULTS_LIMIT,
                         originName = originName,
-                        targetLat = targetAddr?.latitude,
-                        targetLon = targetAddr?.longitude,
-                        targetName = targetAddr?.displayName
+                        targetLat = targetLat,
+                        targetLon = targetLon,
+                        targetName = targetDisplayName
                     )
                 }
                 raw.map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
@@ -620,9 +622,9 @@ class RouteResultsViewModel(
                             limit = INITIAL_RESULTS_LIMIT,
                             excludeIds = emptySet(),
                             originName = originName,
-                            targetLat = targetAddr?.latitude,
-                            targetLon = targetAddr?.longitude,
-                            targetName = targetAddr?.displayName,
+                            targetLat = targetLat,
+                            targetLon = targetLon,
+                            targetName = targetDisplayName,
                             via = viaEndpoint,
                             viaPauseSec = request.viaPauseSec
                         ).map { shiftJourneyByDays(it, nextOffset, nextDate) }
@@ -729,7 +731,9 @@ class RouteResultsViewModel(
             val originStopId = (request.from as? RouteEndpoint.Stop)?.group?.primaryStopId
             val originName = request.from?.displayName ?: "GPS"
             val targetStopId = (request.to as? RouteEndpoint.Stop)?.group?.primaryStopId
-            val targetAddr = request.to as? RouteEndpoint.Address
+            val targetLat = request.to.latitude.takeIf { it != 0.0 }
+            val targetLon = request.to.longitude.takeIf { it != 0.0 }
+            val targetDisplayName = request.to.displayName
             val viaEndpoint = request.via
 
             var earlier = withContext(Dispatchers.Default) {
@@ -743,9 +747,9 @@ class RouteResultsViewModel(
                         originName = originName,
                         via = viaEndpoint,
                         targetStopId = targetStopId,
-                        targetLat = targetAddr?.latitude,
-                        targetLon = targetAddr?.longitude,
-                        targetName = targetAddr?.displayName,
+                        targetLat = targetLat,
+                        targetLon = targetLon,
+                        targetName = targetDisplayName,
                         beforeDepartureSec = localAnchorSec,
                         viaPauseSec = request.viaPauseSec,
                         tripDelays = delaysForDay,
@@ -767,9 +771,9 @@ class RouteResultsViewModel(
                         limit = 5,
                         excludeIds = existingLocalIds,
                         originName = originName,
-                        targetLat = targetAddr?.latitude,
-                        targetLon = targetAddr?.longitude,
-                        targetName = targetAddr?.displayName,
+                        targetLat = targetLat,
+                        targetLon = targetLon,
+                        targetName = targetDisplayName,
                         existingJourneys = existingLocalJourneys
                     )
                 }
@@ -799,9 +803,9 @@ class RouteResultsViewModel(
                                 originName = originName,
                                 via = viaEndpoint,
                                 targetStopId = targetStopId,
-                                targetLat = targetAddr?.latitude,
-                                targetLon = targetAddr?.longitude,
-                                targetName = targetAddr?.displayName,
+                                targetLat = targetLat,
+                                targetLon = targetLon,
+                                targetName = targetDisplayName,
                                 beforeDepartureSec = 86_400,
                                 viaPauseSec = request.viaPauseSec,
                                 tripDelays = prevDelays,
@@ -823,9 +827,9 @@ class RouteResultsViewModel(
                                 limit = 5,
                                 excludeIds = prevExistingIds,
                                 originName = originName,
-                                targetLat = targetAddr?.latitude,
-                                targetLon = targetAddr?.longitude,
-                                targetName = targetAddr?.displayName,
+                                targetLat = targetLat,
+                                targetLon = targetLon,
+                                targetName = targetDisplayName,
                                 existingJourneys = emptyList()
                             )
                         }
@@ -876,7 +880,9 @@ class RouteResultsViewModel(
             val originStopId = (request.from as? RouteEndpoint.Stop)?.group?.primaryStopId
             val originName = request.from?.displayName ?: "GPS"
             val targetStopId = (request.to as? RouteEndpoint.Stop)?.group?.primaryStopId
-            val targetAddr = request.to as? RouteEndpoint.Address
+            val targetLat = request.to.latitude.takeIf { it != 0.0 }
+            val targetLon = request.to.longitude.takeIf { it != 0.0 }
+            val targetDisplayName = request.to.displayName
             val viaEndpoint = request.via
 
             val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
@@ -899,9 +905,9 @@ class RouteResultsViewModel(
                     limit = 5,
                     excludeIds = existingLocalIds,
                     originName = originName,
-                    targetLat = targetAddr?.latitude,
-                    targetLon = targetAddr?.longitude,
-                    targetName = targetAddr?.displayName,
+                    targetLat = targetLat,
+                    targetLon = targetLon,
+                    targetName = targetDisplayName,
                     via = viaEndpoint,
                     viaPauseSec = request.viaPauseSec
                 ).map { shiftJourneyByDays(it, loadedDayOffset, currentDayDate) }
@@ -930,9 +936,9 @@ class RouteResultsViewModel(
                             limit = 5,
                             excludeIds = nextExistingIds,
                             originName = originName,
-                            targetLat = targetAddr?.latitude,
-                            targetLon = targetAddr?.longitude,
-                            targetName = targetAddr?.displayName,
+                            targetLat = targetLat,
+                            targetLon = targetLon,
+                            targetName = targetDisplayName,
                             via = viaEndpoint,
                             viaPauseSec = request.viaPauseSec
                         ).map { shiftJourneyByDays(it, nextOffset, nextDate) }
@@ -1243,11 +1249,19 @@ class RouteResultsViewModel(
     private fun resolveCoords(
         graph: RaptorSchedule,
         stopId: String?,
+        stopName: String?,
         fallbackLat: Double,
         fallbackLon: Double
     ): Pair<Double, Double> {
         if (!stopId.isNullOrBlank()) {
             val idx = graph.stopIdToIndex[stopId]
+            if (idx != null) {
+                return graph.stopLats[idx] to graph.stopLons[idx]
+            }
+        }
+        if (!stopName.isNullOrBlank() && !stopName.equals("GPS", ignoreCase = true)) {
+            val norm = RaptorData.normalizeStopName(stopName)
+            val idx = graph.stopIndicesByNormalizedName[norm]?.firstOrNull()
             if (idx != null) {
                 return graph.stopLats[idx] to graph.stopLons[idx]
             }
