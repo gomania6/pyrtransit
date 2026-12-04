@@ -71,3 +71,18 @@ export async function writeScheduleSlot(record: StoredScheduleSlot): Promise<voi
     db.close();
   }
 }
+
+export async function clearScheduleSlots(): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  const db = await openDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error ?? new Error('IndexedDB clear failed'));
+    });
+  } finally {
+    db.close();
+  }
+}

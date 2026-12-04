@@ -242,7 +242,7 @@ export function LazyMapView({ lang, focusPoint, journey }: LazyMapViewProps) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+    <div class="map-container-col">
       <div class="map-toolbar">
         <span>{t(lang, 'mapHint')}</span>
         <button type="button" class="btn-retry" onClick={handleRecenter}>

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'pyrtransit-shell-v1';
+const CACHE_NAME = 'pyrtransit-shell-v2';
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -33,8 +33,9 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Only cache same-origin app shell assets; leave GitHub Releases / PMTiles Range / external APIs to IndexedDB & network
+  // Only cache same-origin app shell assets; leave ./data/, PMTiles Range & external APIs to IndexedDB & network
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.includes('/data/')) return;
   if (req.headers.has('range')) return;
 
   event.respondWith(

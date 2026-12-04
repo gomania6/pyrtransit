@@ -153,15 +153,37 @@ jobs:
               --notes "Автоматически обновляемый бинарный граф RAPTOR (raptor_engine.bin.gz), веб-индекс (web_search_index.json) и лёгкая БД UI (ui_meta.db.gz) ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
           fi
 
-      - name: Commit updated version.json to repository
+      - name: Publish docs/app/data and commit updated version.json to repository
         if: steps.build_schedule.outputs.updated == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           cp dist/version.json version.json
+          mkdir -p docs/app/data
+          cp dist/raptor_engine.bin.gz docs/app/data/raptor_engine.bin.gz
+          cp dist/web_search_index.json.gz docs/app/data/web_search_index.json.gz
+          cp dist/version.json docs/app/data/version.json
+
+          rm -rf prev_pages_tmp
+          mkdir -p prev_pages_tmp
+          if gh release download "schedule-prev" -p "raptor_engine.bin.gz" -D prev_pages_tmp 2>/dev/null && [ -f prev_pages_tmp/raptor_engine.bin.gz ]; then
+            CUR_HASH=$(sha256sum dist/raptor_engine.bin.gz | awk '{print $1}')
+            PREV_HASH=$(sha256sum prev_pages_tmp/raptor_engine.bin.gz | awk '{print $1}')
+            if [ "$CUR_HASH" != "$PREV_HASH" ]; then
+              cp prev_pages_tmp/raptor_engine.bin.gz docs/app/data/raptor_engine_prev.bin.gz
+            else
+              rm -f docs/app/data/raptor_engine_prev.bin.gz
+            fi
+          else
+            rm -f docs/app/data/raptor_engine_prev.bin.gz
+          fi
+          rm -rf prev_pages_tmp
+
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add version.json
+          git add version.json docs/app/data
           if ! git diff --cached --quiet; then
-            git commit -m "chore(schedule): update ZTM version.json (${{ steps.build_schedule.outputs.feed_version }})"
+            git commit -m "chore(schedule): update ZTM version.json and docs/app/data (${{ steps.build_schedule.outputs.feed_version }})"
             git push
           fi
 

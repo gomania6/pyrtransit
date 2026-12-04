@@ -1,4 +1,5 @@
 import {
+  clearScheduleSlots,
   readScheduleSlot,
   writeScheduleSlot,
   type SlotName,
@@ -8,7 +9,7 @@ import {
 import { PyrtBinaryReader, getWarsawTodayEpochDay } from './PyrtBinaryReader';
 import { DualSlotSchedule, type ScheduleSlotData } from '../engine/RaptorWebEngine';
 
-const RELEASE_BASE = 'https://github.com/gomania6/pyrtransit/releases/download';
+const DATA_BASE = './data';
 const NETWORK_TIMEOUT_MS = 4000;
 
 interface ReleaseVersionJson {
@@ -95,36 +96,42 @@ async function fetchWithTimeout(url: string, timeoutMs: number = NETWORK_TIMEOUT
   }
 }
 
-async function gunzipArrayBuffer(gzBuffer: ArrayBuffer): Promise<ArrayBuffer> {
+function isGzipBytes(buf: ArrayBuffer): boolean {
+  if (buf.byteLength < 2) return false;
+  const head = new Uint8Array(buf, 0, 2);
+  return head[0] === 0x1f && head[1] === 0x8b;
+}
+
+async function gunzipIfNeeded(buf: ArrayBuffer): Promise<ArrayBuffer> {
+  if (!isGzipBytes(buf)) return buf;
   if (typeof DecompressionStream === 'undefined') {
     throw new Error('DecompressionStream is not supported in this browser');
   }
   const ds = new DecompressionStream('gzip');
-  const stream = new Blob([gzBuffer]).stream().pipeThrough(ds);
+  const stream = new Blob([buf]).stream().pipeThrough(ds);
   return new Response(stream).arrayBuffer();
 }
 
-async function fetchReleaseArtifacts(tag: 'schedule-latest' | 'schedule-prev', meta: ReleaseVersionJson): Promise<{
+async function fetchSameOriginArtifacts(): Promise<{
   raptorBin: ArrayBuffer;
   searchIndex: WebSearchIndex;
 }> {
-  const binName = meta.raptor_bin_filename || 'raptor_engine.bin.gz';
-  const idxGzName = meta.web_search_index_gz_filename || 'web_search_index.json.gz';
-  const idxRawName = meta.web_search_index_filename || 'web_search_index.json';
-
   const [binRes, idxRes] = await Promise.all([
-    fetchWithTimeout(`${RELEASE_BASE}/${tag}/${binName}`, 12000),
-    fetchWithTimeout(`${RELEASE_BASE}/${tag}/${idxGzName}`, 8000).catch(() =>
-      fetchWithTimeout(`${RELEASE_BASE}/${tag}/${idxRawName}`, 8000)
-    ),
+    fetchWithTimeout(`${DATA_BASE}/raptor_engine.bin.gz`, 12000),
+    fetchWithTimeout(`${DATA_BASE}/web_search_index.json.gz`, 8000),
   ]);
 
-  const binRaw = await binRes.arrayBuffer();
-  const raptorBin = binName.endsWith('.gz') ? await gunzipArrayBuffer(binRaw) : binRaw;
+  const [binRaw, idxRaw] = await Promise.all([
+    binRes.arrayBuffer(),
+    idxRes.arrayBuffer(),
+  ]);
 
-  const idxBytes = await idxRes.arrayBuffer();
-  const isGz = idxRes.url.endsWith('.gz') || new Uint8Array(idxBytes, 0, 2).every((b, i) => (i === 0 ? b === 0x1f : b === 0x8b));
-  const idxText = new TextDecoder().decode(isGz ? await gunzipArrayBuffer(idxBytes) : idxBytes);
+  const [raptorBin, idxBytes] = await Promise.all([
+    gunzipIfNeeded(binRaw),
+    gunzipIfNeeded(idxRaw),
+  ]);
+
+  const idxText = new TextDecoder().decode(idxBytes);
   const searchIndex = JSON.parse(idxText) as WebSearchIndex;
 
   return { raptorBin, searchIndex };
@@ -180,15 +187,16 @@ export async function loadCachedSchedule(): Promise<LoadedScheduleState | null> 
 }
 
 /**
- * Stale-While-Revalidate check against GitHub Releases with a 4-second timeout on version.json.
+ * Stale-While-Revalidate check against same-origin ./data/ with a 4-second timeout on version.json.
  * Returns updated LoadedScheduleState if a new schedule was downloaded, or null if unchanged / offline.
  */
-export async function revalidateSchedule(): Promise<LoadedScheduleState | null> {
-  const verRes = await fetchWithTimeout(`${RELEASE_BASE}/schedule-latest/version.json`, NETWORK_TIMEOUT_MS);
+export async function revalidateSchedule(force = false): Promise<LoadedScheduleState | null> {
+  const verRes = await fetchWithTimeout(`${DATA_BASE}/version.json`, NETWORK_TIMEOUT_MS);
   const latestMeta = (await verRes.json()) as ReleaseVersionJson;
-  const current = await readScheduleSlot('current');
+  const current = force ? null : await readScheduleSlot('current');
 
   if (
+    !force &&
     current &&
     latestMeta.raptor_bin_sha256 &&
     current.raptorSha256 === latestMeta.raptor_bin_sha256 &&
@@ -197,7 +205,7 @@ export async function revalidateSchedule(): Promise<LoadedScheduleState | null> 
     return null; // Already up-to-date
   }
 
-  const { raptorBin, searchIndex } = await fetchReleaseArtifacts('schedule-latest', latestMeta);
+  const { raptorBin, searchIndex } = await fetchSameOriginArtifacts();
   const todayEpochDay = getWarsawTodayEpochDay();
   const reader = PyrtBinaryReader.open(raptorBin, {
     verifyCrc: true,
@@ -212,23 +220,27 @@ export async function revalidateSchedule(): Promise<LoadedScheduleState | null> 
       slot: 'prev',
     });
   } else if ((latestMeta.base_epoch_day ?? reader.baseEpochDay) > todayEpochDay) {
-    // Cold start where schedule-latest starts tomorrow: also try to fetch schedule-prev
+    // Cold start where latest starts tomorrow: also try to fetch ./data/raptor_engine_prev.bin.gz
     try {
-      const prevVerRes = await fetchWithTimeout(`${RELEASE_BASE}/schedule-prev/version.json`, NETWORK_TIMEOUT_MS);
-      const prevMeta = (await prevVerRes.json()) as ReleaseVersionJson;
-      const prevArt = await fetchReleaseArtifacts('schedule-prev', prevMeta);
+      const prevRes = await fetchWithTimeout(`${DATA_BASE}/raptor_engine_prev.bin.gz`, 12000);
+      const prevBin = await gunzipIfNeeded(await prevRes.arrayBuffer());
+      const prevReader = PyrtBinaryReader.open(prevBin, {
+        verifyCrc: true,
+        todayEpochDay,
+        allowFutureStart: true,
+      });
       await writeScheduleSlot({
         slot: 'prev',
-        feedVersion: prevMeta.feed_version || 'prev',
-        baseEpochDay: prevMeta.base_epoch_day ?? todayEpochDay,
-        raptorSha256: prevMeta.raptor_bin_sha256 || '',
-        indexSha256: prevMeta.web_search_index_sha256 || '',
+        feedVersion: 'prev',
+        baseEpochDay: prevReader.baseEpochDay,
+        raptorSha256: '',
+        indexSha256: '',
         updatedAt: Date.now(),
-        raptorBin: prevArt.raptorBin,
-        searchIndex: prevArt.searchIndex,
+        raptorBin: prevBin,
+        searchIndex,
       });
     } catch {
-      // schedule-prev optional
+      // raptor_engine_prev.bin.gz is optional
     }
   }
 
@@ -249,4 +261,9 @@ export async function revalidateSchedule(): Promise<LoadedScheduleState | null> 
     readScheduleSlot('prev'),
   ]);
   return pickBestCachedSlot(savedCur, savedPrev, todayEpochDay);
+}
+
+export async function forceRefreshSchedule(): Promise<LoadedScheduleState | null> {
+  await clearScheduleSlots();
+  return revalidateSchedule(true);
 }
