@@ -40,8 +40,12 @@ jobs:
         run: |
           FORCE_FLAG=""
           PED_FLAG=""
+          ADDR_FLAG=""
           if curl -fsSL "https://github.com/${{ github.repository }}/releases/download/map-v1/pedestrian_graph.bin.gz" -o pedestrian_graph.bin.gz; then
             PED_FLAG="--pedestrian-graph pedestrian_graph.bin.gz"
+          fi
+          if curl -fsSL "https://github.com/${{ github.repository }}/releases/download/map-v1/poznan_addresses.db.gz" -o poznan_addresses.db.gz; then
+            ADDR_FLAG="--addresses-db poznan_addresses.db.gz"
           fi
           if [ "${{ inputs.force_rebuild }}" = "true" ]; then
             FORCE_FLAG="--force-rebuild"
@@ -50,6 +54,7 @@ jobs:
             --output-dir dist \
             --existing-version-json version.json \
             $PED_FLAG \
+            $ADDR_FLAG \
             $FORCE_FLAG
 
       - name: Publish raptor_engine.bin.gz, ui_meta.db.gz and version.json to GitHub Releases
@@ -69,6 +74,7 @@ jobs:
                 -p "ui_meta.db.gz" \
                 -p "version.json" \
                 -D prev_dist 2>/dev/null; then
+              gh release download "$TAG" -p "web_search_index.json" -p "web_search_index.json.gz" -D prev_dist 2>/dev/null || true
               gh release download "$PREV_TAG" -p "version.json" -D existing_prev_meta 2>/dev/null || true
               SHOULD_ROTATE=$(python - <<'PY'
           import datetime as dt, json
@@ -122,10 +128,15 @@ jobs:
                 # Пересоздаём релиз schedule-prev, чтобы его published_at всегда оставался в топ-5 releases?per_page=5
                 gh release delete "$PREV_TAG" --cleanup-tag -y 2>/dev/null || true
                 git push origin --delete "$PREV_TAG" 2>/dev/null || true
+                PREV_ASSETS=(
+                  prev_dist/raptor_engine.bin.gz
+                  prev_dist/ui_meta.db.gz
+                  prev_dist/version.json
+                )
+                [ -f prev_dist/web_search_index.json ] && PREV_ASSETS+=(prev_dist/web_search_index.json)
+                [ -f prev_dist/web_search_index.json.gz ] && PREV_ASSETS+=(prev_dist/web_search_index.json.gz)
                 gh release create "$PREV_TAG" \
-                  prev_dist/raptor_engine.bin.gz \
-                  prev_dist/ui_meta.db.gz \
-                  prev_dist/version.json \
+                  "${PREV_ASSETS[@]}" \
                   --title "ZTM Poznań Hybrid Schedule — Previous ($PREV_FEED_VER)" \
                   --notes "Резервный предыдущий выпуск расписания ZTM Poznań + KW/Polregio + SKA Swarzędz для бесшовного покрытия текущего дня при холодном старте PyrTransit."
               fi
@@ -133,13 +144,13 @@ jobs:
             rm -rf prev_dist existing_prev_meta
 
             # 2. Обновляем основной релиз schedule-latest
-            gh release upload "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json --clobber
+            gh release upload "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/web_search_index.json dist/web_search_index.json.gz dist/version.json --clobber
             gh release delete-asset "$TAG" poznan_schedule.db.gz -y || true
             gh release delete-asset "$TAG" raptor_graphs.bundle.gz -y || true
           else
-            gh release create "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json \
+            gh release create "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/web_search_index.json dist/web_search_index.json.gz dist/version.json \
               --title "ZTM Poznań Hybrid Schedule (RAPTOR CSR + UI Meta)" \
-              --notes "Автоматически обновляемый бинарный граф RAPTOR (raptor_engine.bin.gz) и лёгкая БД UI (ui_meta.db.gz) ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
+              --notes "Автоматически обновляемый бинарный граф RAPTOR (raptor_engine.bin.gz), веб-индекс (web_search_index.json) и лёгкая БД UI (ui_meta.db.gz) ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
           fi
 
       - name: Commit updated version.json to repository

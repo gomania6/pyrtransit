@@ -19,8 +19,9 @@ local.properties
 *.keystore
 keystore.properties
 
-# OS / Python cache
+# OS / Python / Node cache
 .DS_Store
 Thumbs.db
 __pycache__/
 *.pyc
+node_modules/
