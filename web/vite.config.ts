@@ -6,7 +6,7 @@ export default defineConfig({
   base: './',
   build: {
     outDir: '../docs/app',
-    emptyOutDir: true,
+    emptyOutDir: false,
     target: 'es2022',
     minify: 'esbuild',
     rollupOptions: {

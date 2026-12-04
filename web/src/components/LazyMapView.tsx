@@ -4,7 +4,7 @@ import type { Lang } from '../i18n';
 import { t } from '../i18n';
 import type { WebJourney } from '../engine/RaptorWebEngine';
 
-const PMTILES_URL = 'https://github.com/gomania6/pyrtransit/releases/download/map-v1/poznan.pmtiles';
+const PMTILES_PATH = './data/poznan.pmtiles';
 const POZNAN_CENTER: [number, number] = [16.9252, 52.4064];
 const SEGMENT_COLORS = ['#2ecc71', '#3b82f6', '#f59e0b', '#a855f7'];
 
@@ -54,7 +54,7 @@ export function LazyMapView({ lang, focusPoint, journey }: LazyMapViewProps) {
             sources: {
               protomaps: {
                 type: 'vector',
-                url: `pmtiles://${PMTILES_URL}`,
+                url: `pmtiles://${new URL(PMTILES_PATH, window.location.href).href}`,
               },
             },
             layers: [

@@ -84,13 +84,33 @@ export function buildSearchEntries(index: WebSearchIndex): SearchEntry[] {
   return entries;
 }
 
+export class ScheduleFetchError extends Error {
+  readonly status?: number;
+  readonly url: string;
+
+  constructor(message: string, url: string, status?: number) {
+    super(message);
+    this.name = 'ScheduleFetchError';
+    this.url = url;
+    this.status = status;
+  }
+}
+
 async function fetchWithTimeout(url: string, timeoutMs: number = NETWORK_TIMEOUT_MS): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: ctrl.signal, cache: 'no-cache' });
-    if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+    if (!res.ok) {
+      throw new ScheduleFetchError(`HTTP ${res.status} for ${url}`, url, res.status);
+    }
     return res;
+  } catch (err) {
+    if (err instanceof ScheduleFetchError) throw err;
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new ScheduleFetchError(`Timeout (${timeoutMs}ms) for ${url}`, url);
+    }
+    throw new ScheduleFetchError(err instanceof Error ? err.message : String(err), url);
   } finally {
     clearTimeout(timer);
   }

@@ -11,6 +11,7 @@ import {
   forceRefreshSchedule,
   loadCachedSchedule,
   revalidateSchedule,
+  ScheduleFetchError,
   type LoadedScheduleState,
   type SearchEntry,
 } from './data/ScheduleManager';
@@ -217,9 +218,24 @@ export function App() {
   const [urlHydrated, setUrlHydrated] = useState(false);
   const [forceRefreshing, setForceRefreshing] = useState(false);
   const [refreshSuccess, setRefreshSuccess] = useState(false);
+  const [syncErrorDetail, setSyncErrorDetail] = useState<string | null>(null);
+
+  const formatSyncError = (err: unknown): string => {
+    if (err instanceof ScheduleFetchError && err.status === 404) {
+      return `HTTP 404: ${t(lang, 'statusNotPublished')}`;
+    }
+    if (err instanceof ScheduleFetchError && err.status) {
+      return `HTTP ${err.status}: ${err.url}`;
+    }
+    if (err instanceof Error && err.message) {
+      return err.message;
+    }
+    return t(lang, 'statusError');
+  };
 
   const runSync = async () => {
     let hasCache = false;
+    setSyncErrorDetail(null);
     try {
       const cached = await loadCachedSchedule();
       if (cached) {
@@ -239,7 +255,8 @@ export function App() {
         setSchedule(updated);
       }
       setSyncStatus('ready');
-    } catch {
+    } catch (err) {
+      setSyncErrorDetail(formatSyncError(err));
       setSyncStatus(hasCache ? 'offline' : 'error');
     }
   };
@@ -252,6 +269,7 @@ export function App() {
     if (forceRefreshing) return;
     setForceRefreshing(true);
     setRefreshSuccess(false);
+    setSyncErrorDetail(null);
     setSyncStatus('updating');
     try {
       const updated = await forceRefreshSchedule();
@@ -261,7 +279,8 @@ export function App() {
       setSyncStatus('ready');
       setRefreshSuccess(true);
       setTimeout(() => setRefreshSuccess(false), 3000);
-    } catch {
+    } catch (err) {
+      setSyncErrorDetail(formatSyncError(err));
       setSyncStatus(schedule ? 'offline' : 'error');
     } finally {
       setForceRefreshing(false);
@@ -649,7 +668,7 @@ export function App() {
 
         {syncStatus === 'error' && !schedule && (
           <div class="error-banner">
-            <span>{t(lang, 'statusError')}</span>
+            <span>{syncErrorDetail ?? t(lang, 'statusError')}</span>
             <button type="button" class="btn-retry" onClick={runSync}>
               {t(lang, 'retryBtn')}
             </button>
@@ -1128,7 +1147,9 @@ export function App() {
                     </div>
                   </div>
                 ) : (
-                  <div class="info-note">{statusText}</div>
+                  <div class="info-note">
+                    {syncStatus === 'error' && syncErrorDetail ? syncErrorDetail : statusText}
+                  </div>
                 )}
 
                 <button

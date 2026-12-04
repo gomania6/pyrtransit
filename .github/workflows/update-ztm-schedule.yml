@@ -153,31 +153,46 @@ jobs:
               --notes "Автоматически обновляемый бинарный граф RAPTOR (raptor_engine.bin.gz), веб-индекс (web_search_index.json) и лёгкая БД UI (ui_meta.db.gz) ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
           fi
 
-      - name: Publish docs/app/data and commit updated version.json to repository
-        if: steps.build_schedule.outputs.updated == 'true'
+      - name: Sync docs/app/data (schedule + poznan.pmtiles) and commit to repository
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          cp dist/version.json version.json
           mkdir -p docs/app/data
-          cp dist/raptor_engine.bin.gz docs/app/data/raptor_engine.bin.gz
-          cp dist/web_search_index.json.gz docs/app/data/web_search_index.json.gz
-          cp dist/version.json docs/app/data/version.json
 
-          rm -rf prev_pages_tmp
-          mkdir -p prev_pages_tmp
-          if gh release download "schedule-prev" -p "raptor_engine.bin.gz" -D prev_pages_tmp 2>/dev/null && [ -f prev_pages_tmp/raptor_engine.bin.gz ]; then
-            CUR_HASH=$(sha256sum dist/raptor_engine.bin.gz | awk '{print $1}')
-            PREV_HASH=$(sha256sum prev_pages_tmp/raptor_engine.bin.gz | awk '{print $1}')
-            if [ "$CUR_HASH" != "$PREV_HASH" ]; then
-              cp prev_pages_tmp/raptor_engine.bin.gz docs/app/data/raptor_engine_prev.bin.gz
+          if [ "${{ steps.build_schedule.outputs.updated }}" = "true" ]; then
+            cp dist/version.json version.json
+            cp dist/raptor_engine.bin.gz docs/app/data/raptor_engine.bin.gz
+            cp dist/web_search_index.json.gz docs/app/data/web_search_index.json.gz
+            cp dist/version.json docs/app/data/version.json
+
+            rm -rf prev_pages_tmp
+            mkdir -p prev_pages_tmp
+            if gh release download "schedule-prev" -p "raptor_engine.bin.gz" -D prev_pages_tmp 2>/dev/null && [ -f prev_pages_tmp/raptor_engine.bin.gz ]; then
+              CUR_HASH=$(sha256sum dist/raptor_engine.bin.gz | awk '{print $1}')
+              PREV_HASH=$(sha256sum prev_pages_tmp/raptor_engine.bin.gz | awk '{print $1}')
+              if [ "$CUR_HASH" != "$PREV_HASH" ]; then
+                cp prev_pages_tmp/raptor_engine.bin.gz docs/app/data/raptor_engine_prev.bin.gz
+              else
+                rm -f docs/app/data/raptor_engine_prev.bin.gz
+              fi
             else
               rm -f docs/app/data/raptor_engine_prev.bin.gz
             fi
-          else
-            rm -f docs/app/data/raptor_engine_prev.bin.gz
+            rm -rf prev_pages_tmp
           fi
-          rm -rf prev_pages_tmp
+
+          # Sync poznan.pmtiles from map-v1 if missing or outdated
+          if gh release download "map-v1" -p "map_version.json" -O map_version_tmp.json 2>/dev/null; then
+            REMOTE_MAP_HASH=$(python -c 'import json; d=json.load(open("map_version_tmp.json")); print(d.get("pmtiles_sha256") or d.get("sha256") or "")' 2>/dev/null || echo "")
+            LOCAL_MAP_HASH=""
+            [ -f docs/app/data/poznan.pmtiles ] && LOCAL_MAP_HASH=$(sha256sum docs/app/data/poznan.pmtiles | awk '{print $1}')
+            if [ ! -f docs/app/data/poznan.pmtiles ] || { [ -n "$REMOTE_MAP_HASH" ] && [ "$LOCAL_MAP_HASH" != "$REMOTE_MAP_HASH" ]; }; then
+              gh release download "map-v1" -p "poznan.pmtiles" -O docs/app/data/poznan.pmtiles 2>/dev/null || true
+            fi
+            rm -f map_version_tmp.json
+          elif [ ! -f docs/app/data/poznan.pmtiles ]; then
+            curl -fsSL "https://github.com/${{ github.repository }}/releases/download/map-v1/poznan.pmtiles" -o docs/app/data/poznan.pmtiles || true
+          fi
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
