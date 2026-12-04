@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity() {
             }
 
             CompositionLocalProvider(
-                LocalStrings provides stringsFor(appSettings.language, systemLocale),
+                LocalStrings provides stringsFor(appSettings.language, systemLocale, appSettings.visualStyle),
                 LocalShowMapLandmarks provides appSettings.showMapLandmarks,
                 LocalMapMaxFps provides appSettings.mapMaxFps
             ) {

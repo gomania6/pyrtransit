@@ -126,7 +126,11 @@ class TripTrackingService : Service() {
                 currentNotificationSettings = appSettings.tripNotifications
                 val cfgLocales = resources.configuration.locales
                 val sysLocale = if (!cfgLocales.isEmpty) cfgLocales[0] else java.util.Locale.getDefault()
-                currentFinishLabel = stringsFor(appSettings.language, sysLocale).finishTripAction
+                currentFinishLabel = stringsFor(
+                    appSettings.language,
+                    sysLocale,
+                    appSettings.visualStyle
+                ).finishTripAction
             }
         }
 

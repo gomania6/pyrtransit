@@ -576,14 +576,15 @@ val LocalStrings = staticCompositionLocalOf { stringsFor(AppLanguage.SYSTEM) }
 
 fun stringsFor(
     language: AppLanguage,
-    systemLocale: Locale = Locale.getDefault()
+    systemLocale: Locale = Locale.getDefault(),
+    visualStyle: AppVisualStyle = AppVisualStyle.ORIGINAL
 ): AppStrings = when (language.resolve(systemLocale)) {
     AppLanguage.RU -> RussianStrings
     AppLanguage.UK -> UkrainianStrings
-    AppLanguage.PL -> PolishStrings
+    AppLanguage.PL -> if (visualStyle == AppVisualStyle.BIMBA_BUS) PolishBimbaBusStrings else PolishStrings
     AppLanguage.EN -> EnglishStrings
     AppLanguage.DE -> GermanStrings
-    AppLanguage.SYSTEM -> PolishStrings
+    AppLanguage.SYSTEM -> if (visualStyle == AppVisualStyle.BIMBA_BUS) PolishBimbaBusStrings else PolishStrings
 }
 
 private val RussianStrings = AppStrings(
@@ -1725,6 +1726,25 @@ private val PolishStrings = AppStrings(
     )
 )
 
+/**
+ * Польская локаль с пасхалками на познаньском диалекте (*gwara poznańska*),
+ * активируемая при выборе стиля оформления [AppVisualStyle.BIMBA_BUS].
+ */
+private val PolishBimbaBusStrings = PolishStrings.copy(
+    quickHome = "Chata",
+    quickCenter = "Fyrtel",
+    departingNow = "Zaraz bydzie!",
+    noRoutesFound = "Tej, nic nie jedzie! Spróbuj zmienić ustawienia podróży.",
+    tramAlternativeTag = "Bimba",
+    ticketRecommendationTitle = "Bejmy • Rekomendacja biletu",
+    modeTram = "Bimba",
+    filterTrams = "Bimby",
+    ext = PolishStrings.ext.copy(
+        approachingLabel = "Zaraz bydzie!",
+        trafficBadgeShort = "Zator"
+    )
+)
+
 private val EnglishStrings = AppStrings(
     appName = "PyrTransit",
     back = "Back",
@@ -2502,101 +2522,101 @@ private val GermanStrings = AppStrings(
 )
 
 val AppStrings.onboardingSetupTitle: String
-    get() = when {
-        this === RussianStrings -> "Подготовка офлайн-данных"
-        this === UkrainianStrings -> "Підготовка офлайн-даних"
-        this === PolishStrings -> "Przygotowanie danych offline"
-        this === GermanStrings -> "Offline-Daten einrichten"
+    get() = when (localeTag) {
+        "ru" -> "Подготовка офлайн-данных"
+        "uk" -> "Підготовка офлайн-даних"
+        "pl" -> "Przygotowanie danych offline"
+        "de" -> "Offline-Daten einrichten"
         else -> "Offline Data Setup"
     }
 
 val AppStrings.onboardingStepMap: String
-    get() = when {
-        this === RussianStrings -> "Шаг 1/2: Загрузка офлайн-карты…"
-        this === UkrainianStrings -> "Крок 1/2: Завантаження офлайн-карти…"
-        this === PolishStrings -> "Krok 1/2: Pobieranie mapy offline…"
-        this === GermanStrings -> "Schritt 1/2: Offline-Karte wird geladen…"
+    get() = when (localeTag) {
+        "ru" -> "Шаг 1/2: Загрузка офлайн-карты…"
+        "uk" -> "Крок 1/2: Завантаження офлайн-карти…"
+        "pl" -> "Krok 1/2: Pobieranie mapy offline…"
+        "de" -> "Schritt 1/2: Offline-Karte wird geladen…"
         else -> "Step 1/2: Downloading offline map…"
     }
 
 val AppStrings.onboardingStepGtfs: String
-    get() = when {
-        this === RussianStrings -> "Шаг 2/2: Загрузка расписания ZTM…"
-        this === UkrainianStrings -> "Крок 2/2: Завантаження розкладу ZTM…"
-        this === PolishStrings -> "Krok 2/2: Pobieranie rozkładu ZTM…"
-        this === GermanStrings -> "Schritt 2/2: ZTM-Fahrplan wird geladen…"
+    get() = when (localeTag) {
+        "ru" -> "Шаг 2/2: Загрузка расписания ZTM…"
+        "uk" -> "Крок 2/2: Завантаження розкладу ZTM…"
+        "pl" -> "Krok 2/2: Pobieranie rozkładu ZTM…"
+        "de" -> "Schritt 2/2: ZTM-Fahrplan wird geladen…"
         else -> "Step 2/2: Downloading ZTM schedule…"
     }
 
 val AppStrings.onboardingStepDone: String
-    get() = when {
-        this === RussianStrings -> "Готово к работе офлайн!"
-        this === UkrainianStrings -> "Готово до роботи офлайн!"
-        this === PolishStrings -> "Gotowe do pracy offline!"
-        this === GermanStrings -> "Bereit für Offline-Nutzung!"
+    get() = when (localeTag) {
+        "ru" -> "Готово к работе офлайн!"
+        "uk" -> "Готово до роботи офлайн!"
+        "pl" -> "Gotowe do pracy offline!"
+        "de" -> "Bereit für Offline-Nutzung!"
         else -> "Ready for offline use!"
     }
 
 val AppStrings.scheduleCurrentSlotLabel: String
-    get() = when {
-        this === RussianStrings -> "Основной слот (current)"
-        this === UkrainianStrings -> "Основний слот (current)"
-        this === PolishStrings -> "Slot główny (current)"
-        this === GermanStrings -> "Hauptslot (current)"
+    get() = when (localeTag) {
+        "ru" -> "Основной слот (current)"
+        "uk" -> "Основний слот (current)"
+        "pl" -> "Slot główny (current)"
+        "de" -> "Hauptslot (current)"
         else -> "Primary slot (current)"
     }
 
 val AppStrings.schedulePrevSlotLabel: String
-    get() = when {
-        this === RussianStrings -> "Резервный слот (prev)"
-        this === UkrainianStrings -> "Резервний слот (prev)"
-        this === PolishStrings -> "Slot zapasowy (prev)"
-        this === GermanStrings -> "Reserveslot (prev)"
+    get() = when (localeTag) {
+        "ru" -> "Резервный слот (prev)"
+        "uk" -> "Резервний слот (prev)"
+        "pl" -> "Slot zapasowy (prev)"
+        "de" -> "Reserveslot (prev)"
         else -> "Backup slot (prev)"
     }
 
 val AppStrings.scheduleSlotMissing: String
-    get() = when {
-        this === RussianStrings -> "отсутствует"
-        this === UkrainianStrings -> "відсутній"
-        this === PolishStrings -> "brak"
-        this === GermanStrings -> "fehlt"
+    get() = when (localeTag) {
+        "ru" -> "отсутствует"
+        "uk" -> "відсутній"
+        "pl" -> "brak"
+        "de" -> "fehlt"
         else -> "missing"
     }
 
 val AppStrings.scheduleSlotActiveTodayBadge: String
-    get() = when {
-        this === RussianStrings -> "сегодня"
-        this === UkrainianStrings -> "сьогодні"
-        this === PolishStrings -> "dziś"
-        this === GermanStrings -> "heute"
+    get() = when (localeTag) {
+        "ru" -> "сегодня"
+        "uk" -> "сьогодні"
+        "pl" -> "dziś"
+        "de" -> "heute"
         else -> "today"
     }
 
 val AppStrings.scheduleTodayUncoveredWarning: String
-    get() = when {
-        this === RussianStrings -> "Сегодняшний день не покрыт — нажмите «Проверить обновления»"
-        this === UkrainianStrings -> "Сьогоднішній день не покрито — натисніть «Перевірити оновлення»"
-        this === PolishStrings -> "Dzisiejszy dzień nie jest pokryty — kliknij «Sprawdź aktualizacje»"
-        this === GermanStrings -> "Heute nicht abgedeckt — «Nach Updates suchen» antippen"
+    get() = when (localeTag) {
+        "ru" -> "Сегодняшний день не покрыт — нажмите «Проверить обновления»"
+        "uk" -> "Сьогоднішній день не покрито — натисніть «Перевірити оновлення»"
+        "pl" -> "Dzisiejszy dzień nie jest pokryty — kliknij «Sprawdź aktualizacje»"
+        "de" -> "Heute nicht abgedeckt — «Nach Updates suchen» antippen"
         else -> "Today is not covered — tap “Check for updates”"
     }
 
 val AppStrings.visualStyleSectionTitle: String
-    get() = when {
-        this === RussianStrings -> "Стиль оформления"
-        this === UkrainianStrings -> "Стиль оформлення"
-        this === PolishStrings -> "Styl interfejsu"
-        this === GermanStrings -> "Designstil"
+    get() = when (localeTag) {
+        "ru" -> "Стиль оформления"
+        "uk" -> "Стиль оформлення"
+        "pl" -> "Styl interfejsu"
+        "de" -> "Designstil"
         else -> "Visual style"
     }
 
 val AppStrings.visualStyleOriginalTitle: String
-    get() = when {
-        this === RussianStrings -> "Оригинальная"
-        this === UkrainianStrings -> "Оригінальна"
-        this === PolishStrings -> "Oryginalny"
-        this === GermanStrings -> "Original"
+    get() = when (localeTag) {
+        "ru" -> "Оригинальная"
+        "uk" -> "Оригінальна"
+        "pl" -> "Oryginalny"
+        "de" -> "Original"
         else -> "Original"
     }
 
@@ -2604,20 +2624,20 @@ val AppStrings.visualStyleOriginalBadge: String
     get() = "AMOLED"
 
 val AppStrings.visualStyleOriginalDesc: String
-    get() = when {
-        this === RussianStrings -> "Контрастный AMOLED-дизайн"
-        this === UkrainianStrings -> "Контрастний AMOLED-дизайн"
-        this === PolishStrings -> "Kontrastowy styl AMOLED"
-        this === GermanStrings -> "Kontrastreiches AMOLED-Design"
+    get() = when (localeTag) {
+        "ru" -> "Контрастный AMOLED-дизайн"
+        "uk" -> "Контрастний AMOLED-дизайн"
+        "pl" -> "Kontrastowy styl AMOLED"
+        "de" -> "Kontrastreiches AMOLED-Design"
         else -> "High-contrast AMOLED design"
     }
 
 val AppStrings.visualStyleLiquidGlassTitle: String
-    get() = when {
-        this === RussianStrings -> "Жидкое стекло"
-        this === UkrainianStrings -> "Рідке скло"
-        this === PolishStrings -> "Płynne szkło"
-        this === GermanStrings -> "Flüssigglas"
+    get() = when (localeTag) {
+        "ru" -> "Жидкое стекло"
+        "uk" -> "Рідке скло"
+        "pl" -> "Płynne szkło"
+        "de" -> "Flüssigglas"
         else -> "Liquid Glass"
     }
 
@@ -2625,11 +2645,11 @@ val AppStrings.visualStyleLiquidGlassBadge: String
     get() = "Android 17"
 
 val AppStrings.visualStyleLiquidGlassDesc: String
-    get() = when {
-        this === RussianStrings -> "Полупрозрачное стекло, размытие и плавающая панель"
-        this === UkrainianStrings -> "Напівпрозоре скло, розмиття та плаваюча панель"
-        this === PolishStrings -> "Półprzezroczyste szkło, rozmycie i pływający pasek"
-        this === GermanStrings -> "Transparentes Glas, Unschärfe & schwebende Leiste"
+    get() = when (localeTag) {
+        "ru" -> "Полупрозрачное стекло, размытие и плавающая панель"
+        "uk" -> "Напівпрозоре скло, розмиття та плаваюча панель"
+        "pl" -> "Półprzezroczyste szkło, rozmycie i pływający pasek"
+        "de" -> "Transparentes Glas, Unschärfe & schwebende Leiste"
         else -> "Translucent glass, blur & floating capsule bar"
     }
 
@@ -2637,15 +2657,15 @@ val AppStrings.visualStyleBimbaBusTitle: String
     get() = "Bimba & Bus"
 
 val AppStrings.visualStyleBimbaBusBadge: String
-    get() = "POZNAŃ"
+    get() = "FYRTEL • POZNAŃ"
 
 val AppStrings.visualStyleBimbaBusDesc: String
-    get() = when {
-        this === RussianStrings -> "Зелёно-жёлтая палитра в стиле транспорта Познани"
-        this === UkrainianStrings -> "Зелено-жовта палітра в стилі транспорту Познані"
-        this === PolishStrings -> "Zielono-żółta paleta inspirowana komunikacją Poznania"
-        this === GermanStrings -> "Grün-gelbe Farbpalette im Stil des Posener Nahverkehrs"
-        else -> "Green & yellow palette inspired by Poznań transit"
+    get() = when (localeTag) {
+        "ru" -> "Зелёно-жёлтая палитра Познани и пасхалки на познаньском диалекте"
+        "uk" -> "Зелено-жовта палітра Познані та пасхалки познанським діалектом"
+        "pl" -> "Zielono-żółta paleta Poznania i smaczki w gwarze poznańskiej"
+        "de" -> "Grün-gelbe Posener Farbpalette mit Easter-Eggs im Posener Dialekt"
+        else -> "Poznań green & yellow palette with Poznań dialect Easter eggs"
     }
 
 fun AppStrings.visualStyleName(style: AppVisualStyle): String = when (style) {
