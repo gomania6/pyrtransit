@@ -1150,116 +1150,6 @@ def _is_on_demand_name(name: str) -> bool:
     return "n/ż" in low or "n/z" in low or "(nż)" in low or " nż" in low or "na żądanie" in low
 
 
-def build_web_search_index(
-    sorted_stop_ids: list[str],
-    stops: dict[str, StopRec],
-    sorted_pattern_keys: list[tuple[int, tuple[int, ...]]],
-    routes_ui_rows: list[tuple[int, str, str, str, int, str | None, str | None, str, str, str | None]],
-    addresses_db_path: Path | None = None,
-) -> dict:
-    """
-    Собирает ультра-компактный JSON-индекс для веб-версии PyrTransit (PWA):
-    - stops: [stopId, name, code, lat, lon, routesStr]
-    - streets: [name, lat, lon] (уникальные улицы и POI из OSM с центроидами)
-    Координаты округлены до 5 знаков после запятой (~1.1 м).
-    """
-    num_stops = len(sorted_stop_ids)
-    stop_routes: list[set[str]] = [set() for _ in range(num_stops)]
-    for rui_idx, stop_seq in sorted_pattern_keys:
-        short_name = routes_ui_rows[rui_idx][2].strip()
-        if not short_name:
-            continue
-        for s_idx in stop_seq:
-            stop_routes[s_idx].add(short_name)
-
-    def _route_sort_key(name: str) -> tuple[int, int, str]:
-        return (0, int(name), "") if name.isdigit() else (1, 0, name)
-
-    stops_arr = []
-    for idx, sid in enumerate(sorted_stop_ids):
-        st = stops[sid]
-        routes_str = ",".join(sorted(stop_routes[idx], key=_route_sort_key))
-        stops_arr.append([
-            st.stop_id,
-            st.stop_name,
-            st.stop_code,
-            round(st.lat, 5),
-            round(st.lon, 5),
-            routes_str,
-        ])
-
-    streets_arr: list[list] = []
-    if addresses_db_path is not None and addresses_db_path.exists():
-        tmp_db_path: Path | None = None
-        try:
-            db_to_open = addresses_db_path
-            if addresses_db_path.suffix == ".gz":
-                with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
-                    tmp_db_path = Path(tf.name)
-                with gzip.open(addresses_db_path, "rb") as src, tmp_db_path.open("wb") as dst:
-                    shutil.copyfileobj(src, dst, length=64 * 1024)
-                db_to_open = tmp_db_path
-
-            addr_conn = sqlite3.connect(str(db_to_open))
-            try:
-                seen_names: set[str] = set()
-                # 1. POI (kind = 1): вокзалы, ТЦ, университеты, больницы, парки
-                for name, lat, lon in addr_conn.execute(
-                    """
-                    SELECT COALESCE(NULLIF(TRIM(poi_name), ''), TRIM(display_name)) AS nm,
-                           AVG(lat) AS alat,
-                           AVG(lon) AS alon
-                    FROM addresses
-                    WHERE kind = 1 AND (TRIM(poi_name) != '' OR TRIM(display_name) != '')
-                    GROUP BY LOWER(COALESCE(NULLIF(TRIM(poi_name), ''), TRIM(display_name)))
-                    """
-                ):
-                    if not name:
-                        continue
-                    key = name.lower()
-                    if key in seen_names:
-                        continue
-                    seen_names.add(key)
-                    streets_arr.append([name, round(float(lat), 5), round(float(lon), 5)])
-
-                # 2. Улицы (kind = 2): уникальные названия и центроиды
-                for name, lat, lon in addr_conn.execute(
-                    """
-                    SELECT COALESCE(NULLIF(TRIM(street), ''), TRIM(display_name)) AS nm,
-                           AVG(lat) AS alat,
-                           AVG(lon) AS alon
-                    FROM addresses
-                    WHERE kind = 2 AND (TRIM(street) != '' OR TRIM(display_name) != '')
-                    GROUP BY LOWER(COALESCE(NULLIF(TRIM(street), ''), TRIM(display_name)))
-                    """
-                ):
-                    if not name:
-                        continue
-                    key = name.lower()
-                    if key in seen_names:
-                        continue
-                    seen_names.add(key)
-                    streets_arr.append([name, round(float(lat), 5), round(float(lon), 5)])
-
-                streets_arr.sort(key=lambda item: item[0].lower())
-            finally:
-                addr_conn.close()
-        finally:
-            if tmp_db_path is not None and tmp_db_path.exists():
-                tmp_db_path.unlink(missing_ok=True)
-
-    routes_arr = [
-        [r[2], r[4], r[8]]  # [shortName, routeType, headsign]
-        for r in routes_ui_rows
-    ]
-
-    return {
-        "stops": stops_arr,
-        "streets": streets_arr,
-        "routes": routes_arr,
-    }
-
-
 def build_hybrid_artifacts(
     zip_path: Path,
     output_dir: Path,
@@ -1273,7 +1163,6 @@ def build_hybrid_artifacts(
     next_ztm_zip_path: Path | None = None,
     transition_date: dt.date | None = None,
     today_override: dt.date | None = None,
-    addresses_db_path: Path | None = None,
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     today = today_override or get_warsaw_today()
@@ -1726,24 +1615,8 @@ def build_hybrid_artifacts(
     with ui_db_path.open("rb") as src, gzip.open(ui_db_gz_path, "wb", compresslevel=9) as dst:
         shutil.copyfileobj(src, dst, length=64 * 1024)
 
-    # --- Сборка ультра-компактного веб-индекса web_search_index.json (+ .gz) ---
-    web_idx_path = output_dir / "web_search_index.json"
-    web_idx_gz_path = output_dir / "web_search_index.json.gz"
-    web_idx_obj = build_web_search_index(
-        sorted_stop_ids=sorted_stop_ids,
-        stops=stops,
-        sorted_pattern_keys=sorted_pattern_keys,
-        routes_ui_rows=routes_ui_rows,
-        addresses_db_path=addresses_db_path,
-    )
-    web_idx_bytes = json.dumps(web_idx_obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    web_idx_path.write_bytes(web_idx_bytes)
-    with web_idx_path.open("rb") as src, gzip.open(web_idx_gz_path, "wb", compresslevel=9) as dst:
-        shutil.copyfileobj(src, dst, length=64 * 1024)
-
     bin_sha256 = sha256_file(bin_path)
     ui_sha256 = sha256_file(ui_db_path)
-    web_idx_sha256 = sha256_file(web_idx_path)
 
     metadata = {
         "build_date": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -1761,12 +1634,6 @@ def build_hybrid_artifacts(
         "ui_meta_sha256": ui_sha256,
         "ui_meta_size_bytes": ui_db_path.stat().st_size,
         "ui_meta_gz_size_bytes": ui_db_gz_path.stat().st_size,
-        "web_search_index_filename": "web_search_index.json",
-        "web_search_index_gz_filename": "web_search_index.json.gz",
-        "web_search_index_sha256": web_idx_sha256,
-        "web_search_index_size_bytes": web_idx_path.stat().st_size,
-        "web_search_index_gz_size_bytes": web_idx_gz_path.stat().st_size,
-        "web_streets_count": len(web_idx_obj["streets"]),
         "stops_count": num_stops,
         "patterns_count": num_patterns,
         "trips_count": num_trips,
@@ -1928,33 +1795,11 @@ def run_self_test() -> None:
                 "SH1,52.4117,16.9127,3\n",
             )
 
-        addr_db = tmp_path / "addresses.db"
-        aconn = sqlite3.connect(str(addr_db))
-        aconn.execute(
-            "CREATE TABLE addresses (id INTEGER PRIMARY KEY, street TEXT, housenumber TEXT, place TEXT, city TEXT, poi_name TEXT, display_name TEXT, search_folded TEXT, lat REAL, lon REAL, kind INTEGER)"
-        )
-        aconn.execute("INSERT INTO addresses VALUES (1, 'Święty Marcin', '', '', 'Poznań', '', 'Święty Marcin', 'swiety marcin', 52.407001, 16.920001, 2)")
-        aconn.execute("INSERT INTO addresses VALUES (2, 'Święty Marcin', '', '', 'Poznań', '', 'Święty Marcin', 'swiety marcin', 52.408001, 16.922001, 2)")
-        aconn.execute("INSERT INTO addresses VALUES (3, '', '', '', 'Poznań', 'Stary Browar', 'Stary Browar', 'stary browar', 52.401556, 16.927778, 1)")
-        aconn.commit()
-        aconn.close()
-
         out_dir = tmp_path / "out"
-        meta = build_hybrid_artifacts(ztm_zip, out_dir, addresses_db_path=addr_db)
+        meta = build_hybrid_artifacts(ztm_zip, out_dir)
         assert meta["trips_count"] == 2, f"Expected 2 active trips (expired dropped), got {meta['trips_count']}"
         assert meta["patterns_count"] == 1
         assert meta["stops_count"] == 2  # S3 unused in trips
-        assert meta["web_streets_count"] == 2
-
-        web_idx = json.loads((out_dir / "web_search_index.json").read_text(encoding="utf-8"))
-        assert len(web_idx["stops"]) == 2
-        assert web_idx["stops"][0][5] == "10"
-        assert len(web_idx["routes"]) == 1
-        assert web_idx["routes"][0][0] == "10"
-        assert len(web_idx["streets"]) == 2
-        assert web_idx["streets"][0] == ["Stary Browar", 52.40156, 16.92778]
-        assert web_idx["streets"][1] == ["Święty Marcin", 52.4075, 16.921]
-        assert (out_dir / "web_search_index.json.gz").is_file()
 
         raw = (out_dir / "raptor_engine.bin").read_bytes()
         magic, ver, base_day, crc, n_stops, n_pat, n_trips, n_st, n_tr, off_s, off_p, off_t, off_st, off_tr, off_rt, tot = struct.unpack_from(
@@ -2066,7 +1911,6 @@ def main() -> None:
     parser.add_argument("--force-rebuild", action="store_true", help="Force rebuild")
     parser.add_argument("--summary-file", type=Path, default=None, help="Optional Markdown summary file path")
     parser.add_argument("--pedestrian-graph", type=Path, default=None, help="Optional pedestrian_graph.bin(.gz)")
-    parser.add_argument("--addresses-db", type=Path, default=None, help="Optional poznan_addresses.db(.gz) for web_search_index.json")
     parser.add_argument("--self-test", action="store_true", help="Run built-in synthetic self-test and exit")
     args = parser.parse_args()
 
@@ -2198,7 +2042,6 @@ def main() -> None:
             pedestrian_graph_path=args.pedestrian_graph,
             next_ztm_zip_path=next_ztm_zip_path,
             transition_date=transition_date,
-            addresses_db_path=args.addresses_db,
         )
         status_label = "Обновлено (принудительно)" if args.force_rebuild else "Обновлено"
         write_job_summary(summary_path, check_time_utc, feed_version, ztm_zip_sha256, status_label, args.force_rebuild, metadata=meta)

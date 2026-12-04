@@ -40,12 +40,8 @@ jobs:
         run: |
           FORCE_FLAG=""
           PED_FLAG=""
-          ADDR_FLAG=""
           if curl -fsSL "https://github.com/${{ github.repository }}/releases/download/map-v1/pedestrian_graph.bin.gz" -o pedestrian_graph.bin.gz; then
             PED_FLAG="--pedestrian-graph pedestrian_graph.bin.gz"
-          fi
-          if curl -fsSL "https://github.com/${{ github.repository }}/releases/download/map-v1/poznan_addresses.db.gz" -o poznan_addresses.db.gz; then
-            ADDR_FLAG="--addresses-db poznan_addresses.db.gz"
           fi
           if [ "${{ inputs.force_rebuild }}" = "true" ]; then
             FORCE_FLAG="--force-rebuild"
@@ -54,7 +50,6 @@ jobs:
             --output-dir dist \
             --existing-version-json version.json \
             $PED_FLAG \
-            $ADDR_FLAG \
             $FORCE_FLAG
 
       - name: Publish raptor_engine.bin.gz, ui_meta.db.gz and version.json to GitHub Releases
@@ -74,7 +69,6 @@ jobs:
                 -p "ui_meta.db.gz" \
                 -p "version.json" \
                 -D prev_dist 2>/dev/null; then
-              gh release download "$TAG" -p "web_search_index.json" -p "web_search_index.json.gz" -D prev_dist 2>/dev/null || true
               gh release download "$PREV_TAG" -p "version.json" -D existing_prev_meta 2>/dev/null || true
               SHOULD_ROTATE=$(python - <<'PY'
           import datetime as dt, json
@@ -128,15 +122,10 @@ jobs:
                 # Пересоздаём релиз schedule-prev, чтобы его published_at всегда оставался в топ-5 releases?per_page=5
                 gh release delete "$PREV_TAG" --cleanup-tag -y 2>/dev/null || true
                 git push origin --delete "$PREV_TAG" 2>/dev/null || true
-                PREV_ASSETS=(
-                  prev_dist/raptor_engine.bin.gz
-                  prev_dist/ui_meta.db.gz
-                  prev_dist/version.json
-                )
-                [ -f prev_dist/web_search_index.json ] && PREV_ASSETS+=(prev_dist/web_search_index.json)
-                [ -f prev_dist/web_search_index.json.gz ] && PREV_ASSETS+=(prev_dist/web_search_index.json.gz)
                 gh release create "$PREV_TAG" \
-                  "${PREV_ASSETS[@]}" \
+                  prev_dist/raptor_engine.bin.gz \
+                  prev_dist/ui_meta.db.gz \
+                  prev_dist/version.json \
                   --title "ZTM Poznań Hybrid Schedule — Previous ($PREV_FEED_VER)" \
                   --notes "Резервный предыдущий выпуск расписания ZTM Poznań + KW/Polregio + SKA Swarzędz для бесшовного покрытия текущего дня при холодном старте PyrTransit."
               fi
@@ -144,61 +133,24 @@ jobs:
             rm -rf prev_dist existing_prev_meta
 
             # 2. Обновляем основной релиз schedule-latest
-            gh release upload "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/web_search_index.json dist/web_search_index.json.gz dist/version.json --clobber
+            gh release upload "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json --clobber
             gh release delete-asset "$TAG" poznan_schedule.db.gz -y || true
             gh release delete-asset "$TAG" raptor_graphs.bundle.gz -y || true
           else
-            gh release create "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/web_search_index.json dist/web_search_index.json.gz dist/version.json \
+            gh release create "$TAG" dist/raptor_engine.bin.gz dist/ui_meta.db.gz dist/version.json \
               --title "ZTM Poznań Hybrid Schedule (RAPTOR CSR + UI Meta)" \
-              --notes "Автоматически обновляемый бинарный граф RAPTOR (raptor_engine.bin.gz), веб-индекс (web_search_index.json) и лёгкая БД UI (ui_meta.db.gz) ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
+              --notes "Автоматически обновляемый бинарный граф RAPTOR (raptor_engine.bin.gz) и лёгкая БД UI (ui_meta.db.gz) ZTM Poznań + KW/Polregio + SKA Swarzędz для PyrTransit."
           fi
 
-      - name: Sync docs/app/data (schedule + poznan.pmtiles) and commit to repository
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Commit updated version.json to repository
+        if: steps.build_schedule.outputs.updated == 'true'
         run: |
-          mkdir -p docs/app/data
-
-          if [ "${{ steps.build_schedule.outputs.updated }}" = "true" ]; then
-            cp dist/version.json version.json
-            cp dist/raptor_engine.bin.gz docs/app/data/raptor_engine.bin.gz
-            cp dist/web_search_index.json.gz docs/app/data/web_search_index.json.gz
-            cp dist/version.json docs/app/data/version.json
-
-            rm -rf prev_pages_tmp
-            mkdir -p prev_pages_tmp
-            if gh release download "schedule-prev" -p "raptor_engine.bin.gz" -D prev_pages_tmp 2>/dev/null && [ -f prev_pages_tmp/raptor_engine.bin.gz ]; then
-              CUR_HASH=$(sha256sum dist/raptor_engine.bin.gz | awk '{print $1}')
-              PREV_HASH=$(sha256sum prev_pages_tmp/raptor_engine.bin.gz | awk '{print $1}')
-              if [ "$CUR_HASH" != "$PREV_HASH" ]; then
-                cp prev_pages_tmp/raptor_engine.bin.gz docs/app/data/raptor_engine_prev.bin.gz
-              else
-                rm -f docs/app/data/raptor_engine_prev.bin.gz
-              fi
-            else
-              rm -f docs/app/data/raptor_engine_prev.bin.gz
-            fi
-            rm -rf prev_pages_tmp
-          fi
-
-          # Sync poznan.pmtiles from map-v1 if missing or outdated
-          if gh release download "map-v1" -p "map_version.json" -O map_version_tmp.json 2>/dev/null; then
-            REMOTE_MAP_HASH=$(python -c 'import json; d=json.load(open("map_version_tmp.json")); print(d.get("pmtiles_sha256") or d.get("sha256") or "")' 2>/dev/null || echo "")
-            LOCAL_MAP_HASH=""
-            [ -f docs/app/data/poznan.pmtiles ] && LOCAL_MAP_HASH=$(sha256sum docs/app/data/poznan.pmtiles | awk '{print $1}')
-            if [ ! -f docs/app/data/poznan.pmtiles ] || { [ -n "$REMOTE_MAP_HASH" ] && [ "$LOCAL_MAP_HASH" != "$REMOTE_MAP_HASH" ]; }; then
-              gh release download "map-v1" -p "poznan.pmtiles" -O docs/app/data/poznan.pmtiles 2>/dev/null || true
-            fi
-            rm -f map_version_tmp.json
-          elif [ ! -f docs/app/data/poznan.pmtiles ]; then
-            curl -fsSL "https://github.com/${{ github.repository }}/releases/download/map-v1/poznan.pmtiles" -o docs/app/data/poznan.pmtiles || true
-          fi
-
+          cp dist/version.json version.json
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add version.json docs/app/data
+          git add version.json
           if ! git diff --cached --quiet; then
-            git commit -m "chore(schedule): update ZTM version.json and docs/app/data (${{ steps.build_schedule.outputs.feed_version }})"
+            git commit -m "chore(schedule): update ZTM version.json (${{ steps.build_schedule.outputs.feed_version }})"
             git push
           fi
 
