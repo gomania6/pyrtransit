@@ -47,9 +47,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.platform.LocalDensity
@@ -102,9 +104,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -156,6 +160,9 @@ import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
 import pl.poznan.pyrtransit.domain.traffic.TrafficWarningSource
 import pl.poznan.pyrtransit.ui.components.AnimatedLiveSignal
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
+import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
@@ -167,9 +174,12 @@ import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.NightBusWhite
 import pl.poznan.pyrtransit.ui.theme.OfflineGray
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
+import pl.poznan.pyrtransit.ui.theme.isZtmPoznanTheme
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalTime
@@ -406,15 +416,38 @@ fun RouteDetailsScreen(
     val fallbackFeedUpdatedMs = lastUpdatedTimestamp.takeIf { it > 0L }
         ?: (realtimeStatus as? RealtimeStatus.Live)?.lastUpdatedEpochMs
         ?: System.currentTimeMillis()
+    val isGlass = isLiquidGlassTheme
+    val isZtm = isZtmPoznanTheme
+    val glassPalette = LocalLiquidGlassPalette.current
+    var glassTopHeaderHeightPx by remember { mutableIntStateOf(0) }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
+    val topHeaderContent: @Composable () -> Unit = {
+        GlassTopBarSurface(
+            originalColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (isGlass) {
+                        Modifier.onSizeChanged { glassTopHeaderHeightPx = it.height }
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            Column {
                 TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
+                    colors = if (isGlass) {
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = Color.Transparent,
+                            titleContentColor = MaterialTheme.colorScheme.onSurface,
+                            navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                            actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    } else {
+                        TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
@@ -425,6 +458,7 @@ fun RouteDetailsScreen(
                             text = s.mapAndDetailsTitle,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -500,8 +534,20 @@ fun RouteDetailsScreen(
                             viewModel.getTripDelaySeconds(tripId, stopId)
                         }
                     )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (!isGlass && !isZtm) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                 }
+            }
+        }
+    }
+
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
+        topBar = {
+            if (!isGlass) {
+                topHeaderContent()
             }
         }
     ) { padding ->
@@ -512,7 +558,10 @@ fun RouteDetailsScreen(
                     .padding(padding),
                 contentAlignment = Alignment.Center
             ) {
-                Text(s.selectRouteFromList)
+                Text(
+                    text = s.selectRouteFromList,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
             }
             return@Scaffold
         }
@@ -532,10 +581,17 @@ fun RouteDetailsScreen(
             )
         }
 
+        val density = LocalDensity.current
+        val glassTopClearance = if (isGlass) {
+            with(density) { glassTopHeaderHeightPx.toDp() }
+        } else {
+            0.dp
+        }
+
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
+                .then(if (isGlass) Modifier else Modifier.padding(padding))
         ) {
             val totalWidth = maxWidth
             val expandedWidth = totalWidth * 0.90f
@@ -625,16 +681,19 @@ fun RouteDetailsScreen(
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(10.dp),
+                        .padding(top = glassTopClearance + 10.dp, start = 10.dp, end = 10.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f)
+                    GlassSurface(
+                        originalShape = RoundedCornerShape(8.dp),
+                        glassShape = RoundedCornerShape(50),
+                        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                        variant = GlassSurfaceVariant.ELEVATED
                     ) {
                         Text(
                             text = if (state.localMapFile != null) s.pmTilesOffline else s.baseMap,
                             style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
@@ -643,12 +702,14 @@ fun RouteDetailsScreen(
                         enter = fadeIn(tween(180)),
                         exit = fadeOut(tween(150))
                     ) {
-                        Surface(
+                        GlassSurface(
                             onClick = ::fitEntireRouteOnMap,
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                            shadowElevation = 6.dp,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            originalShape = RoundedCornerShape(12.dp),
+                            glassShape = RoundedCornerShape(50),
+                            originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            originalShadowElevation = 6.dp,
+                            originalBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            variant = GlassSurfaceVariant.ELEVATED
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -679,6 +740,7 @@ fun RouteDetailsScreen(
                     exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(160)),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
+                        .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier)
                         .padding(start = 12.dp, bottom = 14.dp, end = 100.dp)
                 ) {
                     val popup = selectedVehicle
@@ -699,6 +761,7 @@ fun RouteDetailsScreen(
                     exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(160)),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
+                        .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier)
                         .padding(start = 12.dp, bottom = 14.dp, end = 100.dp)
                 ) {
                     val stopPopup = selectedStop
@@ -712,11 +775,11 @@ fun RouteDetailsScreen(
             }
 
             // 2. Выдвижная правая панель таймлайна (без перелома текста при открытии/закрытии)
-            val density = LocalDensity.current
             val panelSwipeThresholdPx = remember(density) { with(density) { 28.dp.toPx() } }
-            Surface(
+            GlassSurface(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(Alignment.BottomEnd)
+                    .padding(top = if (isGlass) glassTopClearance + 8.dp else 0.dp)
                     .width(panelWidth)
                     .fillMaxHeight()
                     .clipToBounds()
@@ -736,9 +799,13 @@ fun RouteDetailsScreen(
                             }
                         )
                     },
-                color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 10.dp,
-                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                originalShape = RectangleShape,
+                glassShape = RoundedCornerShape(topStart = 26.dp, bottomStart = 26.dp),
+                originalColor = MaterialTheme.colorScheme.surface,
+                originalShadowElevation = 10.dp,
+                originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                variant = GlassSurfaceVariant.ELEVATED,
+                glassTintOverride = glassPalette.glassSheetSurface
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     if (expandFraction > 0.02f) {
@@ -778,6 +845,13 @@ fun RouteDetailsScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // 3. В теме Liquid Glass верхняя стеклянная шапка парит прямо поверх полноэкранной карты
+            if (isGlass) {
+                Box(modifier = Modifier.align(Alignment.TopCenter)) {
+                    topHeaderContent()
                 }
             }
         }
@@ -824,12 +898,15 @@ private fun VehicleInfoPopupCard(
 
     val accent = parseHexColor(popup.colorHex)
 
-    Surface(
+    GlassSurface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.7f))
+        originalShape = RoundedCornerShape(14.dp),
+        glassShape = RoundedCornerShape(22.dp),
+        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        originalShadowElevation = 8.dp,
+        originalBorder = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
+        variant = GlassSurfaceVariant.ELEVATED,
+        glassAccentColor = accent
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1008,6 +1085,7 @@ private fun JourneyHeaderSummary(
                         fontSize = 24.sp,
                         lineHeight = 26.sp,
                         fontWeight = FontWeight.Bold,
+                        color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false
                     )
@@ -1242,11 +1320,14 @@ private fun ExpandedTimelinePanel(
     onFocusTransitLeg: (Int) -> Unit
 ) {
     val expandedLegs = remember { mutableStateMapOf<Int, Boolean>() }
+    val isGlass = isLiquidGlassTheme
 
     val totalTransitLegs = journey.transitLegs.size
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
@@ -1372,8 +1453,11 @@ private fun CollapsedTimelineRail(
     onFocusTransitLeg: (Int) -> Unit
 ) {
     val s = LocalStrings.current
+    val isGlass = isLiquidGlassTheme
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier),
         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1996,6 +2080,7 @@ private fun JakdojadeTransitLegBlock(
                         fontSize = 14.5.sp,
                         lineHeight = 18.sp,
                         fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -2088,6 +2173,7 @@ private fun JakdojadeTransitLegBlock(
                             text = "→ ${leg.headsign.ifBlank { s.onRoute }}",
                             fontSize = 13.sp,
                             lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -2275,6 +2361,7 @@ private fun JakdojadeTransitLegBlock(
                                 text = midStop.stopName,
                                 fontSize = 12.5.sp,
                                 lineHeight = 15.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -2380,6 +2467,7 @@ private fun JakdojadeTransitLegBlock(
                         fontSize = 14.5.sp,
                         lineHeight = 18.sp,
                         fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -2467,12 +2555,15 @@ private fun StopInfoPopupCard(
     val s = LocalStrings.current
     val accent = parseHexColor(popup.colorHex)
 
-    Surface(
+    GlassSurface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        shadowElevation = 8.dp,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.7f))
+        originalShape = RoundedCornerShape(14.dp),
+        glassShape = RoundedCornerShape(22.dp),
+        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+        originalShadowElevation = 8.dp,
+        originalBorder = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
+        variant = GlassSurfaceVariant.ELEVATED,
+        glassAccentColor = accent
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

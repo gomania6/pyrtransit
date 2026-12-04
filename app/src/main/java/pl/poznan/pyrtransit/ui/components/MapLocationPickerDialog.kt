@@ -87,6 +87,7 @@ import pl.poznan.pyrtransit.domain.model.AddressResult
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import java.io.File
 import java.util.Locale
 
@@ -378,15 +379,18 @@ fun MapLocationPickerDialog(
             }
 
             // Верхняя панель с кнопкой Назад и заголовком
-            Surface(
+            GlassSurface(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                originalShape = RoundedCornerShape(14.dp),
+                glassShape = RoundedCornerShape(24.dp),
+                originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                originalBorder = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                variant = GlassSurfaceVariant.ELEVATED,
+                glassTintOverride = LocalLiquidGlassPalette.current.glassDialogContainer
             ) {
                 Row(
                     modifier = Modifier
@@ -435,15 +439,20 @@ fun MapLocationPickerDialog(
                 animationSpec = tween(180),
                 label = "pickerCardContainerColor"
             )
-            Surface(
+            GlassSurface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(14.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = cardContainerColor,
-                border = BorderStroke(cardBorderWidth, cardBorderColor)
+                originalShape = RoundedCornerShape(16.dp),
+                glassShape = RoundedCornerShape(26.dp),
+                originalColor = cardContainerColor,
+                originalBorder = BorderStroke(cardBorderWidth, cardBorderColor),
+                variant = GlassSurfaceVariant.ELEVATED,
+                glassAccentColor = if (isStopSelected) MaterialTheme.colorScheme.primary else null,
+                glassBorderWidth = if (isStopSelected) 1.8.dp else 1.dp,
+                glassTintOverride = LocalLiquidGlassPalette.current.glassDialogContainer
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),

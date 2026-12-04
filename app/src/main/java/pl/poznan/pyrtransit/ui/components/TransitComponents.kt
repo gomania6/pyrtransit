@@ -81,7 +81,11 @@ import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.NightBusWhite
 import pl.poznan.pyrtransit.ui.theme.OfflineGray
 import pl.poznan.pyrtransit.ui.theme.ZtmBusColor
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanBusBlueLight
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenLight
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanYellow
 import pl.poznan.pyrtransit.ui.theme.ZtmTramColor
+import pl.poznan.pyrtransit.ui.theme.isZtmPoznanTheme
 import java.util.Locale
 
 object TimeFormatUtils {
@@ -339,6 +343,7 @@ fun LineBadge(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
+    val isZtm = isZtmPoznanTheme
     val isNightBus = TransportMode.isNightLine(shortName)
     val parsedColor = if (isNightBus) {
         NightBusWhite
@@ -352,8 +357,8 @@ fun LineBadge(
     }
     val bgColor = parsedColor ?: when {
         isRail -> Color(0xFFD32F2F)
-        isTram -> ZtmTramColor
-        else -> ZtmBusColor
+        isTram -> if (isZtm) ZtmPoznanGreenLight else ZtmTramColor
+        else -> if (isZtm) ZtmPoznanBusBlueLight else ZtmBusColor
     }
     val bgLuminance = bgColor.luminance()
     val isLightBg = bgLuminance > 0.55f
@@ -375,12 +380,18 @@ fun LineBadge(
     } else {
         Color.White
     }
+    val badgeBorder = when {
+        isZtm && isTram && !isNightBus -> BorderStroke(1.2.dp, ZtmPoznanYellow)
+        isZtm && isNightBus -> BorderStroke(1.2.dp, ZtmPoznanYellow)
+        isLightBg -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
+        else -> null
+    }
 
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(8.dp),
         color = bgColor,
-        border = if (isLightBg) BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)) else null
+        border = badgeBorder
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -499,12 +510,12 @@ fun TicketRecommendationCard(
         "${s.zonesPrefix}: ${activeTicket.zones.joinToString(" + ")}"
     }
 
-    Card(
+    GlassSurface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
-        )
+        originalShape = RoundedCornerShape(12.dp),
+        glassShape = RoundedCornerShape(22.dp),
+        originalColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        variant = GlassSurfaceVariant.SUBTLE
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Row(
@@ -522,6 +533,7 @@ fun TicketRecommendationCard(
                     text = s.ticketRecommendationTitle,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)

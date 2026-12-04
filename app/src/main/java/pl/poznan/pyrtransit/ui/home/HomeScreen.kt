@@ -123,6 +123,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -152,13 +153,26 @@ import pl.poznan.pyrtransit.domain.model.PlannedTime
 import pl.poznan.pyrtransit.domain.model.RouteEndpoint
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.model.TimeQueryMode
+import pl.poznan.pyrtransit.ui.components.GlassCombinedClickableSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
+import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LineBadge
+import pl.poznan.pyrtransit.ui.components.LiquidGlassHomeBackdrop
+import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.components.MapLocationPickerDialog
 import pl.poznan.pyrtransit.ui.components.MapPinPickerDialog
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
+import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
+import pl.poznan.pyrtransit.ui.components.adaptiveModalScrimColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanOnYellow
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanYellow
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
+import pl.poznan.pyrtransit.ui.theme.isZtmPoznanTheme
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -324,16 +338,28 @@ fun HomeScreen(
         viewModel.dismissSuggestions()
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
-        // Верхний единый блок поиска с компактной шапкой PyrTransit
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            modifier = Modifier.fillMaxWidth()
+    val isGlass = isLiquidGlassTheme
+    val isZtm = isZtmPoznanTheme
+    val glassPalette = LocalLiquidGlassPalette.current
+    val floatingBottom = LocalFloatingNavBarBottomPadding.current
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isGlass) {
+            LiquidGlassHomeBackdrop()
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (isGlass) Modifier else Modifier.background(MaterialTheme.colorScheme.background)
+                )
         ) {
+            // Верхний единый блок поиска с компактной шапкой PyrTransit (прямоугольный во всю ширину)
+            GlassTopBarSurface(
+                originalColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -355,7 +381,7 @@ fun HomeScreen(
                         Image(
                             painter = painterResource(id = R.drawable.ic_pyrtransit_logo),
                             contentDescription = "PyrTransit",
-                            modifier = Modifier.size(26.dp)
+                            modifier = Modifier.size(28.dp)
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
@@ -366,6 +392,24 @@ fun HomeScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (isZtm) {
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = ZtmPoznanYellow
+                            ) {
+                                Text(
+                                    text = "Bimba & Bus",
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = ZtmPoznanOnYellow,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -397,7 +441,8 @@ fun HomeScreen(
                                 ActiveStopField.TO, null -> s.pointBLabel
                             },
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -416,10 +461,12 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         // Поле 1: Откуда (зелёная точка)
-                        Surface(
+                        GlassSurface(
                             onClick = { fromFocusRequester.requestFocus() },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            originalShape = RoundedCornerShape(12.dp),
+                            glassShape = RoundedCornerShape(16.dp),
+                            originalColor = MaterialTheme.colorScheme.surfaceVariant,
+                            variant = GlassSurfaceVariant.SUBTLE,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 40.dp)
@@ -512,10 +559,12 @@ fun HomeScreen(
                             enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
                             exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
                         ) {
-                            Surface(
+                            GlassSurface(
                                 onClick = { viaFocusRequester.requestFocus() },
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                originalShape = RoundedCornerShape(12.dp),
+                                glassShape = RoundedCornerShape(16.dp),
+                                originalColor = MaterialTheme.colorScheme.surfaceVariant,
+                                variant = GlassSurfaceVariant.SUBTLE,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 40.dp)
@@ -604,10 +653,12 @@ fun HomeScreen(
                         }
 
                         // Поле 2: Куда (янтарная точка) + иконка карты (в режиме поиска)
-                        Surface(
+                        GlassSurface(
                             onClick = { toFocusRequester.requestFocus() },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            originalShape = RoundedCornerShape(12.dp),
+                            glassShape = RoundedCornerShape(16.dp),
+                            originalColor = MaterialTheme.colorScheme.surfaceVariant,
+                            variant = GlassSurfaceVariant.SUBTLE,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 40.dp)
@@ -703,14 +754,19 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         val canSwap = state.fromEndpoint != null || state.toEndpoint != null
-                        Surface(
+                        GlassSurface(
                             onClick = viewModel::swapFromAndTo,
                             enabled = canSwap,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            originalShape = CircleShape,
+                            glassShape = CircleShape,
+                            originalColor = MaterialTheme.colorScheme.surfaceVariant,
+                            variant = GlassSurfaceVariant.SUBTLE,
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = Icons.Default.SwapVert,
                                     contentDescription = s.swapTooltip,
@@ -724,7 +780,7 @@ fun HomeScreen(
                             }
                         }
 
-                        Surface(
+                        GlassSurface(
                             onClick = {
                                 if (state.isViaVisible) {
                                     if (state.activeField == ActiveStopField.VIA) {
@@ -735,11 +791,16 @@ fun HomeScreen(
                                     viewModel.showViaField()
                                 }
                             },
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            originalShape = CircleShape,
+                            glassShape = CircleShape,
+                            originalColor = MaterialTheme.colorScheme.surfaceVariant,
+                            variant = GlassSurfaceVariant.SUBTLE,
                             modifier = Modifier.size(36.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
                                 Icon(
                                     imageVector = if (state.isViaVisible) Icons.Default.Close else Icons.Default.Add,
                                     contentDescription = if (state.isViaVisible) s.removeViaTooltip else s.addViaTooltip,
@@ -783,16 +844,20 @@ fun HomeScreen(
                         "$modePrefix$dateLabel$clock"
                     }
 
-                    Surface(
+                    GlassSurface(
                         onClick = { showTimePickerDialog = true },
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .height(34.dp),
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        originalShape = RoundedCornerShape(50),
+                        glassShape = RoundedCornerShape(50),
+                        originalColor = MaterialTheme.colorScheme.surfaceVariant,
+                        variant = GlassSurfaceVariant.SUBTLE
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -809,6 +874,7 @@ fun HomeScreen(
                                     lineHeight = 16.sp
                                 ),
                                 fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false)
@@ -824,14 +890,18 @@ fun HomeScreen(
 
                     Spacer(Modifier.width(8.dp))
 
-                    Surface(
+                    GlassSurface(
                         onClick = onOpenSettings,
                         modifier = Modifier.height(34.dp),
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceVariant
+                        originalShape = RoundedCornerShape(50),
+                        glassShape = RoundedCornerShape(50),
+                        originalColor = MaterialTheme.colorScheme.surfaceVariant,
+                        variant = GlassSurfaceVariant.SUBTLE
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp),
+                            modifier = Modifier
+                                .fillMaxHeight()
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
@@ -842,6 +912,7 @@ fun HomeScreen(
                                     lineHeight = 16.sp
                                 ),
                                 fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -904,18 +975,27 @@ fun HomeScreen(
                 }
             }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        if (!isGlass && !isZtm) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
 
         // Основное содержимое ниже поиска:
         // в режиме поиска — чистый плоский список с первой позиции (без карточек и лишних отступов),
-        // в режиме покоя — Быстрые маршруты и История поездок поверх монохромного водяного знака логотипа.
+        // в режиме покоя — Быстрые маршруты и История поездок поверх монохромного водяного знака логотипа (или карты в Liquid Glass).
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .background(if (isSearchMode) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.background)
+                .background(
+                    when {
+                        isGlass && isSearchMode -> glassPalette.glassDialogContainer
+                        isGlass -> Color.Transparent
+                        isSearchMode -> MaterialTheme.colorScheme.surface
+                        else -> MaterialTheme.colorScheme.background
+                    }
+                )
         ) {
-            if (!isSearchMode) {
+            if (!isSearchMode && !isGlass) {
                 val isDarkBackground = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 Image(
                     painter = painterResource(id = R.drawable.ic_pyrtransit_logo),
@@ -929,8 +1009,14 @@ fun HomeScreen(
             }
 
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = if (isSearchMode) PaddingValues(0.dp) else PaddingValues(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier),
+                contentPadding = if (isSearchMode) {
+                    PaddingValues(bottom = floatingBottom)
+                } else {
+                    PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp + floatingBottom)
+                },
                 verticalArrangement = if (isSearchMode) Arrangement.spacedBy(0.dp) else Arrangement.spacedBy(16.dp)
             ) {
             // Если база пуста в режиме поиска
@@ -945,7 +1031,8 @@ fun HomeScreen(
                         Text(
                             text = s.scheduleNotLoadedTitle,
                             style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = s.scheduleNotLoadedBody,
@@ -1246,19 +1333,23 @@ fun HomeScreen(
                                     onLongClick = { viewModel.openQuickDestinationEditor(dest.slot) }
                                 )
                             }
-                            Surface(
+                            GlassSurface(
                                 onClick = {
                                     editingCustomPlace = null
                                     showAddCustomPlaceDialog = true
                                 },
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                                originalShape = RoundedCornerShape(14.dp),
+                                glassShape = RoundedCornerShape(22.dp),
+                                originalColor = MaterialTheme.colorScheme.surface,
+                                originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier
                                     .width(42.dp)
                                     .fillMaxHeight()
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
                                     Icon(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = s.addSavedPlaceTitle,
@@ -1276,26 +1367,23 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         rowItems.forEach { place ->
-                                            Surface(
-                                                shape = RoundedCornerShape(14.dp),
-                                                color = MaterialTheme.colorScheme.surface,
-                                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(14.dp))
-                                                    .combinedClickable(
-                                                        onClick = {
-                                                            val endpoint = viewModel.resolveSavedPlaceEndpoint(place)
-                                                            proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
-                                                                viewModel.prepareRouteSearch(endpoint)
-                                                                onOpenRouteResults()
-                                                            }
-                                                        },
-                                                        onLongClick = {
-                                                            editingCustomPlace = place
-                                                            showAddCustomPlaceDialog = true
-                                                        }
-                                                    )
+                                            GlassCombinedClickableSurface(
+                                                originalShape = RoundedCornerShape(14.dp),
+                                                glassShape = RoundedCornerShape(22.dp),
+                                                originalColor = MaterialTheme.colorScheme.surface,
+                                                originalBorder = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                                modifier = Modifier.weight(1f),
+                                                onClick = {
+                                                    val endpoint = viewModel.resolveSavedPlaceEndpoint(place)
+                                                    proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
+                                                        viewModel.prepareRouteSearch(endpoint)
+                                                        onOpenRouteResults()
+                                                    }
+                                                },
+                                                onLongClick = {
+                                                    editingCustomPlace = place
+                                                    showAddCustomPlaceDialog = true
+                                                }
                                             ) {
                                                 Row(
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1313,6 +1401,7 @@ fun HomeScreen(
                                                             text = place.title,
                                                             style = MaterialTheme.typography.bodyMedium,
                                                             fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onSurface,
                                                             maxLines = 1,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
@@ -1351,16 +1440,18 @@ fun HomeScreen(
                                 Text(
                                     text = s.tripHistoryTitle,
                                     style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 TextButton(onClick = viewModel::clearTripHistory) {
                                     Text(s.clearHistory)
                                 }
                             }
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                            GlassSurface(
+                                originalShape = RoundedCornerShape(16.dp),
+                                glassShape = RoundedCornerShape(24.dp),
+                                originalColor = MaterialTheme.colorScheme.surface,
+                                originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
                             ) {
                                 Column {
                                     tripHistory.forEachIndexed { idx, item ->
@@ -1425,6 +1516,7 @@ fun HomeScreen(
                                                     text = item.toName,
                                                     style = MaterialTheme.typography.bodyLarge,
                                                     fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -1454,10 +1546,11 @@ fun HomeScreen(
                 // Если база расписаний ещё не загружена или устарела — показываем подсказку синхронизации
                 if (state.scheduleCheckCompleted && !state.graphReady) {
                     item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                        GlassSurface(
+                            originalShape = RoundedCornerShape(16.dp),
+                            glassShape = RoundedCornerShape(24.dp),
+                            originalColor = MaterialTheme.colorScheme.surface,
+                            originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -1466,7 +1559,8 @@ fun HomeScreen(
                                 Text(
                                     text = s.scheduleNotLoadedTitle,
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
                                     text = s.scheduleNotLoadedBody,
@@ -1482,6 +1576,7 @@ fun HomeScreen(
                 }
             }
             }
+        }
         }
     }
 
@@ -1553,6 +1648,10 @@ fun HomeScreen(
                 gpsDialogReadiness = null
                 pendingGpsAction = null
             },
+            containerColor = adaptiveDialogContainerColor(),
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            shape = RoundedCornerShape(28.dp),
             icon = {
                 Icon(
                     imageVector = Icons.Default.LocationOn,
@@ -1788,11 +1887,17 @@ private fun PlanTimeDialog(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
+    val isGlass = isLiquidGlassTheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        containerColor = adaptiveDialogContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        scrimColor = adaptiveModalScrimColor(),
+        shape = RoundedCornerShape(
+            topStart = if (isGlass) 28.dp else 24.dp,
+            topEnd = if (isGlass) 28.dp else 24.dp
+        ),
         dragHandle = null
     ) {
         Column(
@@ -2073,6 +2178,7 @@ private fun RecentPlaceSearchRow(
                 text = place.title,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (isFrequentBadge) FontWeight.SemiBold else FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2143,6 +2249,7 @@ private fun AddressSearchRow(
                 text = address.displayName,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2185,17 +2292,14 @@ private fun QuickDestinationCard(
         QuickDestinationSlot.WORK -> Icons.Default.Work
     }
 
-    val cardShape = RoundedCornerShape(14.dp)
-    Surface(
-        modifier = modifier
-            .clip(cardShape)
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            ),
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+    GlassCombinedClickableSurface(
+        modifier = modifier,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        originalShape = RoundedCornerShape(14.dp),
+        glassShape = RoundedCornerShape(22.dp),
+        originalColor = MaterialTheme.colorScheme.surface,
+        originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
@@ -2211,6 +2315,7 @@ private fun QuickDestinationCard(
                 text = destination.title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -2268,6 +2373,7 @@ private fun StopGroupSearchRow(
                 text = group.displayName,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

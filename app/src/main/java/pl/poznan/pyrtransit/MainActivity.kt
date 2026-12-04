@@ -19,7 +19,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -41,6 +43,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -86,8 +89,12 @@ import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
+import pl.poznan.pyrtransit.ui.components.LiquidGlassFloatingNavBar
+import pl.poznan.pyrtransit.ui.components.LiquidGlassNavItem
+import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
+import pl.poznan.pyrtransit.ui.components.ZtmPoznanAccentStripe
 import pl.poznan.pyrtransit.ui.details.RouteDetailsScreen
 import pl.poznan.pyrtransit.ui.home.HomeScreen
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
@@ -97,6 +104,8 @@ import pl.poznan.pyrtransit.ui.onboarding.OnboardingScreen
 import pl.poznan.pyrtransit.ui.results.RouteResultsScreen
 import pl.poznan.pyrtransit.ui.settings.SettingsScreen
 import pl.poznan.pyrtransit.ui.theme.OffDojadeTheme
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
+import pl.poznan.pyrtransit.ui.theme.isZtmPoznanTheme
 import pl.poznan.pyrtransit.ui.timetables.TimetablesScreen
 
 class MainActivity : ComponentActivity() {
@@ -207,7 +216,10 @@ class MainActivity : ComponentActivity() {
                 LocalShowMapLandmarks provides appSettings.showMapLandmarks,
                 LocalMapMaxFps provides appSettings.mapMaxFps
             ) {
-                OffDojadeTheme(darkTheme = darkTheme) {
+                OffDojadeTheme(
+                    darkTheme = darkTheme,
+                    visualStyle = appSettings.visualStyle
+                ) {
                     val onboardingDone by preferencesRepository.onboardingCompleted
                         .collectAsStateWithLifecycle(initialValue = null)
                     val loadedGraph by transitGraphRepository.graph.collectAsStateWithLifecycle()
@@ -378,6 +390,61 @@ private fun OffDojadeNavGraph(startDestination: String) {
 
     val tabRoutes = setOf(Routes.HOME, Routes.LIVE_MAP, Routes.TIMETABLES, Routes.SETTINGS_TAB)
     val showBottomBar = currentRoute in tabRoutes
+    val isGlass = isLiquidGlassTheme
+    val isZtm = isZtmPoznanTheme
+
+    fun navigateToTab(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    if (isGlass) {
+        val navItems = remember(s) {
+            listOf(
+                LiquidGlassNavItem(Routes.HOME, s.navRoute, Icons.Default.Directions),
+                LiquidGlassNavItem(Routes.LIVE_MAP, s.navMap, Icons.Default.Map),
+                LiquidGlassNavItem(Routes.TIMETABLES, s.timetables, Icons.Default.Schedule),
+                LiquidGlassNavItem(Routes.SETTINGS_TAB, s.settings, Icons.Default.Tune)
+            )
+        }
+        val selectedIndex = navItems.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
+            CompositionLocalProvider(
+                LocalFloatingNavBarBottomPadding provides if (showBottomBar) 96.dp else 0.dp,
+                LocalContentColor provides MaterialTheme.colorScheme.onBackground
+            ) {
+                OffDojadeNavHost(
+                    navController = navController,
+                    startDestination = startDestination,
+                    tabRoutes = tabRoutes
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(200)),
+                exit = slideOutVertically(tween(200, easing = FastOutSlowInEasing)) { it } + fadeOut(tween(150)),
+                modifier = Modifier.align(Alignment.BottomCenter)
+            ) {
+                LiquidGlassFloatingNavBar(
+                    items = navItems,
+                    selectedIndex = selectedIndex,
+                    onSelect = { idx ->
+                        navItems.getOrNull(idx)?.let { navigateToTab(it.route) }
+                    }
+                )
+            }
+        }
+        return
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -388,27 +455,35 @@ private fun OffDojadeNavGraph(startDestination: String) {
                 exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
             ) {
                 Column {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (isZtm) {
+                        ZtmPoznanAccentStripe(height = 2.5.dp)
+                    } else {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 0.dp
                     ) {
-                        val navColors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = MaterialTheme.colorScheme.onSurface,
-                            selectedTextColor = MaterialTheme.colorScheme.onSurface,
-                            unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                            indicatorColor = MaterialTheme.colorScheme.surfaceVariant
-                        )
+                        val navColors = if (isZtm) {
+                            NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                indicatorColor = MaterialTheme.colorScheme.primaryContainer
+                            )
+                        } else {
+                            NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onSurface,
+                                selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                indicatorColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        }
                         NavigationBarItem(
                             selected = currentRoute == Routes.HOME,
-                            onClick = {
-                                navController.navigate(Routes.HOME) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTab(Routes.HOME) },
                             icon = { Icon(Icons.Default.Directions, contentDescription = s.navRoute) },
                             label = {
                                 Text(
@@ -422,13 +497,7 @@ private fun OffDojadeNavGraph(startDestination: String) {
                         )
                         NavigationBarItem(
                             selected = currentRoute == Routes.LIVE_MAP,
-                            onClick = {
-                                navController.navigate(Routes.LIVE_MAP) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTab(Routes.LIVE_MAP) },
                             icon = { Icon(Icons.Default.Map, contentDescription = s.navMap) },
                             label = {
                                 Text(
@@ -442,13 +511,7 @@ private fun OffDojadeNavGraph(startDestination: String) {
                         )
                         NavigationBarItem(
                             selected = currentRoute == Routes.TIMETABLES,
-                            onClick = {
-                                navController.navigate(Routes.TIMETABLES) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTab(Routes.TIMETABLES) },
                             icon = { Icon(Icons.Default.Schedule, contentDescription = s.timetables) },
                             label = {
                                 Text(
@@ -462,13 +525,7 @@ private fun OffDojadeNavGraph(startDestination: String) {
                         )
                         NavigationBarItem(
                             selected = currentRoute == Routes.SETTINGS_TAB,
-                            onClick = {
-                                navController.navigate(Routes.SETTINGS_TAB) {
-                                    popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                    launchSingleTop = true
-                                    restoreState = true
-                                }
-                            },
+                            onClick = { navigateToTab(Routes.SETTINGS_TAB) },
                             icon = { Icon(Icons.Default.Tune, contentDescription = s.settings) },
                             label = {
                                 Text(
@@ -492,7 +549,22 @@ private fun OffDojadeNavGraph(startDestination: String) {
                 .padding(bottom = bottomInset)
                 .consumeWindowInsets(PaddingValues(bottom = bottomInset))
         ) {
-            NavHost(
+            OffDojadeNavHost(
+                navController = navController,
+                startDestination = startDestination,
+                tabRoutes = tabRoutes
+            )
+        }
+    }
+}
+
+@Composable
+private fun OffDojadeNavHost(
+    navController: androidx.navigation.NavHostController,
+    startDestination: String,
+    tabRoutes: Set<String>
+) {
+    NavHost(
                 navController = navController,
                 startDestination = startDestination,
                 enterTransition = {
@@ -605,6 +677,4 @@ private fun OffDojadeNavGraph(startDestination: String) {
                     )
                 }
             }
-        }
-    }
 }

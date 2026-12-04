@@ -18,6 +18,7 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import pl.poznan.pyrtransit.domain.model.AppLanguage
 import pl.poznan.pyrtransit.domain.model.AppSettings
+import pl.poznan.pyrtransit.domain.model.AppVisualStyle
 import pl.poznan.pyrtransit.domain.model.CustomTransfer
 import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
@@ -168,6 +169,7 @@ class PreferencesRepository(private val context: Context) {
         // App & Trip Settings
         val APP_LANGUAGE = stringPreferencesKey("app_language")
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val VISUAL_STYLE = stringPreferencesKey("visual_style")
         val ROUTE_PREFERENCE = stringPreferencesKey("route_preference")
         val AVOID_TRANSFERS = booleanPreferencesKey("avoid_transfers")
         val ENABLED_TRANSPORT_MODES = stringSetPreferencesKey("enabled_transport_modes")
@@ -503,6 +505,7 @@ class PreferencesRepository(private val context: Context) {
         AppSettings(
             language = AppLanguage.fromCode(prefs[Keys.APP_LANGUAGE]),
             themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
+            visualStyle = AppVisualStyle.fromKey(prefs[Keys.VISUAL_STYLE]),
             tripSettings = TripSettings(
                 routePreference = RoutePreference.fromKey(prefs[Keys.ROUTE_PREFERENCE]),
                 avoidTransfers = prefs[Keys.AVOID_TRANSFERS] ?: false,
@@ -544,6 +547,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.key }
+    }
+
+    suspend fun setVisualStyle(style: AppVisualStyle) {
+        context.dataStore.edit { it[Keys.VISUAL_STYLE] = style.key }
     }
 
     suspend fun setRoutePreference(pref: RoutePreference) {

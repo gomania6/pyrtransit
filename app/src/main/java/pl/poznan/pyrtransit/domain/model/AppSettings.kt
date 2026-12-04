@@ -51,6 +51,20 @@ enum class ThemeMode(val key: String) {
     }
 }
 
+enum class AppVisualStyle(val key: String) {
+    ORIGINAL("original"),
+    LIQUID_GLASS("liquid_glass"),
+    BIMBA_BUS("bimba_bus");
+
+    companion object {
+        fun fromKey(key: String?): AppVisualStyle {
+            // Обратная совместимость со старым ключом в DataStore
+            if (key.equals("ztm_poznan", ignoreCase = true)) return BIMBA_BUS
+            return entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: ORIGINAL
+        }
+    }
+}
+
 enum class RoutePreference(val key: String) {
     CONVENIENT("convenient"),
     BEST("best"),
@@ -189,6 +203,7 @@ data class TripNotificationSettings(
 data class AppSettings(
     val language: AppLanguage = AppLanguage.SYSTEM,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val visualStyle: AppVisualStyle = AppVisualStyle.ORIGINAL,
     val tripSettings: TripSettings = TripSettings(),
     val tripNotifications: TripNotificationSettings = TripNotificationSettings(),
     val realtimePollIntervalSec: Int = 20,

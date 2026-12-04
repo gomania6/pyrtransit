@@ -113,6 +113,7 @@ import pl.poznan.pyrtransit.data.location.ReverseGeocoder
 import pl.poznan.pyrtransit.domain.model.AddressResult
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import java.io.File
 import java.util.Locale
 
@@ -537,11 +538,14 @@ fun MapPinPickerDialog(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
+                GlassSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                    originalShape = RoundedCornerShape(14.dp),
+                    glassShape = RoundedCornerShape(24.dp),
+                    originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                    originalBorder = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                    variant = GlassSurfaceVariant.ELEVATED,
+                    glassTintOverride = LocalLiquidGlassPalette.current.glassDialogContainer
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
@@ -791,10 +795,12 @@ fun MapPinPickerDialog(
                     enter = fadeIn(tween(150)),
                     exit = fadeOut(tween(150))
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                    GlassSurface(
+                        originalShape = RoundedCornerShape(10.dp),
+                        glassShape = RoundedCornerShape(50),
+                        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        originalBorder = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        variant = GlassSurfaceVariant.ELEVATED
                     ) {
                         Text(
                             text = clipboardNotice.orEmpty(),
@@ -826,9 +832,9 @@ fun MapPinPickerDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End
                 ) {
-                    Surface(
+                    GlassSurface(
                         onClick = {
-                            if (isLocatingGps) return@Surface
+                            if (isLocatingGps) return@GlassSurface
                             isLocatingGps = true
                             scope.launch {
                                 val loc = runCatching { onRequestMyLocation() }.getOrNull()
@@ -839,13 +845,15 @@ fun MapPinPickerDialog(
                                 }
                             }
                         },
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
-                        shadowElevation = 4.dp,
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        originalShape = CircleShape,
+                        glassShape = CircleShape,
+                        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+                        originalShadowElevation = 4.dp,
+                        originalBorder = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                        variant = GlassSurfaceVariant.ELEVATED,
                         modifier = Modifier.size(46.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             if (isLocatingGps) {
                                 CircularProgressIndicator(
                                     modifier = Modifier.size(20.dp),
@@ -897,11 +905,16 @@ fun MapPinPickerDialog(
                     } ?: resolvedAddress?.displayName?.takeIf { it.isNotBlank() }
                 }
 
-                Surface(
+                GlassSurface(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    color = cardContainerColor,
-                    border = BorderStroke(if (isStopSnapped) 1.5.dp else 0.8.dp, cardBorderColor)
+                    originalShape = RoundedCornerShape(16.dp),
+                    glassShape = RoundedCornerShape(26.dp),
+                    originalColor = cardContainerColor,
+                    originalBorder = BorderStroke(if (isStopSnapped) 1.5.dp else 0.8.dp, cardBorderColor),
+                    variant = GlassSurfaceVariant.ELEVATED,
+                    glassAccentColor = if (isStopSnapped) MaterialTheme.colorScheme.primary else null,
+                    glassBorderWidth = if (isStopSnapped) 1.6.dp else 1.dp,
+                    glassTintOverride = LocalLiquidGlassPalette.current.glassDialogContainer
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),

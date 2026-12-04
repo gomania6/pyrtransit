@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.ui.onboarding
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -33,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,12 +51,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
 import pl.poznan.pyrtransit.R
+import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
+import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.onboardingSetupTitle
 import pl.poznan.pyrtransit.ui.localization.onboardingStepDone
 import pl.poznan.pyrtransit.ui.localization.onboardingStepGtfs
 import pl.poznan.pyrtransit.ui.localization.onboardingStepMap
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -96,29 +102,51 @@ fun OnboardingScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            if (showBackButton) {
-                TopAppBar(
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
-                        }
-                    },
-                    title = {
-                        Text(
-                            text = s.syncAndMap,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+    val isGlass = isLiquidGlassTheme
+    Box(modifier = Modifier.fillMaxSize()) {
+        LiquidGlassScreenBackdrop()
+
+        Scaffold(
+            containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            topBar = {
+                if (showBackButton) {
+                    GlassTopBarSurface(
+                        originalColor = MaterialTheme.colorScheme.surface
+                    ) {
+                        TopAppBar(
+                            colors = if (isGlass) {
+                                TopAppBarDefaults.topAppBarColors(
+                                    containerColor = Color.Transparent,
+                                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                                )
+                            } else {
+                                TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                )
+                            },
+                            navigationIcon = {
+                                IconButton(onClick = onBack) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
+                                }
+                            },
+                            title = {
+                                Text(
+                                    text = s.syncAndMap,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         )
                     }
-                )
-            }
-        },
-        bottomBar = {
-            Surface(color = MaterialTheme.colorScheme.background) {
+                }
+            },
+            bottomBar = {
+                Surface(color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background) {
                 Button(
                     onClick = { viewModel.markOnboardingDone(onFinished) },
                     enabled = state.canContinue,
@@ -329,6 +357,7 @@ fun OnboardingScreen(
                     }
                 }
             }
+        }
         }
     }
 }

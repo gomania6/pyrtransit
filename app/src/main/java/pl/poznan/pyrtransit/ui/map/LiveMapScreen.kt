@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -93,6 +94,9 @@ import org.maplibre.geojson.Point
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.UserLocation
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
+import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
@@ -101,7 +105,9 @@ import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 import java.io.File
 
 @Composable
@@ -116,6 +122,9 @@ fun LiveMapScreen(
         viewModel.refreshLocalMapFile()
     }
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isGlass = isLiquidGlassTheme
+    val glassPalette = LocalLiquidGlassPalette.current
+    val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
 
@@ -142,11 +151,13 @@ fun LiveMapScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                shadowElevation = 6.dp,
-                border = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+            GlassSurface(
+                originalShape = RoundedCornerShape(14.dp),
+                glassShape = RoundedCornerShape(24.dp),
+                originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                originalShadowElevation = 6.dp,
+                originalBorder = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+                variant = GlassSurfaceVariant.ELEVATED,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
@@ -209,7 +220,7 @@ fun LiveMapScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val chipColors = FilterChipDefaults.filterChipColors(
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    containerColor = if (isGlass) glassPalette.glassSurfaceElevated else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
                 )
                 FilterChip(
@@ -264,31 +275,76 @@ fun LiveMapScreen(
                 .padding(end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SmallFloatingActionButton(
-                onClick = {
-                    viewModel.refreshUserLocation { loc ->
-                        mapRef?.animateCamera(
-                            CameraUpdateFactory.newCameraPosition(
-                                CameraPosition.Builder()
-                                    .target(LatLng(loc.latitude, loc.longitude))
-                                    .zoom(14.5)
-                                    .build()
-                            ),
-                            450
+            if (isGlass) {
+                GlassSurface(
+                    onClick = {
+                        viewModel.refreshUserLocation { loc ->
+                            mapRef?.animateCamera(
+                                CameraUpdateFactory.newCameraPosition(
+                                    CameraPosition.Builder()
+                                        .target(LatLng(loc.latitude, loc.longitude))
+                                        .zoom(14.5)
+                                        .build()
+                                ),
+                                450
+                            )
+                        }
+                    },
+                    glassShape = CircleShape,
+                    variant = GlassSurfaceVariant.ELEVATED,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.MyLocation,
+                            contentDescription = s.myLocation,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
-                },
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                contentColor = MaterialTheme.colorScheme.primary
-            ) {
-                Icon(Icons.Default.MyLocation, contentDescription = s.myLocation)
-            }
-            SmallFloatingActionButton(
-                onClick = { viewModel.refreshNow() },
-                containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                Icon(Icons.Default.Refresh, contentDescription = s.refresh)
+                }
+                GlassSurface(
+                    onClick = { viewModel.refreshNow() },
+                    glassShape = CircleShape,
+                    variant = GlassSurfaceVariant.ELEVATED,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Default.Refresh,
+                            contentDescription = s.refresh,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+            } else {
+                SmallFloatingActionButton(
+                    onClick = {
+                        viewModel.refreshUserLocation { loc ->
+                            mapRef?.animateCamera(
+                                CameraUpdateFactory.newCameraPosition(
+                                    CameraPosition.Builder()
+                                        .target(LatLng(loc.latitude, loc.longitude))
+                                        .zoom(14.5)
+                                        .build()
+                                ),
+                                450
+                            )
+                        }
+                    },
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) {
+                    Icon(Icons.Default.MyLocation, contentDescription = s.myLocation)
+                }
+                SmallFloatingActionButton(
+                    onClick = { viewModel.refreshNow() },
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    contentColor = MaterialTheme.colorScheme.onSurface
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = s.refresh)
+                }
             }
         }
 
@@ -301,7 +357,8 @@ fun LiveMapScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 12.dp)
+                .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier)
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp + floatingBottom)
         ) {
             if (selected != null) {
                 SelectedLiveVehicleCard(
@@ -312,13 +369,16 @@ fun LiveMapScreen(
         }
 
         if (selected == null) {
-            Surface(
+            GlassSurface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                    .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + floatingBottom),
+                originalShape = RoundedCornerShape(50),
+                glassShape = RoundedCornerShape(50),
+                originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                variant = GlassSurfaceVariant.ELEVATED
             ) {
                 Text(
                     text = if (state.allVehicles.isEmpty() && realtimeStatus is RealtimeStatus.Offline) {
@@ -381,12 +441,15 @@ private fun SelectedLiveVehicleCard(
     val accent = Color(android.graphics.Color.parseColor(accentHex))
     val isLightAccent = accent.luminance() > 0.42f
 
-    Surface(
+    GlassSurface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-        shadowElevation = 10.dp,
-        border = BorderStroke(1.1.dp, accent.copy(alpha = 0.75f))
+        originalShape = RoundedCornerShape(16.dp),
+        glassShape = RoundedCornerShape(24.dp),
+        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        originalShadowElevation = 10.dp,
+        originalBorder = BorderStroke(1.1.dp, accent.copy(alpha = 0.75f)),
+        variant = GlassSurfaceVariant.ELEVATED,
+        glassAccentColor = accent
     ) {
         Row(
             modifier = Modifier

@@ -72,6 +72,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -108,12 +109,21 @@ import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.domain.routing.StaticVariantKind
 import pl.poznan.pyrtransit.domain.routing.TimetableDayType
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
+import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LineBadge
+import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
+import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.components.TimetableStopsMapView
+import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
+import pl.poznan.pyrtransit.ui.components.adaptiveModalScrimColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.NightBusWhite
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 import java.io.File
 import java.time.LocalTime
 import java.util.Locale
@@ -144,76 +154,97 @@ fun TimetablesScreen(
     }
 
     BackHandler(enabled = isNested, onBack = handleBack)
+    val isGlass = isLiquidGlassTheme
+    val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                navigationIcon = {
-                    if (showBackButton || isNested) {
-                        IconButton(onClick = handleBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
-                        }
-                    }
-                },
-                title = {
-                    val titleText = when {
-                        state.selectedStop != null -> state.selectedStop!!.stopName
-                        state.selectedRoute != null -> "${s.timetables}: ${state.selectedRoute!!.shortName}"
-                        else -> s.timetablesTitle
-                    }
-                    Text(
-                        text = titleText,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                actions = {
-                    if (selectedRouteTrafficWarning != null) {
-                        val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                        val warnFg = if (isDarkHeader) DelayAmber else Color(0xFF9A5B00)
-                        Surface(
-                            modifier = Modifier.padding(end = 6.dp),
-                            shape = RoundedCornerShape(50),
-                            color = DelayAmber.copy(alpha = if (isDarkHeader) 0.18f else 0.14f),
-                            border = BorderStroke(0.8.dp, DelayAmber.copy(alpha = 0.55f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = s.trafficBadgeShort,
-                                    tint = warnFg,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = "${s.trafficBadgeShort} ${selectedRouteTrafficWarning.compactRangeText} ${s.minShort}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = warnFg,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                    ZtmAlertsHeaderPill(
-                        alertsCount = ztmAlerts.size,
-                        compact = isNested,
-                        onClick = {
-                            showAlertsSheet = true
-                            viewModel.refreshAlerts(force = false)
+    Box(modifier = Modifier.fillMaxSize()) {
+        LiquidGlassScreenBackdrop()
+
+        Scaffold(
+            containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            topBar = {
+                GlassTopBarSurface(
+                    originalColor = MaterialTheme.colorScheme.surface
+                ) {
+                    TopAppBar(
+                        colors = if (isGlass) {
+                            TopAppBarDefaults.topAppBarColors(
+                                containerColor = Color.Transparent,
+                                titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                                actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        } else {
+                            TopAppBarDefaults.topAppBarColors()
                         },
-                        modifier = Modifier.padding(end = 10.dp)
+                        navigationIcon = {
+                            if (showBackButton || isNested) {
+                                IconButton(onClick = handleBack) {
+                                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
+                                }
+                            }
+                        },
+                        title = {
+                            val titleText = when {
+                                state.selectedStop != null -> state.selectedStop!!.stopName
+                                state.selectedRoute != null -> "${s.timetables}: ${state.selectedRoute!!.shortName}"
+                                else -> s.timetablesTitle
+                            }
+                            Text(
+                                text = titleText,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        },
+                        actions = {
+                            if (selectedRouteTrafficWarning != null) {
+                                val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                                val warnFg = if (isDarkHeader) DelayAmber else Color(0xFF9A5B00)
+                                Surface(
+                                    modifier = Modifier.padding(end = 6.dp),
+                                    shape = RoundedCornerShape(50),
+                                    color = DelayAmber.copy(alpha = if (isDarkHeader) 0.18f else 0.14f),
+                                    border = BorderStroke(0.8.dp, DelayAmber.copy(alpha = 0.55f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = s.trafficBadgeShort,
+                                            tint = warnFg,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = "${s.trafficBadgeShort} ${selectedRouteTrafficWarning.compactRangeText} ${s.minShort}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = warnFg,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                            ZtmAlertsHeaderPill(
+                                alertsCount = ztmAlerts.size,
+                                compact = isNested,
+                                onClick = {
+                                    showAlertsSheet = true
+                                    viewModel.refreshAlerts(force = false)
+                                },
+                                modifier = Modifier.padding(end = 10.dp)
+                            )
+                        }
                     )
                 }
-            )
-        }
-    ) { padding ->
+            }
+        ) { padding ->
         val viewLevel = when {
             state.selectedStop != null && state.selectedRoute != null -> 2
             state.selectedRoute != null -> 1
@@ -234,6 +265,7 @@ fun TimetablesScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .padding(bottom = floatingBottom)
         ) { level ->
             when (level) {
                 2 -> {
@@ -274,6 +306,7 @@ fun TimetablesScreen(
                     )
                 }
             }
+        }
         }
     }
 
@@ -343,15 +376,27 @@ private fun LinesBrowserView(
         }
 
         // Вкладки «Трамваи» / «Автобусы» / «Поезда» (KW / Polregio)
+        val isGlass = isLiquidGlassTheme
+        val tabContainerColor = if (isGlass) {
+            LocalLiquidGlassPalette.current.glassSurfaceSubtle
+        } else {
+            MaterialTheme.colorScheme.surface
+        }
         val selectedTab = when (state.categoryFilter) {
             LineCategoryFilter.TRAMS -> 0
             LineCategoryFilter.BUSES -> 1
             LineCategoryFilter.RAIL -> 2
         }
-        TabRow(selectedTabIndex = selectedTab) {
+        TabRow(
+            selectedTabIndex = selectedTab,
+            containerColor = tabContainerColor,
+            contentColor = MaterialTheme.colorScheme.onSurface
+        ) {
             Tab(
                 selected = selectedTab == 0,
                 onClick = { onCategoryChange(LineCategoryFilter.TRAMS) },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -370,6 +415,8 @@ private fun LinesBrowserView(
             Tab(
                 selected = selectedTab == 1,
                 onClick = { onCategoryChange(LineCategoryFilter.BUSES) },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -388,6 +435,8 @@ private fun LinesBrowserView(
             Tab(
                 selected = selectedTab == 2,
                 onClick = { onCategoryChange(LineCategoryFilter.RAIL) },
+                selectedContentColor = MaterialTheme.colorScheme.primary,
+                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 text = {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -431,7 +480,8 @@ private fun LinesBrowserView(
                             Text(
                                 text = s.scheduleNotLoadedTitle,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
                                 text = s.scheduleNotLoadedBody,
@@ -541,15 +591,25 @@ private fun RouteStopsView(
             return
         }
 
+        val isGlass = isLiquidGlassTheme
+        val dirTabContainer = if (isGlass) {
+            LocalLiquidGlassPalette.current.glassSurfaceSubtle
+        } else {
+            MaterialTheme.colorScheme.surface
+        }
         if (state.directions.size > 2) {
             ScrollableTabRow(
                 selectedTabIndex = state.selectedDirectionIdx.coerceIn(0, state.directions.lastIndex),
-                edgePadding = 12.dp
+                edgePadding = 12.dp,
+                containerColor = dirTabContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface
             ) {
                 state.directions.forEachIndexed { index, dir ->
                     Tab(
                         selected = state.selectedDirectionIdx == index,
                         onClick = { onSelectDirection(index) },
+                        selectedContentColor = MaterialTheme.colorScheme.primary,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         text = {
                             Text(
                                 text = "→ ${dir.headsign}",
@@ -561,11 +621,17 @@ private fun RouteStopsView(
                 }
             }
         } else if (state.directions.size > 1) {
-            TabRow(selectedTabIndex = state.selectedDirectionIdx.coerceIn(0, state.directions.lastIndex)) {
+            TabRow(
+                selectedTabIndex = state.selectedDirectionIdx.coerceIn(0, state.directions.lastIndex),
+                containerColor = dirTabContainer,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
                 state.directions.forEachIndexed { index, dir ->
                     Tab(
                         selected = state.selectedDirectionIdx == index,
                         onClick = { onSelectDirection(index) },
+                        selectedContentColor = MaterialTheme.colorScheme.primary,
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         text = {
                             Text(
                                 text = "→ ${dir.headsign}",
@@ -581,6 +647,7 @@ private fun RouteStopsView(
                 text = "${s.directionLabel}: → ${state.directions.first().headsign}",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
             )
         }
@@ -679,7 +746,8 @@ private fun RouteStopsView(
                                     Text(
                                         text = stop.stopName,
                                         style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                     if (stop.isOptionalDetour) {
                                         Surface(
@@ -777,7 +845,8 @@ private fun StopTimetableGrid(
                 Text(
                     text = s.departuresForStop(stop.stopName),
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "${s.zonePrefix} ${stop.zoneId}",
@@ -1180,10 +1249,17 @@ private fun ZtmAlertsBottomSheet(
         }
     }
 
+    val isGlass = isLiquidGlassTheme
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = adaptiveDialogContainerColor(),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        scrimColor = adaptiveModalScrimColor(),
+        shape = RoundedCornerShape(
+            topStart = if (isGlass) 28.dp else 24.dp,
+            topEnd = if (isGlass) 28.dp else 24.dp
+        )
     ) {
         Column(
             modifier = Modifier
@@ -1207,7 +1283,8 @@ private fun ZtmAlertsBottomSheet(
                     Text(
                         text = s.ztmAlertsTitle,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     if (alerts.isNotEmpty()) {
                         Text(
@@ -1307,10 +1384,13 @@ private fun ZtmAlertCard(
         segments.any { it is AlertTextSegment.Link && it.url.equals(targetUrl, ignoreCase = true) }
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.35f else 0.45f),
-        border = BorderStroke(0.75.dp, DelayAmber.copy(alpha = 0.4f)),
+    GlassSurface(
+        originalShape = RoundedCornerShape(14.dp),
+        glassShape = RoundedCornerShape(22.dp),
+        originalColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.35f else 0.45f),
+        originalBorder = BorderStroke(0.75.dp, DelayAmber.copy(alpha = 0.4f)),
+        variant = GlassSurfaceVariant.SUBTLE,
+        glassAccentColor = DelayAmber,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(

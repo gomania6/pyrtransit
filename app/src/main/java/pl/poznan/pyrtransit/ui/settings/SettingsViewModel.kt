@@ -13,6 +13,7 @@ import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.domain.model.AppLanguage
 import pl.poznan.pyrtransit.domain.model.AppSettings
+import pl.poznan.pyrtransit.domain.model.AppVisualStyle
 import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
@@ -154,6 +155,10 @@ class SettingsViewModel(
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { preferencesRepository.setThemeMode(mode) }
+    }
+
+    fun setVisualStyle(style: AppVisualStyle) {
+        viewModelScope.launch { preferencesRepository.setVisualStyle(style) }
     }
 
     fun setRoutePreference(pref: RoutePreference) {

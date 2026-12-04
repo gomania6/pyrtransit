@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.ui.localization
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import pl.poznan.pyrtransit.domain.model.AppLanguage
+import pl.poznan.pyrtransit.domain.model.AppVisualStyle
 import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
@@ -2580,3 +2581,75 @@ val AppStrings.scheduleTodayUncoveredWarning: String
         this === GermanStrings -> "Heute nicht abgedeckt — «Nach Updates suchen» antippen"
         else -> "Today is not covered — tap “Check for updates”"
     }
+
+val AppStrings.visualStyleSectionTitle: String
+    get() = when {
+        this === RussianStrings -> "Стиль оформления"
+        this === UkrainianStrings -> "Стиль оформлення"
+        this === PolishStrings -> "Styl interfejsu"
+        this === GermanStrings -> "Designstil"
+        else -> "Visual style"
+    }
+
+val AppStrings.visualStyleOriginalTitle: String
+    get() = when {
+        this === RussianStrings -> "Оригинальная"
+        this === UkrainianStrings -> "Оригінальна"
+        this === PolishStrings -> "Oryginalny"
+        this === GermanStrings -> "Original"
+        else -> "Original"
+    }
+
+val AppStrings.visualStyleOriginalBadge: String
+    get() = "AMOLED"
+
+val AppStrings.visualStyleOriginalDesc: String
+    get() = when {
+        this === RussianStrings -> "Контрастный AMOLED-дизайн"
+        this === UkrainianStrings -> "Контрастний AMOLED-дизайн"
+        this === PolishStrings -> "Kontrastowy styl AMOLED"
+        this === GermanStrings -> "Kontrastreiches AMOLED-Design"
+        else -> "High-contrast AMOLED design"
+    }
+
+val AppStrings.visualStyleLiquidGlassTitle: String
+    get() = when {
+        this === RussianStrings -> "Жидкое стекло"
+        this === UkrainianStrings -> "Рідке скло"
+        this === PolishStrings -> "Płynne szkło"
+        this === GermanStrings -> "Flüssigglas"
+        else -> "Liquid Glass"
+    }
+
+val AppStrings.visualStyleLiquidGlassBadge: String
+    get() = "Android 17"
+
+val AppStrings.visualStyleLiquidGlassDesc: String
+    get() = when {
+        this === RussianStrings -> "Полупрозрачное стекло, размытие и плавающая панель"
+        this === UkrainianStrings -> "Напівпрозоре скло, розмиття та плаваюча панель"
+        this === PolishStrings -> "Półprzezroczyste szkło, rozmycie i pływający pasek"
+        this === GermanStrings -> "Transparentes Glas, Unschärfe & schwebende Leiste"
+        else -> "Translucent glass, blur & floating capsule bar"
+    }
+
+val AppStrings.visualStyleBimbaBusTitle: String
+    get() = "Bimba & Bus"
+
+val AppStrings.visualStyleBimbaBusBadge: String
+    get() = "POZNAŃ"
+
+val AppStrings.visualStyleBimbaBusDesc: String
+    get() = when {
+        this === RussianStrings -> "Зелёно-жёлтая палитра в стиле транспорта Познани"
+        this === UkrainianStrings -> "Зелено-жовта палітра в стилі транспорту Познані"
+        this === PolishStrings -> "Zielono-żółta paleta inspirowana komunikacją Poznania"
+        this === GermanStrings -> "Grün-gelbe Farbpalette im Stil des Posener Nahverkehrs"
+        else -> "Green & yellow palette inspired by Poznań transit"
+    }
+
+fun AppStrings.visualStyleName(style: AppVisualStyle): String = when (style) {
+    AppVisualStyle.ORIGINAL -> visualStyleOriginalTitle
+    AppVisualStyle.LIQUID_GLASS -> "$visualStyleLiquidGlassTitle ($visualStyleLiquidGlassBadge)"
+    AppVisualStyle.BIMBA_BUS -> "$visualStyleBimbaBusTitle ($visualStyleBimbaBusBadge)"
+}

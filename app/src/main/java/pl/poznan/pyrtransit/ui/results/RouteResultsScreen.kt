@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -109,6 +110,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -127,8 +129,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 import pl.poznan.pyrtransit.R
+import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.GpsReadiness
+import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.DepartureStatus
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
@@ -141,13 +146,23 @@ import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
 import pl.poznan.pyrtransit.ui.components.AnimatedLiveSignal
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
+import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
+import pl.poznan.pyrtransit.ui.components.LiquidGlassAmbientMapBackdrop
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.NightBusWhite
 import pl.poznan.pyrtransit.ui.theme.OfflineGray
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenLight
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanOnYellow
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanYellow
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
+import pl.poznan.pyrtransit.ui.theme.isZtmPoznanTheme
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -205,14 +220,56 @@ fun RouteResultsScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            Column(modifier = Modifier.background(MaterialTheme.colorScheme.surface)) {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.surface
-                    ),
+    val isGlass = isLiquidGlassTheme
+    val isZtm = isZtmPoznanTheme
+    val isDarkMap = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val mapDownloader: MapDownloader = koinInject()
+    val ambientMapFile = remember(isGlass) {
+        if (isGlass) mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L } else null
+    }
+    val mapFocusCoords = remember(state.journeys) {
+        val firstTransit = state.journeys.firstOrNull()?.transitLegs?.firstOrNull()
+        val firstWalk = state.journeys.firstOrNull()?.legs?.firstOrNull() as? JourneyLeg.WalkLeg
+        when {
+            firstTransit != null -> firstTransit.boardingStop.latitude to firstTransit.boardingStop.longitude
+            firstWalk != null -> firstWalk.fromLat to firstWalk.fromLon
+            else -> AppConfig.POZNAN_CENTER_LAT to AppConfig.POZNAN_CENTER_LON
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        if (isGlass) {
+            LiquidGlassAmbientMapBackdrop(
+                localMapFile = ambientMapFile,
+                isDarkTheme = isDarkMap,
+                focusLat = mapFocusCoords.first,
+                focusLon = mapFocusCoords.second,
+                zoom = 13.0
+            )
+        }
+
+        Scaffold(
+            containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            topBar = {
+                GlassTopBarSurface(
+                    originalColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column {
+                        TopAppBar(
+                            colors = if (isGlass) {
+                                TopAppBarDefaults.topAppBarColors(
+                                    containerColor = Color.Transparent,
+                                    titleContentColor = MaterialTheme.colorScheme.onSurface,
+                                    navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
+                                    actionIconContentColor = MaterialTheme.colorScheme.onSurface
+                                )
+                            } else {
+                                TopAppBarDefaults.topAppBarColors(
+                                    containerColor = MaterialTheme.colorScheme.surface
+                                )
+                            },
                     navigationIcon = {
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = s.back)
@@ -331,6 +388,7 @@ fun RouteResultsScreen(
                                 fontSize = 14.5.sp,
                                 lineHeight = 18.sp,
                                 fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -350,18 +408,21 @@ fun RouteResultsScreen(
                                 fontSize = 14.5.sp,
                                 lineHeight = 18.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
-                        border = BorderStroke(
+                    GlassSurface(
+                        originalShape = CircleShape,
+                        glassShape = CircleShape,
+                        originalColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                        originalBorder = BorderStroke(
                             1.dp,
                             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-                        )
+                        ),
+                        variant = GlassSurfaceVariant.SUBTLE
                     ) {
                         IconButton(
                             onClick = { viewModel.swapOriginAndDestination() },
@@ -381,7 +442,9 @@ fun RouteResultsScreen(
                         }
                     }
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (!isGlass && !isZtm) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
                 AnimatedVisibility(
                     visible = realtimeStatus is RealtimeStatus.Offline && !offlineBannerDismissed,
                     enter = expandVertically(tween(220)) + fadeIn(tween(180)),
@@ -424,9 +487,10 @@ fun RouteResultsScreen(
                         }
                     }
                 }
+                    }
+                }
             }
-        }
-    ) { padding ->
+        ) { padding ->
         val contentState = when {
             state.isLoading -> 0
             state.error != null -> 1
@@ -497,6 +561,7 @@ fun RouteResultsScreen(
                                     text = s.gpsRequiredTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -710,16 +775,20 @@ fun RouteResultsScreen(
                             .fillMaxSize()
                             .nestedScroll(swipePaginationNestedScroll)
                     ) {
-                        PyrTransitWatermark(
-                            pulsing = false,
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 6.dp)
-                                .size(112.dp)
-                        )
+                        if (!isGlass) {
+                            PyrTransitWatermark(
+                                pulsing = false,
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 6.dp)
+                                    .size(112.dp)
+                            )
+                        }
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
@@ -898,6 +967,7 @@ fun RouteResultsScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -1008,14 +1078,15 @@ private fun MinimalJourneyCard(
         CheapestTicketChoice.EQUAL -> ticket.pekaCostPln
     }
 
-    Surface(
+    GlassSurface(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
             .alpha(if (isDeparted) 0.58f else 1f),
-        shape = RoundedCornerShape(15.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+        originalShape = RoundedCornerShape(15.dp),
+        glassShape = RoundedCornerShape(24.dp),
+        originalColor = MaterialTheme.colorScheme.surface,
+        originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Row(
             modifier = Modifier
@@ -1291,6 +1362,9 @@ private fun MinimalLineChip(
     showIcon: Boolean = true
 ) {
     val isNightLine = TransportMode.isNightLine(shortName)
+    val isGlass = isLiquidGlassTheme
+    val isZtm = isZtmPoznanTheme
+    val glassPalette = LocalLiquidGlassPalette.current
     val railAccent = Color(0xFFD32F2F)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -1307,23 +1381,32 @@ private fun MinimalLineChip(
                 tint = when {
                     isRail -> railAccent
                     isNightLine -> NightBusWhite
+                    isZtm && isTram -> MaterialTheme.colorScheme.primary
+                    isZtm && !isTram -> MaterialTheme.colorScheme.tertiary
                     else -> MaterialTheme.colorScheme.onSurface
                 },
                 modifier = Modifier.size(if (compact) 14.dp else 16.dp)
             )
         }
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(if (isGlass) 10.dp else 8.dp),
             color = when {
-                isRail -> railAccent.copy(alpha = 0.14f)
+                isRail -> railAccent.copy(alpha = if (isGlass) 0.22f else 0.14f)
                 isNightLine -> NightBusWhite
+                isZtm && isTram -> ZtmPoznanGreenLight
+                isZtm -> ZtmPoznanYellow
+                isGlass -> glassPalette.badgeFill
                 else -> Color.Transparent
             },
             border = BorderStroke(
                 width = 1.25.dp,
                 color = when {
                     isRail -> railAccent
+                    isNightLine && isZtm -> ZtmPoznanYellow
                     isNightLine -> NightBusWhite
+                    isZtm && isTram -> ZtmPoznanYellow
+                    isZtm -> ZtmPoznanGreenLight.copy(alpha = 0.65f)
+                    isGlass -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                     else -> MaterialTheme.colorScheme.outline
                 }
             )
@@ -1333,7 +1416,12 @@ private fun MinimalLineChip(
                 fontSize = if (compact) 14.sp else 15.sp,
                 lineHeight = if (compact) 17.sp else 18.sp,
                 fontWeight = FontWeight.Bold,
-                color = if (isNightLine) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
+                color = when {
+                    isNightLine -> NightBusOnWhite
+                    isZtm && isTram -> Color.White
+                    isZtm && !isRail -> ZtmPoznanOnYellow
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.padding(
