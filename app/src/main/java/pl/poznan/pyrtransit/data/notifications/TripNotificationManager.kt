@@ -30,8 +30,10 @@ object TripNotificationManager {
 
     const val NOTIFICATION_ID_ACTIVE_TRIP = 4201
     const val NOTIFICATION_ID_EXIT_ALERT = 4202
+    const val EXTRA_OPEN_LIVE_NAVIGATION = "pl.poznan.pyrtransit.extra.OPEN_LIVE_NAVIGATION"
 
     val DOUBLE_VIBRATION_PATTERN: LongArray = longArrayOf(0L, 300L, 150L, 300L)
+    val REROUTE_VIBRATION_PATTERN: LongArray = longArrayOf(0L, 180L, 100L, 180L, 100L, 260L)
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -73,12 +75,14 @@ object TripNotificationManager {
         progressPct: Int,
         finishActionLabel: String,
         stopIntent: PendingIntent,
-        settings: TripNotificationSettings
+        settings: TripNotificationSettings,
+        powerModeActionLabel: String? = null,
+        cyclePowerModeIntent: PendingIntent? = null
     ): Notification {
         ensureChannels(context)
         val openAppIntent = createOpenAppPendingIntent(context)
 
-        return NotificationCompat.Builder(context, CHANNEL_TRIP_ACTIVE)
+        val builder = NotificationCompat.Builder(context, CHANNEL_TRIP_ACTIVE)
             .setSmallIcon(R.drawable.ic_stat_pyrtransit)
             .setContentTitle(title)
             .setContentText(shortText)
@@ -92,12 +96,21 @@ object TripNotificationManager {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setLocalOnly(!settings.mirrorToSmartwatch)
             .setContentIntent(openAppIntent)
-            .addAction(
-                android.R.drawable.ic_menu_close_clear_cancel,
-                finishActionLabel,
-                stopIntent
+
+        if (!powerModeActionLabel.isNullOrBlank() && cyclePowerModeIntent != null) {
+            builder.addAction(
+                android.R.drawable.ic_menu_mylocation,
+                powerModeActionLabel,
+                cyclePowerModeIntent
             )
-            .build()
+        }
+
+        builder.addAction(
+            android.R.drawable.ic_menu_close_clear_cancel,
+            finishActionLabel,
+            stopIntent
+        )
+        return builder.build()
     }
 
     fun buildFallbackNotification(context: Context): Notification {
@@ -165,7 +178,15 @@ object TripNotificationManager {
         }
     }
 
+    fun triggerRerouteVibration(context: Context) {
+        triggerPatternVibration(context, REROUTE_VIBRATION_PATTERN)
+    }
+
     private fun triggerDoubleVibration(context: Context) {
+        triggerPatternVibration(context, DOUBLE_VIBRATION_PATTERN)
+    }
+
+    private fun triggerPatternVibration(context: Context, pattern: LongArray) {
         runCatching {
             val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
@@ -177,10 +198,10 @@ object TripNotificationManager {
 
             if (!vibrator.hasVibrator()) return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createWaveform(DOUBLE_VIBRATION_PATTERN, -1))
+                vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(DOUBLE_VIBRATION_PATTERN, -1)
+                vibrator.vibrate(pattern, -1)
             }
         }
     }
@@ -191,6 +212,7 @@ object TripNotificationManager {
             0,
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_LIVE_NAVIGATION, true)
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

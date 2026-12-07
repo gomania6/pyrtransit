@@ -166,6 +166,12 @@ import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
 import pl.poznan.pyrtransit.ui.components.adaptiveModalScrimColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.navActiveTripBannerTitle
+import pl.poznan.pyrtransit.ui.localization.navCountdownText
+import pl.poznan.pyrtransit.ui.localization.navHeadlineArrived
+import pl.poznan.pyrtransit.ui.localization.navHeadlineFinalWalk
+import pl.poznan.pyrtransit.ui.localization.navPhaseTitle
+import pl.poznan.pyrtransit.ui.localization.navResumeTripAction
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
@@ -187,9 +193,11 @@ fun HomeScreen(
     onOpenRouteResults: () -> Unit,
     onOpenSyncSettings: () -> Unit,
     onOpenSettings: () -> Unit,
+    onResumeLiveNavigation: () -> Unit = {},
     viewModel: HomeViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val activeNavState by viewModel.activeNavigationState.collectAsStateWithLifecycle()
     val quickDestinations by viewModel.quickDestinations.collectAsStateWithLifecycle()
     val customSavedPlaces by viewModel.customSavedPlaces.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteStopIds.collectAsStateWithLifecycle()
@@ -977,6 +985,79 @@ fun HomeScreen(
         }
         if (!isGlass && !isZtm) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+        }
+
+        // Плашка возврата в активную поездку «Еду» прямо под поиском
+        val activeJourney = activeNavState.journey
+        AnimatedVisibility(
+            visible = !isSearchMode && activeNavState.isActive && activeJourney != null,
+            enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
+        ) {
+            if (activeJourney != null) {
+                val activeLeg = activeJourney.transitLegs.getOrNull(activeNavState.currentTransitLegIndex)
+                val destName = activeJourney.transitLegs.lastOrNull()?.alightingStop?.stopName
+                    ?: s.navHeadlineFinalWalk
+                val countdown = s.navCountdownText(activeNavState.countdownMinutes)
+                Surface(
+                    onClick = onResumeLiveNavigation,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (activeLeg != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.primary)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = activeLeg.routeShortName,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${s.navActiveTripBannerTitle} • $destName",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${s.navPhaseTitle(activeNavState.phase)} • $countdown",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            onClick = onResumeLiveNavigation,
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = s.navResumeTripAction,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         // Основное содержимое ниже поиска:

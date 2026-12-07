@@ -3,6 +3,7 @@ package pl.poznan.pyrtransit.domain.routing
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
+import pl.poznan.pyrtransit.data.local.navigation.WalkShortcutRepository
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.domain.model.CatchabilityInfo
 import pl.poznan.pyrtransit.domain.model.CatchabilityStatus
@@ -28,7 +29,8 @@ import kotlin.math.roundToInt
  * и временное окно (ближайшие 5, ранее отъехавшие, позже).
  */
 class RaptorEngine(
-    private val pedestrianRouter: PedestrianRouter? = null
+    private val pedestrianRouter: PedestrianRouter? = null,
+    private val walkShortcutRepository: WalkShortcutRepository? = null
 ) {
 
     private val threadLocalScratch = ThreadLocal<RaptorScratch>()
@@ -1204,6 +1206,7 @@ class RaptorEngine(
 
         // 2. Рассчитываем РЕАЛЬНОЕ пешее время по графу pedestrian_graph.bin для ВСЕХ остановок в радиусе
         val penaltyFactor = RoutingConfig.STOP_ACCESS_GRAPH_PENALTY_FACTOR
+        val learnedWalks = walkShortcutRepository?.getCachedLearnedWalkTimes(lat, lon).orEmpty()
         val allAccesses = ArrayList<OriginAccess>(allInRadius.size)
         if (router != null) {
             val targets = allInRadius.map { (idx, _) -> data.stopLats[idx] to data.stopLons[idx] }
@@ -1217,7 +1220,9 @@ class RaptorEngine(
             for (i in allInRadius.indices) {
                 val (idx, _) = allInRadius[i]
                 val (distMeters, rawWalkSec) = multiWalks[i]
-                val walkSec = if (penaltyFactor == 1.0) rawWalkSec else (rawWalkSec * penaltyFactor).roundToInt().coerceAtLeast(1)
+                val graphWalkSec = if (penaltyFactor == 1.0) rawWalkSec else (rawWalkSec * penaltyFactor).roundToInt().coerceAtLeast(1)
+                val learnedSec = learnedWalks[data.stopIds[idx]]
+                val walkSec = if (learnedSec != null && learnedSec in 10 until graphWalkSec) learnedSec else graphWalkSec
                 allAccesses.add(
                     OriginAccess(
                         stopIdx = idx,
@@ -1229,7 +1234,9 @@ class RaptorEngine(
         } else {
             for ((idx, straightDist) in allInRadius) {
                 val rawWalkSec = GeoUtils.walkingTimeSeconds(straightDist, walkSpeed)
-                val walkSec = if (penaltyFactor == 1.0) rawWalkSec else (rawWalkSec * penaltyFactor).roundToInt().coerceAtLeast(1)
+                val graphWalkSec = if (penaltyFactor == 1.0) rawWalkSec else (rawWalkSec * penaltyFactor).roundToInt().coerceAtLeast(1)
+                val learnedSec = learnedWalks[data.stopIds[idx]]
+                val walkSec = if (learnedSec != null && learnedSec in 10 until graphWalkSec) learnedSec else graphWalkSec
                 allAccesses.add(
                     OriginAccess(
                         stopIdx = idx,

@@ -40,6 +40,8 @@ import pl.poznan.pyrtransit.domain.model.RouteEndpoint
 import pl.poznan.pyrtransit.domain.model.RouteSearchRequest
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.model.TimeQueryMode
+import pl.poznan.pyrtransit.domain.navigation.NavigationState
+import pl.poznan.pyrtransit.domain.navigation.TripNavigationStateMachine
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.RaptorEngine
 import pl.poznan.pyrtransit.domain.routing.RecentPlaceRanker
@@ -95,8 +97,11 @@ class HomeViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val addressSearchProvider: AddressSearchProvider,
     private val reverseGeocoder: ReverseGeocoder,
-    private val mapDownloader: MapDownloader
+    private val mapDownloader: MapDownloader,
+    tripNavigationStateMachine: TripNavigationStateMachine = TripNavigationStateMachine()
 ) : ViewModel() {
+
+    val activeNavigationState: StateFlow<NavigationState> = tripNavigationStateMachine.state
 
     fun getLocalMapFile(): File? =
         mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }

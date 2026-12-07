@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Bundle
@@ -73,6 +74,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -85,6 +87,7 @@ import pl.poznan.pyrtransit.data.location.LocationProvider
 import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
+import pl.poznan.pyrtransit.data.notifications.TripNotificationManager
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.ThemeMode
@@ -100,6 +103,7 @@ import pl.poznan.pyrtransit.ui.home.HomeScreen
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.stringsFor
 import pl.poznan.pyrtransit.ui.map.LiveMapScreen
+import pl.poznan.pyrtransit.ui.navigation.LiveNavigationScreen
 import pl.poznan.pyrtransit.ui.onboarding.OnboardingScreen
 import pl.poznan.pyrtransit.ui.results.RouteResultsScreen
 import pl.poznan.pyrtransit.ui.settings.SettingsScreen
@@ -124,9 +128,22 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var realtimeIntervalMs: Long = AppConfig.GTFS_RT_POLL_INTERVAL_MS
 
+    private val openLiveNavigationNonce = MutableStateFlow(0L)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(TripNotificationManager.EXTRA_OPEN_LIVE_NAVIGATION, false)) {
+            openLiveNavigationNonce.value += 1L
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (intent?.getBooleanExtra(TripNotificationManager.EXTRA_OPEN_LIVE_NAVIGATION, false) == true) {
+            openLiveNavigationNonce.value += 1L
+        }
 
         lifecycleScope.launch {
             preferencesRepository.appSettings.collect { settings ->
@@ -247,8 +264,11 @@ class MainActivity : ComponentActivity() {
                         val initialDestination = remember {
                             if (onboardingDone == true) Routes.HOME else Routes.ONBOARDING
                         }
+                        val openNavNonce by openLiveNavigationNonce.collectAsStateWithLifecycle()
                         OffDojadeNavGraph(
-                            startDestination = initialDestination
+                            startDestination = initialDestination,
+                            openLiveNavigationNonce = openNavNonce,
+                            onConsumedOpenLiveNavigation = { openLiveNavigationNonce.value = 0L }
                         )
                     } else {
                         Box(
@@ -376,17 +396,31 @@ private object Routes {
     const val LIVE_MAP = "live_map"
     const val RESULTS = "results"
     const val DETAILS = "details"
+    const val LIVE_NAVIGATION = "live_navigation"
     const val SETTINGS_TAB = "settings_tab"
     const val SETTINGS_PUSH = "settings_push"
     const val TIMETABLES = "timetables"
 }
 
 @Composable
-private fun OffDojadeNavGraph(startDestination: String) {
+private fun OffDojadeNavGraph(
+    startDestination: String,
+    openLiveNavigationNonce: Long = 0L,
+    onConsumedOpenLiveNavigation: () -> Unit = {}
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val s = LocalStrings.current
+
+    LaunchedEffect(openLiveNavigationNonce) {
+        if (openLiveNavigationNonce > 0L) {
+            onConsumedOpenLiveNavigation()
+            navController.navigate(Routes.LIVE_NAVIGATION) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     val tabRoutes = setOf(Routes.HOME, Routes.LIVE_MAP, Routes.TIMETABLES, Routes.SETTINGS_TAB)
     val showBottomBar = currentRoute in tabRoutes
@@ -631,6 +665,11 @@ private fun OffDojadeNavHost(
                         },
                         onOpenSettings = {
                             navController.navigate(Routes.SETTINGS_PUSH)
+                        },
+                        onResumeLiveNavigation = {
+                            navController.navigate(Routes.LIVE_NAVIGATION) {
+                                launchSingleTop = true
+                            }
                         }
                     )
                 }
@@ -649,6 +688,13 @@ private fun OffDojadeNavHost(
 
                 composable(Routes.DETAILS) {
                     RouteDetailsScreen(
+                        onBack = { navController.popBackStack() },
+                        onStartLiveNavigation = { navController.navigate(Routes.LIVE_NAVIGATION) }
+                    )
+                }
+
+                composable(Routes.LIVE_NAVIGATION) {
+                    LiveNavigationScreen(
                         onBack = { navController.popBackStack() }
                     )
                 }

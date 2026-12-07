@@ -113,6 +113,7 @@ import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.WalkingPace
+import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
 import pl.poznan.pyrtransit.domain.routing.ScheduleSlotKind
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
@@ -120,6 +121,9 @@ import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.navPowerModeSettingsDesc
+import pl.poznan.pyrtransit.ui.localization.navPowerModeSettingsTitle
+import pl.poznan.pyrtransit.ui.localization.navPowerModeShort
 import pl.poznan.pyrtransit.ui.localization.scheduleCurrentSlotLabel
 import pl.poznan.pyrtransit.ui.localization.schedulePrevSlotLabel
 import pl.poznan.pyrtransit.ui.localization.scheduleSlotActiveTodayBadge
@@ -1454,6 +1458,42 @@ private fun MapAndLocationSubpage(
                             Icon(Icons.Default.GpsFixed, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                     )
+
+                    HorizontalDivider()
+
+                    // Профиль энергопотребления режима «Еду» (Виртуальный пассажир)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = s.navPowerModeSettingsTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = s.navPowerModeSettingsDesc(settings.powerTrackingMode),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = settings.powerTrackingMode == PowerTrackingMode.ECO,
+                                onClick = { viewModel.setPowerTrackingMode(PowerTrackingMode.ECO) },
+                                label = { Text(s.navPowerModeShort(PowerTrackingMode.ECO)) }
+                            )
+                            FilterChip(
+                                selected = settings.powerTrackingMode == PowerTrackingMode.BALANCED,
+                                onClick = { viewModel.setPowerTrackingMode(PowerTrackingMode.BALANCED) },
+                                label = { Text(s.navPowerModeShort(PowerTrackingMode.BALANCED)) }
+                            )
+                            FilterChip(
+                                selected = settings.powerTrackingMode == PowerTrackingMode.PRECISE,
+                                onClick = { viewModel.setPowerTrackingMode(PowerTrackingMode.PRECISE) },
+                                label = { Text(s.navPowerModeShort(PowerTrackingMode.PRECISE)) }
+                            )
+                        }
+                    }
 
                     HorizontalDivider()
 

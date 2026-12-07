@@ -1,6 +1,7 @@
 package pl.poznan.pyrtransit.domain.model
 
 import pl.poznan.pyrtransit.config.RoutingConfig
+import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
 import java.util.Locale
 
 enum class AppLanguage(val code: String, val nativeName: String) {
@@ -210,5 +211,7 @@ data class AppSettings(
     val autoUpdateSchedule: Boolean = true,
     val showMapLandmarks: Boolean = true,
     val mapMaxFps: Int = 60,
-    val highAccuracyGps: Boolean = true
+    val highAccuracyGps: Boolean = true,
+    val powerTrackingMode: PowerTrackingMode = PowerTrackingMode.BALANCED,
+    val batteryOptimizationPromptShown: Boolean = false
 )

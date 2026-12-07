@@ -9,6 +9,8 @@ import pl.poznan.pyrtransit.data.gtfs.PrebuiltDbDownloader
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.local.UiMetaDatabase
+import pl.poznan.pyrtransit.data.local.navigation.UserNavigationDatabase
+import pl.poznan.pyrtransit.data.local.navigation.WalkShortcutRepository
 import pl.poznan.pyrtransit.data.location.AddressSearchProvider
 import pl.poznan.pyrtransit.data.location.LocationProvider
 import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
@@ -19,11 +21,14 @@ import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.GtfsRtClient
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
+import pl.poznan.pyrtransit.domain.navigation.LiveRerouteEngine
+import pl.poznan.pyrtransit.domain.navigation.TripNavigationStateMachine
 import pl.poznan.pyrtransit.domain.routing.RaptorEngine
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.ui.details.RouteDetailsViewModel
 import pl.poznan.pyrtransit.ui.home.HomeViewModel
 import pl.poznan.pyrtransit.ui.map.LiveMapViewModel
+import pl.poznan.pyrtransit.ui.navigation.LiveNavigationViewModel
 import pl.poznan.pyrtransit.ui.onboarding.OnboardingViewModel
 import pl.poznan.pyrtransit.ui.results.RouteResultsViewModel
 import pl.poznan.pyrtransit.ui.settings.FavoriteTransfersViewModel
@@ -63,7 +68,11 @@ val appModule = module {
     single { GtfsRtClient(get()) }
     single { RealtimeRepository(get<GtfsRtClient>()) }
     single { ZtmAlertsRepository(androidContext(), get(), get()) }
-    single { RaptorEngine(get()) }
+    single { UserNavigationDatabase.create(androidContext()) }
+    single { WalkShortcutRepository(get<UserNavigationDatabase>().walkShortcutDao()) }
+    single { RaptorEngine(get(), get()) }
+    single { TripNavigationStateMachine() }
+    single { LiveRerouteEngine(get()) }
     single {
         TransitGraphRepository(
             databaseHolder = get<DatabaseHolder>(),
@@ -73,9 +82,10 @@ val appModule = module {
     }
 
     viewModel { OnboardingViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
+    viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { RouteResultsViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { RouteDetailsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { LiveNavigationViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get()) }
     viewModel { FavoriteTransfersViewModel(get(), get(), get(), get(), get()) }
     viewModel { TimetablesViewModel(get(), get(), get(), get(), get(), get()) }

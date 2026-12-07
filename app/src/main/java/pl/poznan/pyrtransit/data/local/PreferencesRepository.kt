@@ -26,6 +26,7 @@ import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.TripNotificationSettings
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.model.WalkingPace
+import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
 import java.time.LocalTime
 import java.time.ZoneId
 
@@ -189,6 +190,8 @@ class PreferencesRepository(private val context: Context) {
         val SHOW_MAP_LANDMARKS = booleanPreferencesKey("show_map_landmarks")
         val MAP_MAX_FPS = intPreferencesKey("map_max_fps")
         val HIGH_ACCURACY_GPS = booleanPreferencesKey("high_accuracy_gps")
+        val POWER_TRACKING_MODE = stringPreferencesKey("power_tracking_mode")
+        val BATTERY_OPT_PROMPT_SHOWN = booleanPreferencesKey("battery_opt_prompt_shown")
 
         // Trip Notification Settings
         val TRIP_EXIT_ALERTS_ENABLED = booleanPreferencesKey("trip_exit_alerts_enabled")
@@ -535,7 +538,9 @@ class PreferencesRepository(private val context: Context) {
             autoUpdateSchedule = prefs[Keys.AUTO_UPDATE_SCHEDULE] ?: true,
             showMapLandmarks = prefs[Keys.SHOW_MAP_LANDMARKS] ?: true,
             mapMaxFps = if ((prefs[Keys.MAP_MAX_FPS] ?: 60) <= 30) 30 else 60,
-            highAccuracyGps = prefs[Keys.HIGH_ACCURACY_GPS] ?: true
+            highAccuracyGps = prefs[Keys.HIGH_ACCURACY_GPS] ?: true,
+            powerTrackingMode = PowerTrackingMode.fromKey(prefs[Keys.POWER_TRACKING_MODE]),
+            batteryOptimizationPromptShown = prefs[Keys.BATTERY_OPT_PROMPT_SHOWN] ?: false
         )
     }
 
@@ -705,6 +710,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setHighAccuracyGps(enabled: Boolean) {
         context.dataStore.edit { it[Keys.HIGH_ACCURACY_GPS] = enabled }
+    }
+
+    suspend fun setPowerTrackingMode(mode: PowerTrackingMode) {
+        context.dataStore.edit { it[Keys.POWER_TRACKING_MODE] = mode.key }
+    }
+
+    suspend fun markBatteryOptimizationPromptShown() {
+        context.dataStore.edit { it[Keys.BATTERY_OPT_PROMPT_SHOWN] = true }
     }
 
     suspend fun setTripExitAlertsEnabled(enabled: Boolean) {

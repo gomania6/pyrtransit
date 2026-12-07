@@ -18,6 +18,7 @@ import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.WalkingPace
+import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
 import pl.poznan.pyrtransit.domain.routing.ScheduleSlotKind
 import pl.poznan.pyrtransit.domain.routing.ScheduleSlotStatus
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
@@ -155,6 +156,10 @@ class SettingsViewModel(
 
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { preferencesRepository.setThemeMode(mode) }
+    }
+
+    fun setPowerTrackingMode(mode: PowerTrackingMode) {
+        viewModelScope.launch { preferencesRepository.setPowerTrackingMode(mode) }
     }
 
     fun setVisualStyle(style: AppVisualStyle) {

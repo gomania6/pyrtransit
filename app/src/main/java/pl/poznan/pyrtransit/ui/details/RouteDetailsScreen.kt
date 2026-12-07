@@ -171,6 +171,7 @@ import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.components.drawTransitVectorIconOnCanvas
 import pl.poznan.pyrtransit.ui.components.transitVehicleVectorIcon
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.navGoButton
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
@@ -369,6 +370,7 @@ private fun buildTimelineItems(
 @Composable
 fun RouteDetailsScreen(
     onBack: () -> Unit,
+    onStartLiveNavigation: () -> Unit = {},
     viewModel: RouteDetailsViewModel = koinViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -466,33 +468,44 @@ fun RouteDetailsScreen(
                     actions = {
                         if (journey != null) {
                             val isTrackingThis = trackedJourneyId == journey.id
-                            IconButton(
-                                onClick = {
-                                    if (isTrackingThis) {
-                                        TripTrackingService.stop(context)
-                                    } else if (
-                                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        !OffDojadeNotifications.canPostNotifications(context)
-                                    ) {
-                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    } else {
-                                        TripTrackingService.start(context)
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isTrackingThis) LiveGreen else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .padding(end = 4.dp)
+                                    .clickable {
+                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !OffDojadeNotifications.canPostNotifications(context)
+                                        ) {
+                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            TripTrackingService.start(context)
+                                        }
+                                        onStartLiveNavigation()
                                     }
-                                }
                             ) {
-                                Icon(
-                                    imageVector = if (isTrackingThis) {
-                                        Icons.Default.NotificationsActive
-                                    } else {
-                                        Icons.Default.NotificationsNone
-                                    },
-                                    contentDescription = s.mapAndDetailsTitle,
-                                    tint = if (isTrackingThis) {
-                                        LiveGreen
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isTrackingThis) {
+                                            Icons.Default.NotificationsActive
+                                        } else {
+                                            Icons.Default.NotificationsNone
+                                        },
+                                        contentDescription = s.navGoButton,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = s.navGoButton,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White
+                                    )
+                                }
                             }
                             IconButton(onClick = { isPanelExpanded = !isPanelExpanded }) {
                                 Icon(
