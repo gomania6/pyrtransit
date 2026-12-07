@@ -32,26 +32,12 @@ class VirtualRiderTracker {
     private var cachedShapePoints: List<Pair<Double, Double>> = emptyList()
     private var cachedCumDist: DoubleArray = DoubleArray(0)
 
-    private var lastVehicleId: String? = null
-    private var lastVehicleLat: Double = Double.NaN
-    private var lastVehicleLon: Double = Double.NaN
-    private var lastVehicleFeedTimestampSec: Long? = null
-    private var lastVehicleObservedAtMs: Long = 0L
-    private var anchorShapeS: Double = 0.0
-    private var smoothedSpeedMps: Double = DEFAULT_TRANSIT_SPEED_MPS
     private var lastKnownDelaySec: Int = 0
 
     fun reset() {
         cachedShapeKey = 0
         cachedShapePoints = emptyList()
         cachedCumDist = DoubleArray(0)
-        lastVehicleId = null
-        lastVehicleLat = Double.NaN
-        lastVehicleLon = Double.NaN
-        lastVehicleFeedTimestampSec = null
-        lastVehicleObservedAtMs = 0L
-        anchorShapeS = 0.0
-        smoothedSpeedMps = DEFAULT_TRANSIT_SPEED_MPS
         lastKnownDelaySec = 0
     }
 
@@ -79,56 +65,27 @@ class VirtualRiderTracker {
 
         val isVehicleFresh = isNetworkAvailable && vehicle != null && isVehicleDataFresh(vehicle, nowMillis)
 
-        if (isVehicleFresh) {
+        if (isVehicleFresh && vehicle != null) {
             val projected = projectOntoPolyline(polyline, cumDist, vehicle.latitude, vehicle.longitude)
-            val isNewFeedPacket = vehicle.vehicleId != lastVehicleId ||
-                vehicle.timestampEpochSec != lastVehicleFeedTimestampSec ||
-                abs(vehicle.latitude - lastVehicleLat) > 1e-6 ||
-                abs(vehicle.longitude - lastVehicleLon) > 1e-6
-
-            if (isNewFeedPacket) {
-                val prevObservedMs = lastVehicleObservedAtMs
-                val prevS = anchorShapeS
-                val dtSec = if (prevObservedMs > 0L && vehicle.vehicleId == lastVehicleId) {
-                    ((nowMillis - prevObservedMs) / 1_000.0).coerceAtLeast(0.5)
-                } else {
-                    0.0
-                }
-                val measuredSpeed = when {
-                    vehicle.speedMps != null && vehicle.speedMps >= 0f -> vehicle.speedMps.toDouble()
-                    dtSec >= 1.0 && projected.sMeters >= prevS -> (projected.sMeters - prevS) / dtSec
-                    else -> smoothedSpeedMps
-                }.coerceIn(0.0, MAX_TRANSIT_SPEED_MPS)
-
-                smoothedSpeedMps = if (prevObservedMs > 0L && vehicle.vehicleId == lastVehicleId) {
-                    smoothedSpeedMps * 0.4 + measuredSpeed * 0.6
-                } else {
-                    measuredSpeed.coerceAtLeast(DEFAULT_TRANSIT_SPEED_MPS * 0.5)
-                }
-
-                lastVehicleId = vehicle.vehicleId
-                lastVehicleLat = vehicle.latitude
-                lastVehicleLon = vehicle.longitude
-                lastVehicleFeedTimestampSec = vehicle.timestampEpochSec
-                lastVehicleObservedAtMs = nowMillis
-                anchorShapeS = projected.sMeters
+            val snapToShape = projected.distMeters <= MAX_SHAPE_SNAP_METERS && polyline.size >= 2
+            val posLat = if (snapToShape) projected.lat else vehicle.latitude
+            val posLon = if (snapToShape) projected.lon else vehicle.longitude
+            val (_, _, tangentBearing) = if (snapToShape) {
+                interpolatePointAndBearing(polyline, cumDist, projected.sMeters)
+            } else {
+                Triple(posLat, posLon, null)
             }
-
-            // Плавная интерполяция вперёд вдоль полилинии между обновлениями фида (ограничена 20 сек)
-            val elapsedSec = ((nowMillis - lastVehicleObservedAtMs) / 1_000.0).coerceIn(0.0, MAX_INTERPOLATION_WINDOW_SEC)
-            val interpolatedS = (anchorShapeS + smoothedSpeedMps * elapsedSec).coerceIn(0.0, totalLen)
-            val (lat, lon, tangentBearing) = interpolatePointAndBearing(polyline, cumDist, interpolatedS)
             val alightDist = GeoUtils.haversineMeters(
-                lat, lon,
+                posLat, posLon,
                 leg.alightingStop.latitude, leg.alightingStop.longitude
             )
 
             return VirtualRiderEstimate(
-                position = GeoPoint(lat, lon),
+                position = GeoPoint(posLat, posLon),
                 bearingDeg = tangentBearing ?: vehicle.bearing,
                 source = PositionSource.VEHICLE_TRACKER,
                 isScheduleFallback = false,
-                distanceAlongShapeMeters = interpolatedS,
+                distanceAlongShapeMeters = projected.sMeters,
                 distanceToAlightMeters = alightDist
             )
         }
@@ -253,9 +210,7 @@ class VirtualRiderTracker {
         const val AUTO_BOARDING_MAX_SHAPE_DIST_METERS: Double = 90.0
         const val AUTO_BOARDING_MAX_BEARING_DIFF_DEG: Double = 45.0
 
-        private const val DEFAULT_TRANSIT_SPEED_MPS: Double = 7.0
-        private const val MAX_TRANSIT_SPEED_MPS: Double = 25.0
-        private const val MAX_INTERPOLATION_WINDOW_SEC: Double = 20.0
+        private const val MAX_SHAPE_SNAP_METERS: Double = 45.0
         const val STALE_VEHICLE_FEED_MS: Long = 50_000L
 
         /**

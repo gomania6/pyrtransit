@@ -297,14 +297,14 @@ class LiveNavigationAndVirtualRiderTest {
     }
 
     @Test
-    fun `virtual rider interpolates smoothly along shape and falls back to schedule when offline`() {
+    fun `virtual rider tracks exact vehicle feed without artificial stepping and falls back to schedule when offline`() {
         val tracker = VirtualRiderTracker()
         val journey = sampleJourneyWithTransfer()
         val leg = journey.transitLegs.first()
         val shape = listOf(52.4080 to 16.9120, 52.4120 to 16.9120, 52.4250 to 16.9120)
 
         val t0 = 1_700_000_000_000L
-        val vehicle = LiveVehicle(
+        val vehicle0 = LiveVehicle(
             vehicleId = "V100",
             label = "12",
             tripId = "T1",
@@ -316,17 +316,24 @@ class LiveNavigationAndVirtualRiderTest {
             speedMps = 10.0f
         )
 
-        val est0 = tracker.estimatePosition(leg, shape, vehicle, t0, 36_020, 0, isNetworkAvailable = true)
+        val est0 = tracker.estimatePosition(leg, shape, vehicle0, t0, 36_020, 0, isNetworkAvailable = true)
         assertEquals(PositionSource.VEHICLE_TRACKER, est0.source)
         assertFalse(est0.isScheduleFallback)
+        assertEquals(52.4085, est0.position.latitude, 1e-5)
 
-        // 5 seconds later with same vehicle packet -> should interpolate smoothly forward (~50 m north)
-        val est5 = tracker.estimatePosition(leg, shape, vehicle, t0 + 5_000L, 36_025, 0, isNetworkAvailable = true)
+        // 5 seconds later with the SAME vehicle packet -> stays at exact reported vehicle coordinates (no small-step extrapolation)
+        val est5 = tracker.estimatePosition(leg, shape, vehicle0, t0 + 5_000L, 36_025, 0, isNetworkAvailable = true)
         assertEquals(PositionSource.VEHICLE_TRACKER, est5.source)
-        assertTrue(est5.position.latitude > est0.position.latitude)
+        assertEquals(est0.position.latitude, est5.position.latitude, 1e-6)
+        assertEquals(est0.position.longitude, est5.position.longitude, 1e-6)
+
+        // New vehicle packet arrives -> updates directly to new coordinates
+        val vehicle1 = vehicle0.copy(latitude = 52.4105, timestampEpochSec = (t0 + 10_000L) / 1_000L)
+        val est10 = tracker.estimatePosition(leg, shape, vehicle1, t0 + 10_000L, 36_030, 0, isNetworkAvailable = true)
+        assertEquals(52.4105, est10.position.latitude, 1e-5)
 
         // Network lost -> Dead-man switch activates schedule fallback
-        val estOffline = tracker.estimatePosition(leg, shape, vehicle, t0 + 10_000L, 36_180, 60, isNetworkAvailable = false)
+        val estOffline = tracker.estimatePosition(leg, shape, vehicle1, t0 + 15_000L, 36_180, 60, isNetworkAvailable = false)
         assertEquals(PositionSource.SCHEDULE_FALLBACK, estOffline.source)
         assertTrue(estOffline.isScheduleFallback)
     }

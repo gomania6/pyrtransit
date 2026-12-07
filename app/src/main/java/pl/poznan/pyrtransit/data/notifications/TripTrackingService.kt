@@ -422,7 +422,7 @@ class TripTrackingService : Service() {
                 Priority.PRIORITY_HIGH_ACCURACY,
                 HIGH_ACCURACY_GPS_INTERVAL_MS
             )
-                .setMinUpdateIntervalMillis(2_000L)
+                .setMinUpdateIntervalMillis(500L)
                 .setWaitForAccurateLocation(false)
                 .build()
 
@@ -430,7 +430,7 @@ class TripTrackingService : Service() {
                 Priority.PRIORITY_BALANCED_POWER_ACCURACY,
                 BALANCED_GPS_INTERVAL_MS
             )
-                .setMinUpdateIntervalMillis(6_000L)
+                .setMinUpdateIntervalMillis(1_500L)
                 .setWaitForAccurateLocation(false)
                 .build()
 
@@ -605,10 +605,10 @@ class TripTrackingService : Service() {
         private const val ACTION_STOP = "pl.poznan.pyrtransit.action.STOP_TRACKING"
         private const val ACTION_CYCLE_POWER_MODE = "pl.poznan.pyrtransit.action.CYCLE_POWER_MODE"
 
-        private const val HIGH_ACCURACY_GPS_INTERVAL_MS = 3_000L
-        private const val BALANCED_GPS_INTERVAL_MS = 10_000L
+        private const val HIGH_ACCURACY_GPS_INTERVAL_MS = 1_000L
+        private const val BALANCED_GPS_INTERVAL_MS = 3_000L
         private const val MAX_DEVICE_LOC_AGE_MS = 90_000L
-        private const val FOREGROUND_TICK_MS = 1_500L
+        private const val FOREGROUND_TICK_MS = 1_000L
         private const val BACKGROUND_ACTIVE_GPS_TICK_MS = 5_000L
         private const val BACKGROUND_VIRTUAL_RIDER_TICK_MS = 8_000L
         private const val BACKGROUND_RT_POLL_INTERVAL_MS = 25_000L

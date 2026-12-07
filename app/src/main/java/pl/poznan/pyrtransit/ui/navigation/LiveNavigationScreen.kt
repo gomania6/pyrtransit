@@ -1242,6 +1242,7 @@ private fun LiveNavigationMapView(
     var appliedStyleKey by remember { mutableStateOf<String?>(null) }
     var initializedCamera by remember { mutableStateOf(false) }
     var listenerAttached by remember { mutableStateOf(false) }
+    var lastAnimatedLatLng by remember { mutableStateOf<LatLng?>(null) }
 
     val latestNavState by rememberUpdatedState(navState)
     val latestMapData by rememberUpdatedState(mapData)
@@ -1321,11 +1322,20 @@ private fun LiveNavigationMapView(
 
                 val pos = curNav.estimatedPosition
                 if (curFollow && pos != null) {
-                    val cam = CameraPosition.Builder()
-                        .target(LatLng(pos.latitude, pos.longitude))
-                        .zoom(15.5)
-                        .build()
-                    map.animateCamera(CameraUpdateFactory.newCameraPosition(cam), 700)
+                    val last = lastAnimatedLatLng
+                    val moved = last == null ||
+                        kotlin.math.abs(last.latitude - pos.latitude) > 1e-6 ||
+                        kotlin.math.abs(last.longitude - pos.longitude) > 1e-6
+                    if (moved) {
+                        val targetLatLng = LatLng(pos.latitude, pos.longitude)
+                        lastAnimatedLatLng = targetLatLng
+                        val animMs = if (curNav.positionSource == PositionSource.DEVICE_GPS) 300 else 450
+                        val cam = CameraPosition.Builder()
+                            .target(targetLatLng)
+                            .zoom(15.5)
+                            .build()
+                        map.animateCamera(CameraUpdateFactory.newCameraPosition(cam), animMs)
+                    }
                 }
             }
         }
@@ -1379,9 +1389,10 @@ private fun updateNavigationSources(
     (style.getSource(SRC_NAV_SHORTCUT_RAY) as? GeoJsonSource)
         ?.setGeoJson(FeatureCollection.fromFeatures(rayFeatures))
 
-    // 4. Позиция пользователя / «Виртуального пассажира»
+    // 4. Позиция пользователя (синяя точка только при активном опросе GPS телефона;
+    //    внутри транспорта по трекеру борта/расписанию показывается только значок транспорта)
     val pos = navState.estimatedPosition
-    val riderFeatures = if (pos != null) {
+    val riderFeatures = if (pos != null && navState.positionSource == PositionSource.DEVICE_GPS) {
         listOf(Feature.fromGeometry(Point.fromLngLat(pos.longitude, pos.latitude)))
     } else {
         emptyList()
@@ -1390,25 +1401,37 @@ private fun updateNavigationSources(
         ?.setGeoJson(FeatureCollection.fromFeatures(riderFeatures))
 
     // 5. Живые маркеры транспорта (автобус / трамвай / поезд), чтобы видеть приближающийся борт до посадки
+    //    и сам транспорт во время поездки
     val journey = navState.journey
     val vehicleFeatures = ArrayList<Feature>()
-    if (journey != null && !journey.isFutureDay && liveVehicles.isNotEmpty()) {
+    if (journey != null && !journey.isFutureDay) {
         val usedVehicleIds = HashSet<String>()
         for (idx in navState.currentTransitLegIndex until journey.transitLegs.size) {
             val leg = journey.transitLegs[idx]
-            val matched = DepartureStatusResolver.findVehicleForRouteMap(
-                leg = leg,
-                vehicles = liveVehicles,
-                excludeVehicleIds = usedVehicleIds
-            ) ?: DepartureStatusResolver.findVehicleForLeg(leg, liveVehicles)
-                ?.takeIf { it.vehicleId !in usedVehicleIds }
-                ?: liveVehicles.firstOrNull { v ->
-                    v.vehicleId !in usedVehicleIds &&
-                        leg.tripId.contains('_') &&
-                        v.tripId?.substringAfter('_', "") == leg.tripId.substringAfter('_', "")
+            val matched = if (liveVehicles.isNotEmpty()) {
+                DepartureStatusResolver.findVehicleForRouteMap(
+                    leg = leg,
+                    vehicles = liveVehicles,
+                    excludeVehicleIds = usedVehicleIds
+                ) ?: DepartureStatusResolver.findVehicleForLeg(leg, liveVehicles)
+                    ?.takeIf { it.vehicleId !in usedVehicleIds }
+                    ?: liveVehicles.firstOrNull { v ->
+                        v.vehicleId !in usedVehicleIds &&
+                            leg.tripId.contains('_') &&
+                            v.tripId?.substringAfter('_', "") == leg.tripId.substringAfter('_', "")
+                    }
+            } else {
+                null
+            }
+
+            val isCurrentOnBoardLeg = idx == navState.currentTransitLegIndex &&
+                navState.phase == TripPhase.ON_BOARD &&
+                pos != null
+
+            if (matched != null || (isCurrentOnBoardLeg && navState.isScheduleFallback)) {
+                if (matched != null) {
+                    usedVehicleIds.add(matched.vehicleId)
                 }
-            if (matched != null) {
-                usedVehicleIds.add(matched.vehicleId)
                 val colorHex = RouteLegColors.hexForLeg(
                     transitLegIndex = idx,
                     shortName = leg.routeShortName,
@@ -1429,11 +1452,15 @@ private fun updateNavigationSources(
                         )
                     )
                 }
-                val isRidingThisLeg = idx == navState.currentTransitLegIndex &&
-                    navState.phase == TripPhase.ON_BOARD &&
-                    pos != null
-                val lat = if (isRidingThisLeg) pos!!.latitude else matched.latitude
-                val lon = if (isRidingThisLeg) pos!!.longitude else matched.longitude
+                val lat: Double
+                val lon: Double
+                if (isCurrentOnBoardLeg && (matched == null || navState.positionSource == PositionSource.DEVICE_GPS)) {
+                    lat = pos!!.latitude
+                    lon = pos.longitude
+                } else {
+                    lat = matched!!.latitude
+                    lon = matched.longitude
+                }
                 vehicleFeatures.add(
                     Feature.fromGeometry(Point.fromLngLat(lon, lat)).apply {
                         addStringProperty("icon", iconId)
