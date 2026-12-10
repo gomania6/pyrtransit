@@ -62,6 +62,7 @@ import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.Vibration
 import androidx.compose.material.icons.filled.Watch
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -128,6 +129,9 @@ import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.autoUpdateWifiOnlyDesc
+import pl.poznan.pyrtransit.ui.localization.autoUpdateWifiOnlyTitle
+import pl.poznan.pyrtransit.ui.localization.mobileDataAutoSyncNote
 import pl.poznan.pyrtransit.ui.localization.navBatteryRestrictedDesc
 import pl.poznan.pyrtransit.ui.localization.navBatterySettingsTitle
 import pl.poznan.pyrtransit.ui.localization.navBatteryUnrestrictedLabel
@@ -1618,7 +1622,7 @@ private fun MapAndLocationSubpage(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = s.wifiOnlyAutoSyncNote,
+                            text = if (settings.autoUpdateWifiOnly) s.wifiOnlyAutoSyncNote else s.mobileDataAutoSyncNote,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1716,7 +1720,7 @@ private fun DataAndScheduleSubpage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Text(
-                                text = s.wifiOnlyAutoSyncNote,
+                                text = if (settings.autoUpdateWifiOnly) s.wifiOnlyAutoSyncNote else s.mobileDataAutoSyncNote,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1739,6 +1743,17 @@ private fun DataAndScheduleSubpage(
                         subtitle = s.autoUpdateScheduleDesc,
                         checked = settings.autoUpdateSchedule,
                         onCheckedChange = viewModel::setAutoUpdateSchedule
+                    )
+
+                    // Автообновление только по Wi-Fi (выключение разрешает мобильные данные)
+                    SettingsSwitchRow(
+                        title = s.autoUpdateWifiOnlyTitle,
+                        subtitle = s.autoUpdateWifiOnlyDesc,
+                        checked = settings.autoUpdateWifiOnly,
+                        onCheckedChange = viewModel::setAutoUpdateWifiOnly,
+                        leadingIcon = {
+                            Icon(Icons.Default.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
                     )
 
                     HorizontalDivider()

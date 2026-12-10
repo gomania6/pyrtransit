@@ -94,6 +94,7 @@ import org.maplibre.geojson.Point
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.UserLocation
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
+import pl.poznan.pyrtransit.domain.routing.MapStopCluster
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
@@ -102,6 +103,7 @@ import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
 import pl.poznan.pyrtransit.ui.components.RealtimeStatusBadge
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.liveMapTapStopOrVehicleHint
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
@@ -129,15 +131,18 @@ fun LiveMapScreen(
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // 1. Полноэкранная оффлайн-карта со всем живым транспортом и полупрозрачной линией выбранного маршрута
+        // 1. Полноэкранная оффлайн-карта со всем живым транспортом, объединёнными остановками и полупрозрачной линией маршрута
         LiveVehiclesMapView(
             localMapFile = state.localMapFile,
             isDarkTheme = isDarkTheme,
             vehicles = state.filteredVehicles,
             selectedVehicle = state.selectedVehicle,
+            stopClusters = state.visibleStopClusters,
+            selectedStopClusterId = state.selectedStopClusterId,
             userLocation = state.userLocation,
             onMapReady = { map -> mapRef = map },
             onVehicleTapped = { vehicleId -> viewModel.selectVehicleById(vehicleId) },
+            onStopTapped = { stopOrClusterId -> viewModel.selectStopById(stopOrClusterId) },
             onEmptyMapTapped = { viewModel.clearSelection() },
             modifier = Modifier.fillMaxSize()
         )
@@ -368,7 +373,7 @@ fun LiveMapScreen(
             }
         }
 
-        if (selected == null) {
+        if (selected == null && state.selectedStopBoard == null) {
             GlassSurface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -381,10 +386,10 @@ fun LiveMapScreen(
                 variant = GlassSurfaceVariant.ELEVATED
             ) {
                 Text(
-                    text = if (state.allVehicles.isEmpty() && realtimeStatus is RealtimeStatus.Offline) {
+                    text = if (state.allVehicles.isEmpty() && state.allStopClusters.isEmpty() && realtimeStatus is RealtimeStatus.Offline) {
                         s.liveMapNoVehicles
                     } else {
-                        s.liveMapTapVehicleHint
+                        s.liveMapTapStopOrVehicleHint
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -393,6 +398,35 @@ fun LiveMapScreen(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
                 )
             }
+        }
+
+        // 5. Интерактивное виртуальное табло остановки
+        val stopBoard = state.selectedStopBoard
+        if (stopBoard != null) {
+            StopBoardBottomSheet(
+                board = stopBoard,
+                selectedLineFilter = state.selectedStopLineFilter,
+                onDismiss = { viewModel.closeStopBoard() },
+                onRefreshSilent = { viewModel.refreshSelectedStopBoard(silent = true) },
+                onSelectLineFilter = { line ->
+                    viewModel.setStopBoardLineFilter(line)
+                },
+                onLocateVehicle = { vehicleId ->
+                    val loc = viewModel.findVehicleLocation(vehicleId)
+                    viewModel.selectVehicleById(vehicleId)
+                    if (loc != null) {
+                        mapRef?.animateCamera(
+                            CameraUpdateFactory.newCameraPosition(
+                                CameraPosition.Builder()
+                                    .target(LatLng(loc.first, loc.second))
+                                    .zoom(15.2)
+                                    .build()
+                            ),
+                            450
+                        )
+                    }
+                }
+            )
         }
     }
 }
@@ -558,15 +592,19 @@ private fun LiveVehiclesMapView(
     isDarkTheme: Boolean,
     vehicles: List<EnrichedMapVehicle>,
     selectedVehicle: SelectedMapVehicleInfo?,
+    stopClusters: List<MapStopCluster>,
+    selectedStopClusterId: String?,
     userLocation: UserLocation?,
     onMapReady: (MapLibreMap) -> Unit,
     onVehicleTapped: (String) -> Unit,
+    onStopTapped: (String) -> Unit,
     onEmptyMapTapped: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnVehicleTapped by rememberUpdatedState(onVehicleTapped)
+    val latestOnStopTapped by rememberUpdatedState(onStopTapped)
     val latestOnEmptyTapped by rememberUpdatedState(onEmptyMapTapped)
     val latestOnMapReady by rememberUpdatedState(onMapReady)
 
@@ -576,31 +614,63 @@ private fun LiveVehiclesMapView(
             setMaximumFps(30)
         }
     }
-    DisposableEffect(lifecycleOwner, mapView) {
-        var destroyed = false
-        fun destroyOnce() {
-            if (!destroyed) {
-                destroyed = true
-                mapView.onPause()
-                mapView.onStop()
+    val lifecycleState = remember(mapView) {
+        object {
+            var started = false
+            var resumed = false
+            var destroyed = false
+        }
+    }
+    DisposableEffect(mapView) {
+        onDispose {
+            if (!lifecycleState.destroyed) {
+                lifecycleState.destroyed = true
+                if (lifecycleState.resumed) {
+                    lifecycleState.resumed = false
+                    mapView.onPause()
+                }
+                if (lifecycleState.started) {
+                    lifecycleState.started = false
+                    mapView.onStop()
+                }
                 mapView.onDestroy()
             }
         }
+    }
+    DisposableEffect(lifecycleOwner, mapView) {
         val observer = LifecycleEventObserver { _, event ->
-            if (destroyed) return@LifecycleEventObserver
+            if (lifecycleState.destroyed) return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> destroyOnce()
+                Lifecycle.Event.ON_START -> if (!lifecycleState.started) {
+                    lifecycleState.started = true
+                    mapView.onStart()
+                }
+                Lifecycle.Event.ON_RESUME -> if (!lifecycleState.resumed) {
+                    if (!lifecycleState.started) {
+                        lifecycleState.started = true
+                        mapView.onStart()
+                    }
+                    lifecycleState.resumed = true
+                    mapView.onResume()
+                }
+                Lifecycle.Event.ON_PAUSE -> if (lifecycleState.resumed) {
+                    lifecycleState.resumed = false
+                    mapView.onPause()
+                }
+                Lifecycle.Event.ON_STOP -> if (lifecycleState.started) {
+                    if (lifecycleState.resumed) {
+                        lifecycleState.resumed = false
+                        mapView.onPause()
+                    }
+                    lifecycleState.started = false
+                    mapView.onStop()
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            destroyOnce()
         }
     }
 
@@ -613,12 +683,15 @@ private fun LiveVehiclesMapView(
     val styleKey = remember(styleJson, showLandmarks) { "$styleJson|$showLandmarks" }
     val density = LocalDensity.current
     val hitRadiusPx = remember(density) { with(density) { 22.dp.toPx() } }
-    var appliedStyleJson by remember { mutableStateOf<String?>(null) }
-    var initializedCamera by remember { mutableStateOf(false) }
-    var clickListenerAttached by remember { mutableStateOf(false) }
+    var appliedStyleJson by remember(mapView) { mutableStateOf<String?>(null) }
+    var initializedCamera by remember(mapView) { mutableStateOf(false) }
+    var clickListenerAttached by remember(mapView) { mutableStateOf(false) }
+    val stopsRenderCache = remember(mapView) { StopsOverlayCache() }
 
     val latestVehicles by rememberUpdatedState(vehicles)
     val latestSelectedVehicle by rememberUpdatedState(selectedVehicle)
+    val latestStopClusters by rememberUpdatedState(stopClusters)
+    val latestSelectedStopClusterId by rememberUpdatedState(selectedStopClusterId)
     val latestUserLocation by rememberUpdatedState(userLocation)
     val latestShowLandmarks by rememberUpdatedState(showLandmarks)
     val latestIsDarkTheme by rememberUpdatedState(isDarkTheme)
@@ -627,7 +700,9 @@ private fun LiveVehiclesMapView(
         factory = { mapView },
         modifier = modifier,
         update = { mv ->
+            if (lifecycleState.destroyed) return@AndroidView
             mv.getMapAsync { map ->
+                if (lifecycleState.destroyed) return@getMapAsync
                 latestOnMapReady(map)
                 if (!initializedCamera) {
                     initializedCamera = true
@@ -654,30 +729,47 @@ private fun LiveVehiclesMapView(
                             screenPt.x + hitRadiusPx,
                             screenPt.y + hitRadiusPx
                         )
-                        val hit = map.queryRenderedFeatures(hitBox, LAYER_ALL_VEHICLES).firstOrNull()
-                        val vehicleId = hit?.getStringProperty("vehicleId")
+                        val vehHit = map.queryRenderedFeatures(hitBox, LAYER_ALL_VEHICLES).firstOrNull()
+                        val vehicleId = vehHit?.getStringProperty("vehicleId")
                         if (!vehicleId.isNullOrBlank()) {
                             latestOnVehicleTapped(vehicleId)
-                            true
-                        } else {
-                            latestOnEmptyTapped()
-                            false
+                            return@addOnMapClickListener true
                         }
+                        val stopHits = map.queryRenderedFeatures(
+                            hitBox,
+                            LAYER_SELECTED_STOPS,
+                            LAYER_ALL_STOPS
+                        )
+                        if (stopHits.isNotEmpty()) {
+                            val nearestStopId = pickNearestStopId(map, screenPt, stopHits)
+                            if (!nearestStopId.isNullOrBlank()) {
+                                latestOnStopTapped(nearestStopId)
+                                return@addOnMapClickListener true
+                            }
+                        }
+                        latestOnEmptyTapped()
+                        false
                     }
                 }
 
                 val currentStyle = map.style
                 if (appliedStyleJson != styleKey) {
                     appliedStyleJson = styleKey
+                    stopsRenderCache.reset()
                     map.setStyle(Style.Builder().fromJson(styleJson)) { loadedStyle ->
+                        if (lifecycleState.destroyed) return@setStyle
                         if (latestShowLandmarks) {
                             OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, latestIsDarkTheme, density.density)
                         }
                         renderLiveMapOverlay(
                             style = loadedStyle,
                             isDarkTheme = latestIsDarkTheme,
+                            hasGlyphs = localMapFile != null && localMapFile.exists(),
                             vehicles = latestVehicles,
                             selected = latestSelectedVehicle,
+                            stopClusters = latestStopClusters,
+                            selectedStopClusterId = latestSelectedStopClusterId,
+                            stopsCache = stopsRenderCache,
                             userLocation = latestUserLocation,
                             density = density.density
                         )
@@ -686,8 +778,12 @@ private fun LiveVehiclesMapView(
                     renderLiveMapOverlay(
                         style = currentStyle,
                         isDarkTheme = isDarkTheme,
+                        hasGlyphs = localMapFile != null && localMapFile.exists(),
                         vehicles = vehicles,
                         selected = selectedVehicle,
+                        stopClusters = stopClusters,
+                        selectedStopClusterId = selectedStopClusterId,
+                        stopsCache = stopsRenderCache,
                         userLocation = userLocation,
                         density = density.density
                     )
@@ -697,11 +793,51 @@ private fun LiveVehiclesMapView(
     )
 }
 
+private class StopsOverlayCache {
+    var lastStopsRef: List<MapStopCluster>? = null
+    var lastDarkTheme: Boolean? = null
+
+    fun reset() {
+        lastStopsRef = null
+        lastDarkTheme = null
+    }
+}
+
+private fun pickNearestStopId(
+    map: MapLibreMap,
+    tapScreenPt: android.graphics.PointF,
+    features: List<Feature>
+): String? {
+    var bestId: String? = null
+    var bestDistSq = Float.MAX_VALUE
+    for (f in features) {
+        val id = f.getStringProperty("stopId")?.takeIf { it.isNotBlank() } ?: continue
+        val pt = f.geometry() as? Point
+        if (pt != null) {
+            val sp = map.projection.toScreenLocation(LatLng(pt.latitude(), pt.longitude()))
+            val dx = sp.x - tapScreenPt.x
+            val dy = sp.y - tapScreenPt.y
+            val dSq = dx * dx + dy * dy
+            if (dSq < bestDistSq) {
+                bestDistSq = dSq
+                bestId = id
+            }
+        } else if (bestId == null) {
+            bestId = id
+        }
+    }
+    return bestId
+}
+
 private fun renderLiveMapOverlay(
     style: Style,
     isDarkTheme: Boolean,
+    hasGlyphs: Boolean,
     vehicles: List<EnrichedMapVehicle>,
     selected: SelectedMapVehicleInfo?,
+    stopClusters: List<MapStopCluster>,
+    selectedStopClusterId: String?,
+    stopsCache: StopsOverlayCache,
     userLocation: UserLocation?,
     density: Float
 ) {
@@ -709,6 +845,84 @@ private fun renderLiveMapOverlay(
         v.isNight -> "#EAEFF5"
         v.isTram -> if (isDarkTheme) "#34D399" else "#15803D"
         else -> if (isDarkTheme) "#38BDF8" else "#0284C7"
+    }
+
+    // 0. Объединённые остановки общественного транспорта (1 кружок на одно название)
+    val existingAllStopsSource = style.getSourceAs<GeoJsonSource>(SOURCE_ALL_STOPS)
+    val needsStopsUpdate = existingAllStopsSource == null ||
+        stopsCache.lastStopsRef !== stopClusters ||
+        stopsCache.lastDarkTheme != isDarkTheme
+    if (needsStopsUpdate) {
+        stopsCache.lastStopsRef = stopClusters
+        stopsCache.lastDarkTheme = isDarkTheme
+        val tramStopColor = if (isDarkTheme) "#34D399" else "#15803D"
+        val busStopColor = if (isDarkTheme) "#38BDF8" else "#0284C7"
+        val railStopColor = if (isDarkTheme) "#F87171" else "#DC2626"
+        val allStopFeatures = ArrayList<Feature>(stopClusters.size)
+        for (c in stopClusters) {
+            val stopColor = when {
+                c.hasRail -> railStopColor
+                c.hasTram -> tramStopColor
+                else -> busStopColor
+            }
+            allStopFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(c.longitude, c.latitude)).apply {
+                    addStringProperty("stopId", c.clusterId)
+                    addStringProperty("name", c.stopName)
+                    addStringProperty("color", stopColor)
+                }
+            )
+        }
+        val allStopsCollection = FeatureCollection.fromFeatures(allStopFeatures)
+        if (existingAllStopsSource != null) {
+            existingAllStopsSource.setGeoJson(allStopsCollection)
+        } else {
+            style.addSource(GeoJsonSource(SOURCE_ALL_STOPS, allStopsCollection))
+            style.addLayer(
+                CircleLayer(LAYER_ALL_STOPS, SOURCE_ALL_STOPS).withProperties(
+                    PropertyFactory.circleRadius(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(12.0, 4.2f),
+                            Expression.stop(14.0, 6.2f),
+                            Expression.stop(16.5, 8.0f)
+                        )
+                    ),
+                    PropertyFactory.circleColor(if (isDarkTheme) "#0F172A" else "#FFFFFF"),
+                    PropertyFactory.circleOpacity(0.96f),
+                    PropertyFactory.circleStrokeColor(Expression.get("color")),
+                    PropertyFactory.circleStrokeWidth(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(12.0, 1.8f),
+                            Expression.stop(14.5, 2.6f)
+                        )
+                    )
+                ).apply {
+                    minZoom = 12.0f
+                }
+            )
+            if (hasGlyphs) {
+                style.addLayer(
+                    SymbolLayer(LAYER_ALL_STOP_LABELS, SOURCE_ALL_STOPS).withProperties(
+                        PropertyFactory.textField(Expression.get("name")),
+                        PropertyFactory.textFont(arrayOf("Noto Sans Medium")),
+                        PropertyFactory.textSize(10.5f),
+                        PropertyFactory.textOffset(arrayOf(0f, 1.25f)),
+                        PropertyFactory.textAnchor(Property.TEXT_ANCHOR_TOP),
+                        PropertyFactory.textColor(if (isDarkTheme) "#E2E8F0" else "#0F172A"),
+                        PropertyFactory.textHaloColor(if (isDarkTheme) "#0B1215" else "#FFFFFF"),
+                        PropertyFactory.textHaloWidth(1.4f),
+                        PropertyFactory.textAllowOverlap(false),
+                        PropertyFactory.textIgnorePlacement(false)
+                    ).apply {
+                        minZoom = 15.0f
+                    }
+                )
+            }
+        }
     }
 
     // 1. Полупрозрачная линия маршрута выбранного автобуса/трамвая
@@ -746,6 +960,7 @@ private fun renderLiveMapOverlay(
         selected.routeStops.map { stop ->
             Feature.fromGeometry(Point.fromLngLat(stop.longitude, stop.latitude)).apply {
                 addStringProperty("color", colorHex)
+                addStringProperty("stopId", stop.stopId)
             }
         }
     } else {
@@ -764,6 +979,40 @@ private fun renderLiveMapOverlay(
                 PropertyFactory.circleOpacity(0.85f),
                 PropertyFactory.circleStrokeColor(Expression.get("color")),
                 PropertyFactory.circleStrokeWidth(2.2f)
+            )
+        )
+    }
+
+    // 2b. Подсветка выбранной остановки, для которой открыто табло
+    val selectedStopObj = if (!selectedStopClusterId.isNullOrBlank()) {
+        stopClusters.firstOrNull { it.clusterId == selectedStopClusterId }
+    } else {
+        null
+    }
+    val selectedStopPinFeatures = if (selectedStopObj != null) {
+        listOf(Feature.fromGeometry(Point.fromLngLat(selectedStopObj.longitude, selectedStopObj.latitude)))
+    } else {
+        emptyList()
+    }
+    val selectedStopPinCollection = FeatureCollection.fromFeatures(selectedStopPinFeatures)
+    val existingSelectedStopPin = style.getSourceAs<GeoJsonSource>(SOURCE_SELECTED_STOP_PIN)
+    if (existingSelectedStopPin != null) {
+        existingSelectedStopPin.setGeoJson(selectedStopPinCollection)
+    } else {
+        style.addSource(GeoJsonSource(SOURCE_SELECTED_STOP_PIN, selectedStopPinCollection))
+        style.addLayer(
+            CircleLayer(LAYER_SELECTED_STOP_HALO, SOURCE_SELECTED_STOP_PIN).withProperties(
+                PropertyFactory.circleRadius(14.0f),
+                PropertyFactory.circleColor("#FBBF24"),
+                PropertyFactory.circleOpacity(0.28f)
+            )
+        )
+        style.addLayer(
+            CircleLayer(LAYER_SELECTED_STOP_DOT, SOURCE_SELECTED_STOP_PIN).withProperties(
+                PropertyFactory.circleRadius(7.8f),
+                PropertyFactory.circleColor("#FBBF24"),
+                PropertyFactory.circleStrokeColor("#FFFFFF"),
+                PropertyFactory.circleStrokeWidth(2.6f)
             )
         )
     }
@@ -909,10 +1158,16 @@ private fun createCompactVehicleBitmap(
     return bitmap
 }
 
+private const val SOURCE_ALL_STOPS = "offdojade-livemap-all-stops-source"
+private const val LAYER_ALL_STOPS = "offdojade-livemap-all-stops-layer"
+private const val LAYER_ALL_STOP_LABELS = "offdojade-livemap-all-stops-labels-layer"
 private const val SOURCE_SELECTED_ROUTE = "offdojade-livemap-route-source"
 private const val LAYER_SELECTED_ROUTE = "offdojade-livemap-route-layer"
 private const val SOURCE_SELECTED_STOPS = "offdojade-livemap-stops-source"
 private const val LAYER_SELECTED_STOPS = "offdojade-livemap-stops-layer"
+private const val SOURCE_SELECTED_STOP_PIN = "offdojade-livemap-selected-stop-pin-source"
+private const val LAYER_SELECTED_STOP_HALO = "offdojade-livemap-selected-stop-halo-layer"
+private const val LAYER_SELECTED_STOP_DOT = "offdojade-livemap-selected-stop-dot-layer"
 private const val SOURCE_USER_LOC = "offdojade-livemap-user-source"
 private const val LAYER_USER_LOC = "offdojade-livemap-user-layer"
 private const val SOURCE_ALL_VEHICLES = "offdojade-livemap-vehicles-source"

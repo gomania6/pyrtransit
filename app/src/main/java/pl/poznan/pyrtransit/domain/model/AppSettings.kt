@@ -209,6 +209,7 @@ data class AppSettings(
     val tripNotifications: TripNotificationSettings = TripNotificationSettings(),
     val realtimePollIntervalSec: Int = 20,
     val autoUpdateSchedule: Boolean = true,
+    val autoUpdateWifiOnly: Boolean = true,
     val showMapLandmarks: Boolean = true,
     val mapMaxFps: Int = 60,
     val highAccuracyGps: Boolean = true,

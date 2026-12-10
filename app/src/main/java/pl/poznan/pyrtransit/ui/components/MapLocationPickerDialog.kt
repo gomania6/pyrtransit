@@ -185,31 +185,63 @@ fun MapLocationPickerDialog(
             setMaximumFps(30)
         }
     }
-    DisposableEffect(lifecycleOwner, mapView) {
-        var destroyed = false
-        fun destroyOnce() {
-            if (!destroyed) {
-                destroyed = true
-                mapView.onPause()
-                mapView.onStop()
+    val lifecycleState = remember(mapView) {
+        object {
+            var started = false
+            var resumed = false
+            var destroyed = false
+        }
+    }
+    DisposableEffect(mapView) {
+        onDispose {
+            if (!lifecycleState.destroyed) {
+                lifecycleState.destroyed = true
+                if (lifecycleState.resumed) {
+                    lifecycleState.resumed = false
+                    mapView.onPause()
+                }
+                if (lifecycleState.started) {
+                    lifecycleState.started = false
+                    mapView.onStop()
+                }
                 mapView.onDestroy()
             }
         }
+    }
+    DisposableEffect(lifecycleOwner, mapView) {
         val observer = LifecycleEventObserver { _, event ->
-            if (destroyed) return@LifecycleEventObserver
+            if (lifecycleState.destroyed) return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> destroyOnce()
+                Lifecycle.Event.ON_START -> if (!lifecycleState.started) {
+                    lifecycleState.started = true
+                    mapView.onStart()
+                }
+                Lifecycle.Event.ON_RESUME -> if (!lifecycleState.resumed) {
+                    if (!lifecycleState.started) {
+                        lifecycleState.started = true
+                        mapView.onStart()
+                    }
+                    lifecycleState.resumed = true
+                    mapView.onResume()
+                }
+                Lifecycle.Event.ON_PAUSE -> if (lifecycleState.resumed) {
+                    lifecycleState.resumed = false
+                    mapView.onPause()
+                }
+                Lifecycle.Event.ON_STOP -> if (lifecycleState.started) {
+                    if (lifecycleState.resumed) {
+                        lifecycleState.resumed = false
+                        mapView.onPause()
+                    }
+                    lifecycleState.started = false
+                    mapView.onStop()
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            destroyOnce()
         }
     }
 
@@ -661,31 +693,63 @@ fun TimetableStopsMapView(
             setMaximumFps(30)
         }
     }
-    DisposableEffect(lifecycleOwner, mapView) {
-        var destroyed = false
-        fun destroyOnce() {
-            if (!destroyed) {
-                destroyed = true
-                mapView.onPause()
-                mapView.onStop()
+    val lifecycleState = remember(mapView) {
+        object {
+            var started = false
+            var resumed = false
+            var destroyed = false
+        }
+    }
+    DisposableEffect(mapView) {
+        onDispose {
+            if (!lifecycleState.destroyed) {
+                lifecycleState.destroyed = true
+                if (lifecycleState.resumed) {
+                    lifecycleState.resumed = false
+                    mapView.onPause()
+                }
+                if (lifecycleState.started) {
+                    lifecycleState.started = false
+                    mapView.onStop()
+                }
                 mapView.onDestroy()
             }
         }
+    }
+    DisposableEffect(lifecycleOwner, mapView) {
         val observer = LifecycleEventObserver { _, event ->
-            if (destroyed) return@LifecycleEventObserver
+            if (lifecycleState.destroyed) return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> destroyOnce()
+                Lifecycle.Event.ON_START -> if (!lifecycleState.started) {
+                    lifecycleState.started = true
+                    mapView.onStart()
+                }
+                Lifecycle.Event.ON_RESUME -> if (!lifecycleState.resumed) {
+                    if (!lifecycleState.started) {
+                        lifecycleState.started = true
+                        mapView.onStart()
+                    }
+                    lifecycleState.resumed = true
+                    mapView.onResume()
+                }
+                Lifecycle.Event.ON_PAUSE -> if (lifecycleState.resumed) {
+                    lifecycleState.resumed = false
+                    mapView.onPause()
+                }
+                Lifecycle.Event.ON_STOP -> if (lifecycleState.started) {
+                    if (lifecycleState.resumed) {
+                        lifecycleState.resumed = false
+                        mapView.onPause()
+                    }
+                    lifecycleState.started = false
+                    mapView.onStop()
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
-            destroyOnce()
         }
     }
 

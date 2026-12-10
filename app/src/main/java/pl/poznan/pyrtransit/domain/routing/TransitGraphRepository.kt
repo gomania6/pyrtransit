@@ -2346,6 +2346,75 @@ class TransitGraphRepository(
         return -1
     }
 
+    /**
+     * Строит табло остановки (список обслуживающих маршрутов + виртуальное табло ближайших отправлений с GTFS-RT)
+     * для объединённого кластера платформ остановки (или конкретного списка [targetStopIdsOverride]).
+     */
+    suspend fun loadStopVirtualBoard(
+        stopId: String,
+        includeAllSiblingPlatforms: Boolean = true,
+        targetStopIdsOverride: List<String>? = null,
+        windowMinutes: Int = StopVirtualBoardBuilder.DEFAULT_WINDOW_MINUTES,
+        maxDepartures: Int = StopVirtualBoardBuilder.DEFAULT_MAX_DEPARTURES
+    ): StopVirtualBoard? = withContext(Dispatchers.Default) {
+        val schedule = ensureLoadedForToday() ?: return@withContext null
+        val allPlatforms = getAllStopPlatforms()
+        val primary = allPlatforms.firstOrNull { it.stopId == stopId } ?: return@withContext null
+
+        val targetPlatforms = if (!targetStopIdsOverride.isNullOrEmpty()) {
+            val wanted = targetStopIdsOverride.toHashSet()
+            allPlatforms.filter { it.stopId in wanted }.ifEmpty { listOf(primary) }
+        } else if (includeAllSiblingPlatforms) {
+            val normTargetName = RaptorData.normalizeStopName(primary.stopName)
+            allPlatforms.filter { cand ->
+                RaptorData.normalizeStopName(cand.stopName) == normTargetName &&
+                    pl.poznan.pyrtransit.data.gtfs.GeoUtils.haversineMeters(
+                        primary.latitude, primary.longitude,
+                        cand.latitude, cand.longitude
+                    ) <= StopVirtualBoardBuilder.SAME_NAME_CLUSTER_RADIUS_METERS
+            }.ifEmpty { listOf(primary) }
+        } else {
+            listOf(primary)
+        }
+        val platformLabelsByStopId = targetPlatforms.associate { p ->
+            p.stopId to (p.stopCode?.takeIf { it.isNotBlank() } ?: p.platformCode)
+        }
+        val mergedZones = targetPlatforms
+            .map { it.zoneId.trim().uppercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sorted()
+            .ifEmpty { listOf("A") }
+
+        val today = LocalDate.now(WARSAW_ZONE)
+        val nowTimeSec = LocalTime.now(WARSAW_ZONE).toSecondOfDay()
+        val overnightComplement = if (nowTimeSec < 5 * 3600) {
+            buildPrevOvernightGraphForDate(today)
+        } else {
+            null
+        }
+        val rt = realtimeRepository
+        val liveVehicles = rt?.vehicles?.value.orEmpty()
+
+        StopVirtualBoardBuilder.build(
+            schedule = schedule,
+            primaryPlatform = primary,
+            targetStopIds = targetPlatforms.map { it.stopId },
+            platformLabelsByStopId = platformLabelsByStopId,
+            siblingPlatformCount = targetPlatforms.size.coerceAtLeast(1),
+            includeAllSiblingPlatforms = targetPlatforms.size > 1,
+            nowTimeSec = nowTimeSec,
+            delayProvider = { tripId, sId, stopSeq ->
+                rt?.getDelayForStop(tripId = tripId, stopId = sId, stopSequence = stopSeq)
+            },
+            vehicles = liveVehicles,
+            overnightSchedule = overnightComplement,
+            windowMinutes = windowMinutes,
+            maxDepartures = maxDepartures,
+            zonesOverride = mergedZones
+        )
+    }
+
     private fun computeBearing(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val phi1 = Math.toRadians(lat1)
         val phi2 = Math.toRadians(lat2)

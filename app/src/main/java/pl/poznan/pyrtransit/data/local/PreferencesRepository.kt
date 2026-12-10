@@ -195,6 +195,7 @@ class PreferencesRepository(private val context: Context) {
         val CONSIDER_RUSH_HOUR_TRAFFIC = booleanPreferencesKey("consider_rush_hour_traffic")
         val REALTIME_POLL_INTERVAL_SEC = intPreferencesKey("realtime_poll_interval_sec")
         val AUTO_UPDATE_SCHEDULE = booleanPreferencesKey("auto_update_schedule")
+        val AUTO_UPDATE_WIFI_ONLY = booleanPreferencesKey("auto_update_wifi_only")
         val SHOW_MAP_LANDMARKS = booleanPreferencesKey("show_map_landmarks")
         val MAP_MAX_FPS = intPreferencesKey("map_max_fps")
         val HIGH_ACCURACY_GPS = booleanPreferencesKey("high_accuracy_gps")
@@ -544,6 +545,7 @@ class PreferencesRepository(private val context: Context) {
             ),
             realtimePollIntervalSec = prefs[Keys.REALTIME_POLL_INTERVAL_SEC] ?: 20,
             autoUpdateSchedule = prefs[Keys.AUTO_UPDATE_SCHEDULE] ?: true,
+            autoUpdateWifiOnly = prefs[Keys.AUTO_UPDATE_WIFI_ONLY] ?: true,
             showMapLandmarks = prefs[Keys.SHOW_MAP_LANDMARKS] ?: true,
             mapMaxFps = if ((prefs[Keys.MAP_MAX_FPS] ?: 60) <= 30) 30 else 60,
             highAccuracyGps = prefs[Keys.HIGH_ACCURACY_GPS] ?: true,
@@ -706,6 +708,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setAutoUpdateSchedule(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_UPDATE_SCHEDULE] = enabled }
+    }
+
+    suspend fun setAutoUpdateWifiOnly(wifiOnly: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_UPDATE_WIFI_ONLY] = wifiOnly }
     }
 
     suspend fun setShowMapLandmarks(show: Boolean) {

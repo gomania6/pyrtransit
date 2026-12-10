@@ -240,6 +240,10 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesRepository.setAutoUpdateSchedule(enabled) }
     }
 
+    fun setAutoUpdateWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch { preferencesRepository.setAutoUpdateWifiOnly(wifiOnly) }
+    }
+
     fun setShowMapLandmarks(show: Boolean) {
         viewModelScope.launch { preferencesRepository.setShowMapLandmarks(show) }
     }

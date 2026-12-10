@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 5`, `versionName = "1.0.4.101226"`)
+- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 7`, `versionName = "1.0.6.111226"`)
 - **Changelog:** история изменений по версиям и датам ведётся в [changelog.md](changelog.md) — при каждом значимом изменении или обновлении версии ИИ обязан добавлять туда запись и обновлять `versionCode`/`versionName`.
 - **SDK:** `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`
 - **Сборка и среда (ВАЖНО):**
@@ -53,8 +53,8 @@
 - **Расписание CI/CD:**
   - `.github/workflows/update-ztm-schedule.yml`: запускается **3 раза в сутки (UTC)**: `0 2 * * *`, `30 9 * * *` и `30 13 * * *` (плюс `workflow_dispatch`) с `concurrency`-локом; подтягивает `pedestrian_graph.bin.gz` из `map-v1`, запускает `scripts/build_gtfs_db.py`, публикует `raptor_engine.bin.gz`, `ui_meta.db.gz` и `version.json` в `schedule-latest`, коммитит `version.json` в репозиторий и делает keepalive-коммит каждые 50 дней неактивности.
   - `.github/workflows/build-poznan-map.yml` (`workflow_dispatch`): извлекает `poznan.pmtiles` из Protomaps (`--bbox=16.65,52.28,17.15,52.53 --maxzoom=15`), запускает `scripts/build_osm_offline_data.py` и публикует в `map-v1`: `map_version.json` (с SHA-256), `poznan.pmtiles`, `pedestrian_graph.bin.gz` (`PTWG` v1, CSR-граф тротуаров для офлайн A* < 5 мс) и `poznan_addresses.db.gz` (SQLite FTS5 по улицам/домам/POI с нормализацией польских диакритиков и B-tree `(lat, lon)` для обратного геокодинга).
-- **Автообновление строго по Wi-Fi (`GtfsSyncWorker.kt`, `MapDownloader.kt`, `MainActivity.kt`):**
-  - `PeriodicWorkRequest` каждые **6 часов** (`SYNC_INTERVAL_HOURS = 6L`, `NetworkType.UNMETERED` + `setRequiresBatteryNotLow(true)`) и фоновая проверка при старте на нелимитированном Wi-Fi обновляют гибридное расписание и офлайн-карту / OSM-паки с проверкой SHA-256 и атомарной заменой.
+- **Автообновление с выбором сети Wi-Fi / мобильные данные (`GtfsSyncWorker.kt`, `MapDownloader.kt`, `MainActivity.kt`):**
+  - `PeriodicWorkRequest` каждые **6 часов** (`SYNC_INTERVAL_HOURS = 6L`, `setRequiresBatteryNotLow(true)`) и фоновая проверка при старте обновляют гибридное расписание и офлайн-карту / OSM-паки с проверкой SHA-256 и атомарной заменой. По умолчанию включён режим «Автообновление только по Wi-Fi» (`autoUpdateWifiOnly = true`, `NetworkType.UNMETERED`), а при его выключении в настройках разрешается обновление через мобильные данные (`NetworkType.CONNECTED`).
 - **Единый пеший маршрутизатор и офлайн-геокодер (`data/location/`):**
   - `PedestrianGraph.kt` + `PedestrianRouter.kt` — единый источник истины для RAPTOR (multi-source Дейкстра `computeWalkDistancesToTargets` / `computeMultiSourceWalks`), `RouteResultsViewModel` и `RouteDetailsViewModel` (офлайн A* по `pedestrian_graph.bin` -> кэш -> резерв OSRM / 1.25×, базовая скорость `1.15 м/с` с масштабированием по `WalkingPace`).
   - `OfflineAddressDatabase.kt` + `ReverseGeocoder.kt` + `AddressSearchProvider.kt` + `TextSearchUtils.kt` — офлайн-поиск по улицам/домам/POI через FTS5 (с fallback на `LIKE`), нормализация польских диакритиков и сокращений (`św. ↔ święty`, `al. ↔ aleja`, `os. ↔ osiedle`, `pl. ↔ plac`), а также офлайн обратный геокодинг при выборе точки на карте.
@@ -78,7 +78,7 @@
 - **`RouteResultsScreen` / `RouteResultsViewModel`:** 8 маршрутов, реверс маршрута (`⇅`) в шапке без возврата на главный экран, свайпы «ранее/позже», бейджи `Отъезжает` / `<1 мин`, `⚠ Пробки`, живые задержки.
 - **`RouteDetailsScreen` / `RouteDetailsViewModel`:** контрастная палитра сегментов (в т.ч. фиолетовый 4-й сегмент), `ShapeSlicer` (сплошной активный участок поверх полупрозрачных хвостов `alpha = 0.35`), оффлайн-карта `OfflineMapStyleHelper` (лимит 30/60 FPS), строго 1 маркер транспорта на сегмент, кнопка сопровождения в TopAppBar.
 - **`TimetablesScreen` / `TimetablesViewModel`:** вкладки «Трамваи | Автобусы | Поезда», «Список | Карта», *kursy wariantowe* (индексы `ᵃ`, `ᵇ` и легенда), до 4 недавних линий, шторка объявлений ZTM (*Komunikaty*) с кликабельными ссылками и линиями.
-- **`LiveMapScreen` / `LiveMapViewModel`:** живая оффлайн-карта транспорта из GTFS-RT с фильтрами и поиском линии.
+- **`LiveMapScreen` / `LiveMapViewModel` / `StopBoardBottomSheet`:** живая оффлайн-карта транспорта из GTFS-RT с фильтрами и поиском линии, слоем объединённых остановок (1 кружок на одно название в радиусе 650 м) и лаконичным виртуальным табло по нажатию (все платформы остановки вместе, фильтр по линиям сверху, значок зоны в кружке — серый `A` / зелёный `B–D`, живые задержки GTFS-RT и переход к транспорту на карте).
 - **`SettingsScreen` / `SettingsViewModel`:** двухуровневая структура (`AnimatedContent` + `BackHandler`): на верхнем уровне настройки поездок/тарифов/фильтров, ниже подэкраны уведомлений и смарт-часов, карты и геолокации, базы расписаний и данных, языка и оформления, информации о приложении.
 
 ---

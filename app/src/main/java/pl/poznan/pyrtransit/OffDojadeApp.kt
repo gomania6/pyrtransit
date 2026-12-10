@@ -28,15 +28,16 @@ class OffDojadeApp : Application() {
             androidContext(this@OffDojadeApp)
             modules(appModule)
         }
-        // Планируем фоновую автосинхронизацию оффлайн-расписания каждые 6 часов по Wi-Fi
-        GtfsSyncWorker.scheduleBackgroundSync(this)
-
         // Очищаем остаточные .tmp/.zip/.txt после возможных крашей, проверяем целостность графа
         // и заранее прогреваем граф RAPTOR (на сегодня и на завтра)
         val databaseHolder: DatabaseHolder = get()
         val graphRepo: TransitGraphRepository = get()
         val preferencesRepository: PreferencesRepository = get()
         appScope.launch {
+            val wifiOnly = runCatching { preferencesRepository.getAppSettings().autoUpdateWifiOnly }
+                .getOrDefault(true)
+            // Планируем фоновую автосинхронизацию оффлайн-расписания каждые 6 часов с учётом настройки Wi-Fi
+            GtfsSyncWorker.scheduleBackgroundSync(this@OffDojadeApp, wifiOnly = wifiOnly)
             runCatching { get<WalkShortcutRepository>().preloadAllLearnedToCache() }
             runCatching {
                 databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false, includeTmpFiles = true)

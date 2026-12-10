@@ -1,6 +1,8 @@
 package pl.poznan.pyrtransit.data.worker
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -24,12 +26,13 @@ import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import java.util.concurrent.TimeUnit
 
 /**
- * Единый фоновый планировщик обновлений **строго по Wi-Fi (`NetworkType.UNMETERED`)**:
+ * Единый фоновый планировщик обновлений расписаний и офлайн-карты:
  * 1. Проверяет `version.json` и обновляет офлайн-базу расписаний GTFS + бандл RAPTOR.
  * 2. Проверяет `map_version.json` (SHA-256) и атомарно обновляет офлайн-карту `poznan.pmtiles`,
  *    пешеходный граф OSM (`pedestrian_graph.bin`) и адресную базу FTS5 (`poznan_addresses.db`).
  *
- * Работает только на нелимитированном Wi-Fi и при достаточном заряде батареи, не тратя мобильный трафик.
+ * По умолчанию работает только на нелимитированном Wi-Fi (`NetworkType.UNMETERED`),
+ * а при выключенной опции «Автообновление только по Wi-Fi» разрешает использование мобильных данных (`NetworkType.CONNECTED`).
  */
 class GtfsSyncWorker(
     appContext: Context,
@@ -49,6 +52,9 @@ class GtfsSyncWorker(
         val settings = runCatching { preferencesRepository.getAppSettings() }.getOrNull()
         if (settings != null && !settings.autoUpdateSchedule) {
             return Result.success()
+        }
+        if (settings != null && settings.autoUpdateWifiOnly && !isOnUnmeteredNetwork(applicationContext)) {
+            return Result.retry()
         }
 
         OffDojadeNotifications.showBackgroundSyncNotification(applicationContext)
@@ -110,11 +116,14 @@ class GtfsSyncWorker(
 
         /**
          * Планирует периодическое фоновое обновление расписаний и офлайн-карты (каждые 6 часов)
-         * СТРОГО по Wi-Fi (`NetworkType.UNMETERED`) и при достаточном заряде батареи.
+         * с учётом настройки [wifiOnly]:
+         * - `true` -> только нелимитированный Wi-Fi (`NetworkType.UNMETERED`),
+         * - `false` -> любое подключение к интернету (`NetworkType.CONNECTED`, включая мобильные данные).
          */
-        fun scheduleBackgroundSync(context: Context) {
+        fun scheduleBackgroundSync(context: Context, wifiOnly: Boolean = true) {
+            val networkType = requiredNetworkType(wifiOnly)
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.UNMETERED)
+                .setRequiredNetworkType(networkType)
                 .setRequiresBatteryNotLow(true)
                 .build()
 
@@ -128,5 +137,29 @@ class GtfsSyncWorker(
                 request
             )
         }
+
+        fun requiredNetworkType(wifiOnly: Boolean): NetworkType =
+            if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
+
+        fun isOnUnmeteredNetwork(context: Context): Boolean {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+
+        fun hasInternetConnection(context: Context): Boolean {
+            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
+            val active = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(active) ?: return false
+            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        }
+
+        fun isAutoUpdateNetworkAllowed(
+            wifiOnly: Boolean,
+            isUnmetered: Boolean,
+            hasInternet: Boolean
+        ): Boolean = if (wifiOnly) isUnmetered else hasInternet
     }
 }

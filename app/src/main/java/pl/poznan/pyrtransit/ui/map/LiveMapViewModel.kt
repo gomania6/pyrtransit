@@ -22,6 +22,9 @@ import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.routing.LiveRouteStopPoint
+import pl.poznan.pyrtransit.domain.routing.MapStopCluster
+import pl.poznan.pyrtransit.domain.routing.StopVirtualBoard
+import pl.poznan.pyrtransit.domain.routing.StopVirtualBoardBuilder
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import java.io.File
 
@@ -69,6 +72,12 @@ data class LiveMapUiState(
     val allVehicles: List<EnrichedMapVehicle> = emptyList(),
     val filteredVehicles: List<EnrichedMapVehicle> = emptyList(),
     val selectedVehicle: SelectedMapVehicleInfo? = null,
+    val allStopClusters: List<MapStopCluster> = emptyList(),
+    val visibleStopClusters: List<MapStopCluster> = emptyList(),
+    val selectedStopClusterId: String? = null,
+    val selectedStopBoard: StopVirtualBoard? = null,
+    val selectedStopLineFilter: String? = null,
+    val isLoadingStopBoard: Boolean = false,
     val isRefreshing: Boolean = false
 )
 
@@ -93,12 +102,33 @@ class LiveMapViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     private var selectJob: Job? = null
+    private var stopBoardJob: Job? = null
 
     init {
         viewModelScope.launch {
             transitGraphRepository.ensureLoadedForToday()
             val loc = locationProvider.getCurrentOrFallbackLocation()
             _uiState.update { it.copy(userLocation = loc) }
+        }
+        viewModelScope.launch {
+            transitGraphRepository.graph.collect { graph ->
+                if (graph != null) {
+                    val clusters = withContext(Dispatchers.Default) {
+                        val platforms = runCatching { transitGraphRepository.getAllStopPlatforms() }
+                            .getOrDefault(emptyList())
+                        StopVirtualBoardBuilder.clusterPlatformsByName(platforms)
+                    }
+                    _uiState.update { state ->
+                        state.copy(
+                            allStopClusters = clusters,
+                            visibleStopClusters = applyStopFilter(clusters, state.filter, state.lineQuery)
+                        )
+                    }
+                    if (_uiState.value.selectedStopBoard != null) {
+                        refreshSelectedStopBoard(silent = true)
+                    }
+                }
+            }
         }
         viewModelScope.launch {
             runCatching { realtimeRepository.refreshOnce() }
@@ -153,6 +183,9 @@ class LiveMapViewModel(
                         selectedVehicle = refreshedSelected
                     )
                 }
+                if (_uiState.value.selectedStopBoard != null) {
+                    refreshSelectedStopBoard(silent = true)
+                }
             }
         }
     }
@@ -161,7 +194,8 @@ class LiveMapViewModel(
         _uiState.update { state ->
             state.copy(
                 filter = filter,
-                filteredVehicles = applyFilter(state.allVehicles, filter, state.lineQuery)
+                filteredVehicles = applyFilter(state.allVehicles, filter, state.lineQuery),
+                visibleStopClusters = applyStopFilter(state.allStopClusters, filter, state.lineQuery)
             )
         }
     }
@@ -170,7 +204,8 @@ class LiveMapViewModel(
         _uiState.update { state ->
             state.copy(
                 lineQuery = query,
-                filteredVehicles = applyFilter(state.allVehicles, state.filter, query)
+                filteredVehicles = applyFilter(state.allVehicles, state.filter, query),
+                visibleStopClusters = applyStopFilter(state.allStopClusters, state.filter, query)
             )
         }
     }
@@ -180,6 +215,9 @@ class LiveMapViewModel(
             val latestMapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
             _uiState.update { it.copy(isRefreshing = true, localMapFile = latestMapFile) }
             runCatching { realtimeRepository.refreshOnce() }
+            if (_uiState.value.selectedStopBoard != null) {
+                refreshSelectedStopBoard(silent = true)
+            }
             _uiState.update { it.copy(isRefreshing = false) }
         }
     }
@@ -199,7 +237,16 @@ class LiveMapViewModel(
 
     fun selectVehicleById(vehicleId: String) {
         val target = _uiState.value.allVehicles.firstOrNull { it.vehicleId == vehicleId } ?: return
+        stopBoardJob?.cancel()
         selectJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedStopClusterId = null,
+                selectedStopBoard = null,
+                selectedStopLineFilter = null,
+                isLoadingStopBoard = false
+            )
+        }
         selectJob = viewModelScope.launch {
             val snapshot = withContext(Dispatchers.Default) {
                 transitGraphRepository.resolveVehicleRouteSnapshot(
@@ -248,9 +295,111 @@ class LiveMapViewModel(
         }
     }
 
+    fun selectStopById(stopOrClusterId: String) {
+        if (stopOrClusterId.isBlank()) return
+        val cluster = _uiState.value.allStopClusters.firstOrNull {
+            it.clusterId == stopOrClusterId || stopOrClusterId in it.stopIds
+        }
+        val resolvedClusterId = cluster?.clusterId ?: stopOrClusterId
+        val resolvedStopIds = cluster?.stopIds
+
+        selectJob?.cancel()
+        stopBoardJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedVehicle = null,
+                selectedStopClusterId = resolvedClusterId,
+                selectedStopLineFilter = null,
+                isLoadingStopBoard = true
+            )
+        }
+        stopBoardJob = viewModelScope.launch {
+            val board = runCatching {
+                transitGraphRepository.loadStopVirtualBoard(
+                    stopId = resolvedClusterId,
+                    includeAllSiblingPlatforms = true,
+                    targetStopIdsOverride = resolvedStopIds
+                )
+            }.getOrNull()
+            _uiState.update { state ->
+                state.copy(
+                    selectedStopBoard = board,
+                    isLoadingStopBoard = false
+                )
+            }
+        }
+    }
+
+    fun setStopBoardLineFilter(lineShortName: String?) {
+        _uiState.update { state ->
+            val next = if (lineShortName != null && state.selectedStopLineFilter.equals(lineShortName, ignoreCase = true)) {
+                null
+            } else {
+                lineShortName
+            }
+            state.copy(selectedStopLineFilter = next)
+        }
+    }
+
+    fun refreshSelectedStopBoard(silent: Boolean = false) {
+        val currentBoard = _uiState.value.selectedStopBoard ?: return
+        val clusterId = _uiState.value.selectedStopClusterId ?: currentBoard.stopId
+        val clusterStopIds = _uiState.value.allStopClusters
+            .firstOrNull { it.clusterId == clusterId }
+            ?.stopIds
+        stopBoardJob?.cancel()
+        if (!silent) {
+            _uiState.update { it.copy(isLoadingStopBoard = true) }
+        }
+        stopBoardJob = viewModelScope.launch {
+            val board = runCatching {
+                transitGraphRepository.loadStopVirtualBoard(
+                    stopId = clusterId,
+                    includeAllSiblingPlatforms = true,
+                    targetStopIdsOverride = clusterStopIds
+                )
+            }.getOrNull()
+            _uiState.update { state ->
+                if (state.selectedStopBoard?.stopId == currentBoard.stopId) {
+                    state.copy(
+                        selectedStopBoard = board ?: state.selectedStopBoard,
+                        isLoadingStopBoard = false
+                    )
+                } else {
+                    state.copy(isLoadingStopBoard = false)
+                }
+            }
+        }
+    }
+
+    fun findVehicleLocation(vehicleId: String): Pair<Double, Double>? =
+        _uiState.value.allVehicles.firstOrNull { it.vehicleId == vehicleId }
+            ?.let { it.latitude to it.longitude }
+
     fun clearSelection() {
         selectJob?.cancel()
-        _uiState.update { it.copy(selectedVehicle = null) }
+        stopBoardJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedVehicle = null,
+                selectedStopClusterId = null,
+                selectedStopBoard = null,
+                selectedStopLineFilter = null,
+                isLoadingStopBoard = false
+            )
+        }
+    }
+
+    fun closeStopBoard() {
+        stopBoardJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedStopClusterId = null,
+                selectedStopBoard = null,
+                selectedStopLineFilter = null,
+                isLoadingStopBoard = false
+            )
+        }
     }
 
     private fun enrichVehicle(v: LiveVehicle): EnrichedMapVehicle {
@@ -305,5 +454,28 @@ class LiveMapViewModel(
                 v.headsign.contains(trimmed, ignoreCase = true)
             modeOk && queryOk
         }
+    }
+
+    private fun applyStopFilter(
+        clusters: List<MapStopCluster>,
+        filter: LiveMapVehicleFilter,
+        query: String
+    ): List<MapStopCluster> {
+        if (clusters.isEmpty()) return emptyList()
+        val trimmed = query.trim()
+        val byMode = when (filter) {
+            LiveMapVehicleFilter.ALL -> clusters
+            LiveMapVehicleFilter.TRAMS -> clusters.filter { it.hasTram }
+            LiveMapVehicleFilter.BUSES -> clusters.filter { it.hasBus }
+        }
+        if (trimmed.isEmpty()) return byMode
+        val matching = byMode.filter { c ->
+            c.stopName.contains(trimmed, ignoreCase = true) ||
+                c.boardingDirections.any { d ->
+                    d.routeShortName.equals(trimmed, ignoreCase = true) ||
+                        d.routeShortName.startsWith(trimmed, ignoreCase = true)
+                }
+        }
+        return matching.ifEmpty { byMode }
     }
 }

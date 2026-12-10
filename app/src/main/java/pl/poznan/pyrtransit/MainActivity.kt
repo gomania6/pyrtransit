@@ -1,10 +1,7 @@
 package pl.poznan.pyrtransit
 
 import android.Manifest
-import android.content.Context
 import android.content.Intent
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -89,6 +86,7 @@ import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.notifications.TripNotificationManager
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
@@ -146,9 +144,17 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            var lastScheduledWifiOnly: Boolean? = null
             preferencesRepository.appSettings.collect { settings ->
                 realtimeIntervalMs = settings.realtimePollIntervalSec * 1_000L
                 locationProvider.preferHighAccuracy = settings.highAccuracyGps
+                if (lastScheduledWifiOnly != settings.autoUpdateWifiOnly) {
+                    lastScheduledWifiOnly = settings.autoUpdateWifiOnly
+                    GtfsSyncWorker.scheduleBackgroundSync(
+                        context = applicationContext,
+                        wifiOnly = settings.autoUpdateWifiOnly
+                    )
+                }
             }
         }
 
@@ -165,15 +171,16 @@ class MainActivity : ComponentActivity() {
             }
             val settings = preferencesRepository.getAppSettings()
             val needsEmergencyRecovery = transitGraphRepository.todayUncoveredByHybrid
-            if (needsEmergencyRecovery || (settings.autoUpdateSchedule && isOnUnmeteredWifi())) {
+            if (needsEmergencyRecovery || (settings.autoUpdateSchedule && isAutoUpdateNetworkAllowed(settings.autoUpdateWifiOnly))) {
                 checkAndAutoUpdateScheduleInBackground(forceEmergencyFallback = needsEmergencyRecovery)
             }
         }
 
-        // Фоново по Wi-Fi проверяем обновления карты (PMTiles + SHA-256), пешеходного графа и FTS5-адресов
+        // Фоново проверяем обновления карты (PMTiles + SHA-256), пешеходного графа и FTS5-адресов
+        // с учётом настройки «Автообновление только по Wi-Fi»
         lifecycleScope.launch(Dispatchers.IO) {
             val settings = preferencesRepository.getAppSettings()
-            if (settings.autoUpdateSchedule && isOnUnmeteredWifi()) {
+            if (settings.autoUpdateSchedule && isAutoUpdateNetworkAllowed(settings.autoUpdateWifiOnly)) {
                 mapDownloader.syncMapAndOsmPacksIfUpdated(
                     forceDownload = false,
                     onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
@@ -305,13 +312,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun isOnUnmeteredWifi(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val active = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(active) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    private fun isAutoUpdateNetworkAllowed(wifiOnly: Boolean): Boolean =
+        GtfsSyncWorker.isAutoUpdateNetworkAllowed(
+            wifiOnly = wifiOnly,
+            isUnmetered = GtfsSyncWorker.isOnUnmeteredNetwork(this),
+            hasInternet = GtfsSyncWorker.hasInternetConnection(this)
+        )
 
     /**
      * Тихая проверка обновлений расписания ZTM при запуске приложения (в фоне на IO):
@@ -428,6 +434,9 @@ private fun OffDojadeNavGraph(
     val isZtm = isZtmPoznanTheme
 
     fun navigateToTab(route: String) {
+        if (currentRoute == route || navController.currentDestination?.route == route) {
+            return
+        }
         navController.navigate(route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
