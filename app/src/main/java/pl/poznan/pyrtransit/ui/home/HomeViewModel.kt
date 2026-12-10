@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.home
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -55,6 +56,7 @@ enum class ActiveStopField {
     TO
 }
 
+@Immutable
 data class HomeUiState(
     /** Выбранный Пункт А (`null` = текущее GPS-местоположение) */
     val fromEndpoint: RouteEndpoint? = null,

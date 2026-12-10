@@ -111,6 +111,15 @@ object DepartureStatusResolver {
     }
 
     /**
+     * Округление таймеров в UI: `((etaMillis - nowMillis + 30_000) / 60_000).coerceAtLeast(0)`.
+     */
+    fun roundMinutesFromMillis(etaMillis: Long, nowMillis: Long): Int =
+        (((etaMillis - nowMillis) + 30_000L) / 60_000L).toInt().coerceAtLeast(0)
+
+    fun roundMinutesFromDeltaSec(deltaSec: Int): Int =
+        roundMinutesFromMillis(deltaSec * 1_000L, 0L)
+
+    /**
      * Стабилизированный расчёт оставшихся минут до отправления с защитой от отката назад
      * («2 мин → 1 мин → 2 мин») при незначительном дрейфе задержки.
      */
@@ -120,7 +129,7 @@ object DepartureStatusResolver {
         previousDelaySec: Int?,
         currentDelaySec: Int
     ): Int {
-        val computedMinutes = (rawRemainingSec / 60).coerceAtLeast(0)
+        val computedMinutes = roundMinutesFromDeltaSec(rawRemainingSec)
         if (previousShownMinutes == null) return computedMinutes
         // Разрешаем рост счётчика минут только при реальном существенном росте задержки (>= 45 сек)
         val delayDelta = if (previousDelaySec != null) currentDelaySec - previousDelaySec else 0
@@ -176,7 +185,7 @@ object DepartureStatusResolver {
      * - `deltaSec < -59`: [DepartureStatus.Departed] (`(-deltaSec / 60).coerceAtLeast(1)`, т.е. `-119..-60` -> `1` мин).
      */
     fun resolveStaticStatus(deltaSec: Int): DepartureStatus = when {
-        deltaSec > 0 -> DepartureStatus.Upcoming(minutesUntilDeparture = deltaSec / 60)
+        deltaSec > 0 -> DepartureStatus.Upcoming(minutesUntilDeparture = roundMinutesFromDeltaSec(deltaSec))
         deltaSec >= -STATIC_DEPARTURE_GRACE_SEC -> DepartureStatus.Approaching
         else -> DepartureStatus.Departed(minutesAgo = ((-deltaSec) / 60).coerceAtLeast(1))
     }
@@ -234,7 +243,7 @@ object DepartureStatusResolver {
                 scheduledDepartureSec = scheduledDep,
                 liveDelaySec = effectiveDelay,
                 predictedDepartureSec = predictedDep,
-                status = DepartureStatus.Upcoming(minutesUntilDeparture = deltaSec / 60),
+                status = DepartureStatus.Upcoming(minutesUntilDeparture = roundMinutesFromDeltaSec(deltaSec)),
                 hasRealtimeSignal = hasRealtime,
                 isDelayed = isDelayed
             )

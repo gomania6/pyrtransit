@@ -363,21 +363,60 @@ object ViaRouteComposer {
 
         combinedLegs.addAll(stage2.legs)
 
-        // Проверка строгой монотонности сквозного времени
-        val journeyStart = combinedLegs.first().startTimeSec
-        val journeyEnd = combinedLegs.last().endTimeSec
-        if (journeyEnd <= journeyStart) return null
-        for (i in combinedLegs.indices) {
-            val leg = combinedLegs[i]
-            if (leg.endTimeSec < leg.startTimeSec) return null
-            if (i > 0 && leg.startTimeSec < combinedLegs[i - 1].endTimeSec) return null
+        // Склейка последовательных пеших сегментов (если stage1 завершился WALK, а stage2 начался с WALK)
+        val mergedLegs = ArrayList<JourneyLeg>(combinedLegs.size)
+        for (leg in combinedLegs) {
+            val prev = mergedLegs.lastOrNull()
+            if (prev is JourneyLeg.WalkLeg && leg is JourneyLeg.WalkLeg) {
+                val straightDist = GeoUtils.haversineMeters(
+                    prev.fromLat, prev.fromLon,
+                    leg.toLat, leg.toLon
+                )
+                val routed = if (straightDist > 15.0) {
+                    pedestrianRouter?.routeFastSync(
+                        fromLat = prev.fromLat,
+                        fromLon = prev.fromLon,
+                        toLat = leg.toLat,
+                        toLon = leg.toLon,
+                        walkingSpeedMps = walkingSpeedMps
+                    )
+                } else {
+                    null
+                }
+                val distMeters = routed?.distanceMeters ?: straightDist.roundToInt().coerceAtLeast(1)
+                val walkSec = routed?.durationSeconds
+                    ?: if (straightDist <= 15.0) 0 else GeoUtils.walkingTimeSeconds(straightDist, walkingSpeedMps)
+                val poly = routed?.points?.takeIf { it.size >= 2 }
+                    ?: listOf(prev.fromLat to prev.fromLon, leg.toLat to leg.toLon)
+                mergedLegs[mergedLegs.lastIndex] = prev.copy(
+                    toStopId = leg.toStopId,
+                    toName = leg.toName,
+                    toLat = leg.toLat,
+                    toLon = leg.toLon,
+                    distanceMeters = distMeters,
+                    endTimeSec = prev.startTimeSec + walkSec,
+                    polyline = poly
+                )
+            } else {
+                mergedLegs.add(leg)
+            }
         }
 
-        val combinedTransitLegs = combinedLegs.filterIsInstance<JourneyLeg.TransitLeg>()
+        // Проверка строгой монотонности сквозного времени
+        val journeyStart = mergedLegs.first().startTimeSec
+        val journeyEnd = mergedLegs.last().endTimeSec
+        if (journeyEnd <= journeyStart) return null
+        for (i in mergedLegs.indices) {
+            val leg = mergedLegs[i]
+            if (leg.endTimeSec < leg.startTimeSec) return null
+            if (i > 0 && leg.startTimeSec < mergedLegs[i - 1].endTimeSec) return null
+        }
+
+        val combinedTransitLegs = mergedLegs.filterIsInstance<JourneyLeg.TransitLeg>()
         if (combinedTransitLegs.isEmpty()) return null
 
         val ticket = ZtmTicketCalculator.calculateForLegs(
-            legs = combinedLegs,
+            legs = mergedLegs,
             isUlgowy = isUlgowy
         )
 
@@ -389,7 +428,7 @@ object ViaRouteComposer {
 
         return TransitJourney(
             id = id,
-            legs = combinedLegs,
+            legs = mergedLegs,
             departureTimeSec = journeyStart,
             arrivalTimeSec = journeyEnd,
             transferCount = (combinedTransitLegs.size - 1).coerceAtLeast(0),
@@ -418,8 +457,8 @@ object ViaRouteComposer {
                 { -it.departureTimeSec },
                 { GeneralizedCostRanker.score(it, tripSettings) },
                 { it.transferCount },
-                { it.totalWalkMeters }
-            )
+                { it.totalWalkSeconds }
+            ).then(GeneralizedCostRanker.deterministicTieBreaker)
         )
         for (j in sortedCandidates) {
             val sig = "${j.departureTimeSec}|${j.arrivalTimeSec}|${GeneralizedCostRanker.lineChainSignature(j)}"
@@ -432,8 +471,8 @@ object ViaRouteComposer {
                 { it.arrivalTimeSec },
                 { -it.departureTimeSec },
                 { it.transferCount },
-                { it.totalWalkMeters }
-            )
+                { it.totalWalkSeconds }
+            ).then(GeneralizedCostRanker.deterministicTieBreaker)
         )
     }
 

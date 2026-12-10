@@ -98,6 +98,12 @@ object ZtmTicketCalculator {
         val pureSec = (lastZtm.alightingStop.scheduledTimeSec - firstZtm.boardingStop.scheduledTimeSec)
             .coerceAtLeast(60)
         val pureMinutes = ceil(pureSec / 60.0).toInt()
+        val effectiveSec = (lastZtm.alightingStop.effectiveTimeSec - firstZtm.boardingStop.effectiveTimeSec)
+            .coerceAtLeast(60)
+        // Задержка до посадки первого рейса сдвигает начало действия билета, а не удлиняет поездку:
+        // учитываем только дополнительное опоздание, накопленное уже в пути / на пересадках.
+        val inTripDelaySec = (effectiveSec - pureSec).coerceAtLeast(0)
+        val delayMinutes = ceil(inTripDelaySec / 60.0).toInt()
 
         // Разбиваем маршрут на отдельные участки ZTM, разделённые ж/д сегментами (например, до поезда и после поезда),
         // чтобы сравнить стоимость одного сквозного билета с суммой отдельных билетов на каждый участок ZTM.
@@ -120,8 +126,12 @@ object ZtmTicketCalculator {
                     segment.last().alightingStop.scheduledTimeSec -
                         segment.first().boardingStop.scheduledTimeSec
                     ).coerceAtLeast(60)
+                val segEffSec = (
+                    segment.last().alightingStop.effectiveTimeSec -
+                        segment.first().boardingStop.effectiveTimeSec
+                    ).coerceAtLeast(60)
                 val segPureMin = ceil(segPureSec / 60.0).toInt()
-                val segDelayMin = ceil(segment.sumOf { it.delaySeconds.coerceAtLeast(0) } / 60.0).toInt()
+                val segDelayMin = ceil((segEffSec - segPureSec).coerceAtLeast(0) / 60.0).toInt()
                 val segEstimatedMin = segPureMin + segDelayMin + ZtmTariffConfig.SAFETY_BUFFER_MINUTES
                 ZtmTariffConfig.TIME_TICKETS.firstOrNull { segEstimatedMin <= it.maxMinutes }
                     ?: ZtmTariffConfig.TIME_TICKETS.last()
@@ -129,11 +139,6 @@ object ZtmTicketCalculator {
         } else {
             emptyList()
         }
-
-        // Суммарное положительное опоздание только на участках ZTM
-        val totalPositiveDelaySec = ztmLegs
-            .sumOf { it.delaySeconds.coerceAtLeast(0) }
-        val delayMinutes = ceil(totalPositiveDelaySec / 60.0).toInt()
 
         val totalStopsPassed = ztmLegs.sumOf { it.stopsPassed }
 

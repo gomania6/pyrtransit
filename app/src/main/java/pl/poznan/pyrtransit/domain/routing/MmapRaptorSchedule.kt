@@ -1,12 +1,13 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver
 import pl.poznan.pyrtransit.data.local.RouteUiRow
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Лёгкий in-memory кэш метаданных UI из `ui_meta.db` (~2500 остановок и ~300 маршрутов).
@@ -39,6 +40,74 @@ class UiMetaCache(
     ).apply {
         for (r in routesUi) {
             if (r.routeUiIdx in indices) this[r.routeUiIdx] = r
+        }
+    }
+
+    private val isSortedByLat: Boolean = run {
+        var sorted = true
+        for (i in 1 until stopLats.size) {
+            if (stopLats[i] < stopLats[i - 1]) {
+                sorted = false
+                break
+            }
+        }
+        sorted
+    }
+
+    private val latSortedIndices: IntArray? = if (isSortedByLat) {
+        null
+    } else {
+        Array(stops.size) { it }
+            .apply { sortWith(compareBy<Int>({ stopLats[it] }, { stopLons[it] }, { it })) }
+            .toIntArray()
+    }
+
+    private val latSortedLats: DoubleArray = if (isSortedByLat) {
+        stopLats
+    } else {
+        val idxs = latSortedIndices!!
+        DoubleArray(idxs.size) { stopLats[idxs[it]] }
+    }
+
+    private val latSortedLons: DoubleArray = if (isSortedByLat) {
+        stopLons
+    } else {
+        val idxs = latSortedIndices!!
+        DoubleArray(idxs.size) { stopLons[idxs[it]] }
+    }
+
+    fun forEachStopWithinRadius(
+        lat: Double,
+        lon: Double,
+        maxMeters: Double,
+        action: (stopIdx: Int, distMeters: Double) -> Unit
+    ) {
+        val n = latSortedLats.size
+        if (n == 0 || maxMeters < 0.0) return
+        val latDelta = maxMeters / GeoUtils.METERS_PER_DEG_LAT
+        val minLat = lat - latDelta
+        val maxLat = lat + latDelta
+        val maxDistSq = maxMeters * maxMeters
+
+        var lo = 0
+        var hi = n
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (latSortedLats[mid] < minLat) lo = mid + 1 else hi = mid
+        }
+
+        val sortedIdx = latSortedIndices
+        var pos = lo
+        while (pos < n) {
+            val candLat = latSortedLats[pos]
+            if (candLat > maxLat) break
+            val candLon = latSortedLons[pos]
+            val distSq = GeoUtils.fastFlatDistanceSqMeters(lat, lon, candLat, candLon)
+            if (distSq <= maxDistSq) {
+                val origStopIdx = sortedIdx?.get(pos) ?: pos
+                action(origStopIdx, sqrt(distSq))
+            }
+            pos++
         }
     }
 }
@@ -201,20 +270,22 @@ class MmapRaptorSchedule(
 
     private val nearbyStopsCache = ConcurrentHashMap<String, List<Pair<Int, Double>>>()
 
+    override fun forEachStopWithinRadius(
+        lat: Double,
+        lon: Double,
+        maxMeters: Double,
+        action: (stopIdx: Int, distMeters: Double) -> Unit
+    ) {
+        uiCache.forEachStopWithinRadius(lat, lon, maxMeters, action)
+    }
+
     override fun findStopsWithinRadiusCached(lat: Double, lon: Double, maxMeters: Double): List<Pair<Int, Double>> {
         val key = "${Math.round(lat * 100_000.0)}|${Math.round(lon * 100_000.0)}|${maxMeters.toInt()}"
         nearbyStopsCache[key]?.let { return it }
 
-        val latDelta = maxMeters / 111_000.0 + 0.0005
-        val lonDelta = maxMeters / 68_000.0 + 0.0005
         val hits = ArrayList<Pair<Int, Double>>(24)
-        for (i in 0 until stopCount) {
-            if (abs(stopLats[i] - lat) > latDelta) continue
-            if (abs(stopLons[i] - lon) > lonDelta) continue
-            val straightDist = GeoUtils.haversineMeters(lat, lon, stopLats[i], stopLons[i])
-            if (straightDist <= maxMeters) {
-                hits.add(i to straightDist)
-            }
+        uiCache.forEachStopWithinRadius(lat, lon, maxMeters) { idx, dist ->
+            hits.add(idx to dist)
         }
         if (nearbyStopsCache.size > 256) nearbyStopsCache.clear()
         nearbyStopsCache[key] = hits
@@ -223,8 +294,27 @@ class MmapRaptorSchedule(
 
     override fun resolveTripDelayArray(tripDelays: Map<String, Int>): IntArray? {
         if (tripDelays.isEmpty()) return null
+        if (store.isBoundToBackgroundMap(tripDelays)) {
+            return store.rtDelaysSec
+        }
         store.applyLiveDelays(tripDelays)
-        return store.liveDelaysSec
+        return store.rtDelaysSec
+    }
+
+    override fun liveMaxDelaySec(tripDelays: Map<String, Int>): Int {
+        if (tripDelays.isEmpty()) return 0
+        if (!store.isBoundToBackgroundMap(tripDelays)) {
+            store.applyLiveDelays(tripDelays)
+        }
+        return store.maxLiveDelaySec
+    }
+
+    override fun liveMaxEarlySec(tripDelays: Map<String, Int>): Int {
+        if (tripDelays.isEmpty()) return 0
+        if (!store.isBoundToBackgroundMap(tripDelays)) {
+            store.applyLiveDelays(tripDelays)
+        }
+        return store.maxLiveEarlySec
     }
 
     /**

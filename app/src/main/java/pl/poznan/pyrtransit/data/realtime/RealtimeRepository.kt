@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.data.realtime
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -30,6 +31,7 @@ sealed interface RealtimeStatus {
     ) : RealtimeStatus
 }
 
+@Immutable
 data class LiveVehicle(
     val vehicleId: String,
     val label: String,
@@ -49,12 +51,14 @@ data class LiveVehicle(
     val inferredDelaySeconds: Int? = null
 )
 
+@Immutable
 data class StopTimeDelayEntry(
     val stopId: String?,
     val stopSequence: Int?,
     val delaySeconds: Int
 )
 
+@Immutable
 data class TripRealtimeUpdate(
     val tripId: String,
     val routeId: String? = null,
@@ -125,7 +129,7 @@ class RealtimeRepository(
         tripUpdates.keys.removeIf { it.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX) }
 
         if (store != null) {
-            store.clearLiveDelays()
+            store.beginBackgroundDelayUpdate()
             if (tripDelaysSec.isNotEmpty()) {
                 val rawEntries = tripDelaysSec.entries
                     .filter { !it.key.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX) }
@@ -133,13 +137,14 @@ class RealtimeRepository(
                 for ((rawId, delay) in rawEntries) {
                     val idx = store.findTripIndexByGtfsId(rawId)
                     if (idx >= 0) {
-                        store.liveDelaysSec[idx] = delay
+                        store.setBackgroundLiveDelay(idx, delay)
                         val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
                         tripDelaysSec[idxKey] = delay
                         tripUpdates[rawId]?.let { tripUpdates[idxKey] = it }
                     }
                 }
             }
+            store.commitBackgroundDelayUpdate(tripDelaysSec)
         }
 
         if (_vehicles.value.isNotEmpty()) {
@@ -214,7 +219,7 @@ class RealtimeRepository(
                 val updatedCore = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size + 32)
                 val seenInFeed = HashSet<String>(tripFeed.entity.size * 2)
                 val store = binaryStore
-                store?.clearLiveDelays()
+                store?.beginBackgroundDelayUpdate()
 
                 for (entity in tripFeed.entity) {
                     val tu = entity.trip_update ?: continue
@@ -272,7 +277,7 @@ class RealtimeRepository(
                     if (store != null) {
                         val idx = store.findTripIndexByGtfsId(tripId)
                         if (idx >= 0) {
-                            store.liveDelaysSec[idx] = stabilizedTripDelay
+                            store.setBackgroundLiveDelay(idx, stabilizedTripDelay)
                             val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
                             updatedDelays[idxKey] = stabilizedTripDelay
                             updatedDetail[idxKey] = updateObj
@@ -304,7 +309,7 @@ class RealtimeRepository(
                             if (store != null) {
                                 val idx = store.findTripIndexByGtfsId(prevTripId)
                                 if (idx >= 0) {
-                                    store.liveDelaysSec[idx] = keptDelay
+                                    store.setBackgroundLiveDelay(idx, keptDelay)
                                     val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
                                     updatedDelays[idxKey] = keptDelay
                                     if (keptDetail != null) updatedDetail[idxKey] = keptDetail
@@ -321,6 +326,7 @@ class RealtimeRepository(
 
                 tripDelaysSec.clear()
                 tripDelaysSec.putAll(updatedDelays)
+                store?.commitBackgroundDelayUpdate(tripDelaysSec)
                 tripUpdates.clear()
                 tripUpdates.putAll(updatedDetail)
                 coreTripUpdates.clear()

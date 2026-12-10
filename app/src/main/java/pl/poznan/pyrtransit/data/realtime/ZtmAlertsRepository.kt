@@ -1,6 +1,7 @@
 package pl.poznan.pyrtransit.data.realtime
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.GZIPInputStream
 
+@Immutable
 @Serializable
 data class ZtmServiceAlert(
     val id: String,

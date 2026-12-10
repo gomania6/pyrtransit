@@ -12,6 +12,21 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
+enum class WalkDistanceSource {
+    OFFLINE_GRAPH,
+    FALLBACK,
+    DIRECT_SHORT,
+    LEARNED_SHORTCUT,
+    EXACT_STOP
+}
+
+data class WalkAccessEstimate(
+    val distanceMeters: Int,
+    val durationSeconds: Int,
+    val source: WalkDistanceSource,
+    val straightMeters: Int
+)
+
 data class PedestrianRoute(
     val points: List<Pair<Double, Double>>,
     val distanceMeters: Int,
@@ -41,12 +56,18 @@ class PedestrianRouter {
     private var loadedGraphLastModified: Long = -1L
 
     private val routeCache = ConcurrentHashMap<String, CachedRawWalk>()
-    private val multiWalkCache = ConcurrentHashMap<String, IntArray>()
+    private val multiWalkCache = ConcurrentHashMap<String, CachedMultiWalk>()
 
     private data class CachedRawWalk(
         val points: List<Pair<Double, Double>>,
         val distanceMeters: Int,
         val isFromRoadGraph: Boolean
+    )
+
+    private class CachedMultiWalk(
+        val distances: IntArray,
+        val sources: Array<WalkDistanceSource>,
+        val straights: IntArray
     )
 
     constructor(
@@ -174,39 +195,162 @@ class PedestrianRouter {
         targets: List<Pair<Double, Double>>,
         walkingSpeedMps: Double = DEFAULT_WALKING_SPEED_MPS,
         maxStraightMeters: Double = 650.0
-    ): List<Pair<Int, Int>> {
+    ): List<Pair<Int, Int>> = computeMultiSourceWalkEstimates(
+        fromLat = fromLat,
+        fromLon = fromLon,
+        targets = targets,
+        walkingSpeedMps = walkingSpeedMps,
+        maxStraightMeters = maxStraightMeters
+    ).map { it.distanceMeters to it.durationSeconds }
+
+    /**
+     * Вычисляет пешие подходы до всех целевых остановок [targets] с явным указанием источника
+     * расстояния ([WalkDistanceSource.OFFLINE_GRAPH], [WalkDistanceSource.DIRECT_SHORT] или
+     * [WalkDistanceSource.FALLBACK]).
+     *
+     * Гарантии согласованности с [routeFastSync]:
+     * 1. Лимит графа `maxGraphDist` не обрезается искусственно на 1800 м — согласован с `routeAStar` (до 4000 м)
+     *    и учитывает реальную максимальную прямую дистанцию среди [targets].
+     * 2. Если ограниченный Дейкстра не успел дойти до отдельных целей (например, из-за лимита узлов),
+     *    выполняется точечный дорасчёт `routeAStar`, чтобы `multi-source` и `routeFastSync` давали
+     *    одинаковую дистанцию.
+     * 3. Если офлайн-граф загружен и часть остановок рассчитана по графу, а для другой остановки путь
+     *    в графе отсутствует (разрыв/недоступность), fallback калибруется не ниже фактического
+     *    дорожного коэффициента окрестности (минимум [GRAPH_MISSING_FALLBACK_DETOUR_FACTOR]),
+     *    чтобы недоступная в графе дальняя остановка никогда не занижала дистанцию относительно
+     *    проверенного пути по тротуарам.
+     */
+    fun computeMultiSourceWalkEstimates(
+        fromLat: Double,
+        fromLon: Double,
+        targets: List<Pair<Double, Double>>,
+        walkingSpeedMps: Double = DEFAULT_WALKING_SPEED_MPS,
+        maxStraightMeters: Double = 650.0
+    ): List<WalkAccessEstimate> {
         if (targets.isEmpty()) return emptyList()
-        val cacheKey = buildMultiWalkCacheKey(fromLat, fromLon, targets, maxStraightMeters)
-        val rawDists = multiWalkCache[cacheKey]?.takeIf { it.size == targets.size } ?: run {
+        var actualMaxStraight = 0.0
+        val straightsDouble = DoubleArray(targets.size) { idx ->
+            val (tLat, tLon) = targets[idx]
+            GeoUtils.haversineMeters(fromLat, fromLon, tLat, tLon).also { d ->
+                if (d > actualMaxStraight) actualMaxStraight = d
+            }
+        }
+        val effectiveStraightBound = maxOf(maxStraightMeters, actualMaxStraight)
+        val cacheKey = buildMultiWalkCacheKey(fromLat, fromLon, targets, effectiveStraightBound)
+        val cached = multiWalkCache[cacheKey]?.takeIf { it.distances.size == targets.size } ?: run {
             val graph = getOrLoadGraph()
-            val maxGraphDist = (maxStraightMeters * 1.8 + 150.0).coerceIn(450.0, 1_800.0)
+            val maxGraphDist = (effectiveStraightBound * 2.2 + 250.0)
+                .coerceIn(600.0, MAX_MULTI_SOURCE_GRAPH_DIST_METERS)
+            val maxExpanded = if (maxGraphDist > 1_800.0) 64_000 else 32_000
             val graphDists = graph?.computeWalkDistancesToTargets(
                 fromLat = fromLat,
                 fromLon = fromLon,
                 targets = targets,
-                maxGraphDistMeters = maxGraphDist
+                maxGraphDistMeters = maxGraphDist,
+                maxExpandedNodes = maxExpanded
             )
-            IntArray(targets.size) { idx ->
-                val (tLat, tLon) = targets[idx]
-                val straight = GeoUtils.haversineMeters(fromLat, fromLon, tLat, tLon)
+
+            val resolvedDists = IntArray(targets.size)
+            val resolvedSources = Array(targets.size) { WalkDistanceSource.FALLBACK }
+            val straightsInt = IntArray(targets.size) { straightsDouble[it].roundToInt().coerceAtLeast(1) }
+
+            val unresolvedIndices = ArrayList<Int>(4)
+            for (idx in targets.indices) {
+                val straight = straightsDouble[idx]
+                if (straight < SHORT_DIRECT_THRESHOLD_METERS) {
+                    resolvedDists[idx] = straightsInt[idx]
+                    resolvedSources[idx] = WalkDistanceSource.DIRECT_SHORT
+                    continue
+                }
                 val gd = graphDists?.getOrNull(idx) ?: -1
                 if (gd > 0 && !isAnomalousShortDetour(straight, gd)) {
-                    gd
+                    resolvedDists[idx] = gd
+                    resolvedSources[idx] = WalkDistanceSource.OFFLINE_GRAPH
                 } else {
-                    if (straight < SHORT_DIRECT_THRESHOLD_METERS) {
-                        straight.roundToInt().coerceAtLeast(1)
-                    } else {
-                        (straight * FALLBACK_STREET_DETOUR_FACTOR).roundToInt().coerceAtLeast(1)
+                    resolvedDists[idx] = -1
+                    if (graph != null && straight <= maxGraphDist) {
+                        unresolvedIndices.add(idx)
                     }
                 }
-            }.also { computed ->
+            }
+
+            // Точечный дорасчёт через A* для целей, не разрешённых multi-source Дейкстрой
+            if (graph != null && unresolvedIndices.isNotEmpty()) {
+                val retryOrder = unresolvedIndices
+                    .sortedBy { straightsDouble[it] }
+                    .take(MAX_ASTAR_FALLBACK_RETRIES)
+                for (idx in retryOrder) {
+                    val straight = straightsDouble[idx]
+                    val (tLat, tLon) = targets[idx]
+                    val aStarRoute = graph.routeAStar(
+                        fromLat = fromLat,
+                        fromLon = fromLon,
+                        toLat = tLat,
+                        toLon = tLon,
+                        maxGraphDistMeters = maxGraphDist
+                    )
+                    val sane = aStarRoute != null &&
+                        aStarRoute.distanceMeters <= (straight * 3.0 + 350.0) &&
+                        !isAnomalousShortDetour(straight, aStarRoute.distanceMeters)
+                    if (sane) {
+                        resolvedDists[idx] = aStarRoute!!.distanceMeters
+                        resolvedSources[idx] = WalkDistanceSource.OFFLINE_GRAPH
+                    }
+                }
+            }
+
+            // Калибруем коэффициент fallback для целей, не найденных в загруженном графе
+            var observedRatioSum = 0.0
+            var observedRatioCount = 0
+            var maxObservedRatio = 0.0
+            if (graph != null) {
+                for (idx in targets.indices) {
+                    if (resolvedSources[idx] == WalkDistanceSource.OFFLINE_GRAPH && straightsDouble[idx] >= 80.0) {
+                        val ratio = resolvedDists[idx] / straightsDouble[idx]
+                        if (ratio in 1.0..2.2) {
+                            observedRatioSum += ratio
+                            observedRatioCount++
+                            if (ratio > maxObservedRatio) maxObservedRatio = ratio
+                        }
+                    }
+                }
+            }
+            val fallbackFactor = if (graph != null && observedRatioCount > 0) {
+                val meanObserved = observedRatioSum / observedRatioCount
+                maxOf(GRAPH_MISSING_FALLBACK_DETOUR_FACTOR, meanObserved, maxObservedRatio * 0.95)
+                    .coerceIn(GRAPH_MISSING_FALLBACK_DETOUR_FACTOR, MAX_CALIBRATED_FALLBACK_DETOUR_FACTOR)
+            } else if (graph != null) {
+                GRAPH_MISSING_FALLBACK_DETOUR_FACTOR
+            } else {
+                FALLBACK_STREET_DETOUR_FACTOR
+            }
+
+            for (idx in targets.indices) {
+                if (resolvedDists[idx] <= 0) {
+                    val straight = straightsDouble[idx]
+                    resolvedDists[idx] = (straight * fallbackFactor).roundToInt().coerceAtLeast(straightsInt[idx])
+                    resolvedSources[idx] = WalkDistanceSource.FALLBACK
+                }
+            }
+
+            CachedMultiWalk(
+                distances = resolvedDists,
+                sources = resolvedSources,
+                straights = straightsInt
+            ).also { computed ->
                 if (multiWalkCache.size > 256) multiWalkCache.clear()
                 multiWalkCache[cacheKey] = computed
             }
         }
-        return List(rawDists.size) { idx ->
-            val distMeters = rawDists[idx]
-            distMeters to walkingTimeSeconds(distMeters, walkingSpeedMps)
+
+        return List(cached.distances.size) { idx ->
+            val distMeters = cached.distances[idx]
+            WalkAccessEstimate(
+                distanceMeters = distMeters,
+                durationSeconds = walkingTimeSeconds(distMeters, walkingSpeedMps),
+                source = cached.sources[idx],
+                straightMeters = cached.straights[idx]
+            )
         }
     }
 
@@ -339,7 +483,11 @@ class PedestrianRouter {
         const val DEFAULT_WALKING_SPEED_MPS = RoutingConfig.WALK_SPEED_MPS
         private const val SHORT_DIRECT_THRESHOLD_METERS = 15.0
         private const val OSRM_SKIP_SHORT_METERS = 15.0
-        private const val FALLBACK_STREET_DETOUR_FACTOR = 1.25
+        const val FALLBACK_STREET_DETOUR_FACTOR = 1.25
+        private const val GRAPH_MISSING_FALLBACK_DETOUR_FACTOR = 1.40
+        private const val MAX_CALIBRATED_FALLBACK_DETOUR_FACTOR = 2.0
+        private const val MAX_MULTI_SOURCE_GRAPH_DIST_METERS = 4_000.0
+        private const val MAX_ASTAR_FALLBACK_RETRIES = 16
 
         /**
          * Защита от «кружных» аномалий пешеходного графа OSM (разорванный тротуар/переход)

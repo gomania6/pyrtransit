@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.details
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.async
@@ -73,6 +74,7 @@ object RouteLegColors {
     }
 }
 
+@Immutable
 data class RouteShapePolyline(
     val legIndex: Int,
     val isTram: Boolean,
@@ -81,6 +83,7 @@ data class RouteShapePolyline(
     val coordinates: List<Pair<Double, Double>>
 )
 
+@Immutable
 data class RouteDetailsUiState(
     val journey: TransitJourney? = null,
     /** Активные участки маршрута транспорта (от посадки до высадки — полная непрозрачность) */

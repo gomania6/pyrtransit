@@ -382,15 +382,15 @@ class RaptorComprehensiveUpgradeTest {
             )
         }
 
-        // 1. Проверка точных формул score для BEST (1.8 / 5.0), CONVENIENT (2.2 / 10.0), FASTEST (1.2 / 2.0)
-        //    totalDuration = 20 мин, walk = 5 мин, transfers = 1
+        // 1. Проверка точных формул GeneralizedCost:
+        //    totalDuration = 20 мин (12 в салоне, 3 мин ожидание, 5 мин ходьба), transfers = 1, price = 3.0 zł (* 1.5 = 4.5)
         val sample = makeJourney("sample", sec(10, 0), sec(10, 20), walkSec = 5 * 60, lines = listOf("10", "5"))
-        // BEST: 20 + (1.8 - 1.0)*5 + 5.0*1 = 20 + 4.0 + 5.0 = 29.0
-        assertEquals(29.0, GeneralizedCostRanker.computeGeneralizedCost(sample, RoutePreference.BEST), 0.001)
-        // CONVENIENT: 20 + (2.2 - 1.0)*5 + 10.0*1 = 20 + 6.0 + 10.0 = 36.0
-        assertEquals(36.0, GeneralizedCostRanker.computeGeneralizedCost(sample, RoutePreference.CONVENIENT), 0.001)
-        // FASTEST: 20 + (1.2 - 1.0)*5 + 2.0*1 = 20 + 1.0 + 2.0 = 23.0
-        assertEquals(23.0, GeneralizedCostRanker.computeGeneralizedCost(sample, RoutePreference.FASTEST), 0.001)
+        // BEST (W_walk=2.2, W_wait=1.2, W_transfer=6.0): 12.0 + 3.6 + 11.0 + 6.0 + 4.5 = 37.1
+        assertEquals(37.1, GeneralizedCostRanker.computeGeneralizedCost(sample, RoutePreference.BEST), 0.001)
+        // CONVENIENT (W_walk=3.0, W_wait=1.2, W_transfer=12.0): 12.0 + 3.6 + 15.0 + 12.0 + 4.5 = 47.1
+        assertEquals(47.1, GeneralizedCostRanker.computeGeneralizedCost(sample, RoutePreference.CONVENIENT), 0.001)
+        // FASTEST (W_walk=1.4, W_wait=1.2, W_transfer=3.0): 12.0 + 3.6 + 7.0 + 3.0 + 4.5 = 30.1
+        assertEquals(30.1, GeneralizedCostRanker.computeGeneralizedCost(sample, RoutePreference.FASTEST), 0.001)
 
         // 2. Прямой рейс (20 мин, 0 пересадок, score=20) побеждает пересадку (18 мин, 1 пересадка, score=23, выигрыш 2 мин < 3 мин)
         val direct = makeJourney("direct", sec(10, 0), sec(10, 20), walkSec = 0, lines = listOf("213"))

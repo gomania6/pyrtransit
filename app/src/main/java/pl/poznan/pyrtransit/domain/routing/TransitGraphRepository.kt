@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -2390,12 +2391,14 @@ enum class StaticVariantKind {
     VARIANT_DESTINATION
 }
 
+@Immutable
 data class StaticTimetableVariantNote(
     val code: String,
     val kind: StaticVariantKind,
     val targetLabel: String
 )
 
+@Immutable
 data class StaticDepartureEntry(
     val departureTimeSec: Int,
     val isLowFloor: Boolean,
@@ -2403,6 +2406,7 @@ data class StaticDepartureEntry(
     val variantCode: String? = null
 )
 
+@Immutable
 data class StaticStopTimetable(
     val stopId: String,
     val stopName: String,
@@ -2416,6 +2420,7 @@ data class StaticStopTimetable(
     val variantLegend: List<StaticTimetableVariantNote> = emptyList()
 )
 
+@Immutable
 data class StaticDirectionTimetable(
     val directionId: Int,
     val headsign: String,

@@ -1237,7 +1237,10 @@ def build_hybrid_artifacts(
     for tr in trips:
         for _, sid, _, _, _ in tr.stop_times:
             used_stop_ids.add(sid)
-    sorted_stop_ids = sorted(used_stop_ids)
+    sorted_stop_ids = sorted(
+        used_stop_ids,
+        key=lambda sid: (round(stops[sid].lat, 6), round(stops[sid].lon, 6), sid),
+    )
     stop_id_to_idx = {sid: idx for idx, sid in enumerate(sorted_stop_ids)}
     num_stops = len(sorted_stop_ids)
 
@@ -1824,8 +1827,10 @@ def run_self_test() -> None:
         pos = rt_hashes.index(target_h)
         assert rt_idxs[pos] == 1  # second trip in pattern
 
-        # Check ui_meta.db FTS5
+        # Check ui_meta.db FTS5 and latitude-sorted stop ordering
         conn = sqlite3.connect(str(out_dir / "ui_meta.db"))
+        stop_lats = [r[0] for r in conn.execute("SELECT lat FROM stops_ui ORDER BY raptor_stop_idx ASC").fetchall()]
+        assert stop_lats == sorted(stop_lats), f"Expected stops sorted by lat, got {stop_lats}"
         hits = conn.execute("SELECT stop_name FROM stops_fts WHERE stops_fts MATCH 'kaponiera*'").fetchall()
         assert len(hits) == 1 and hits[0][0] == "Rondo Kaponiera"
         poly = conn.execute("SELECT polyline FROM shapes_ui WHERE shape_id='SH1'").fetchone()[0]

@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.domain.traffic
 
+import androidx.compose.runtime.Immutable
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.TripRealtimeUpdate
@@ -19,6 +20,7 @@ enum class TrafficWarningSource {
     RUSH_HOUR_PROFILE
 }
 
+@Immutable
 data class TrafficDelayWarning(
     val source: TrafficWarningSource,
     val minDelayMinutes: Int,
@@ -40,6 +42,7 @@ data class TrafficDelayWarning(
  * Снимок живых задержек автобусов по остановкам (`stopId -> список задержек активных автобусов в секундах`).
  * Строится один раз при обновлении `GTFS-RT TripUpdate`, чтобы анализ сегментов работал за O(stops).
  */
+@Immutable
 data class CorridorTrafficSnapshot(
     val stopBusDelaysSec: Map<String, List<Pair<String, Int>>> = emptyMap(),
     val routeDelaysSec: Map<String, List<Pair<String, Int>>> = emptyMap()

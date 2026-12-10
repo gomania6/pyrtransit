@@ -1,11 +1,14 @@
 package pl.poznan.pyrtransit.config
 
+import androidx.compose.runtime.Immutable
+
 /**
  * Конфигурация тарифов ZTM Poznań (временные билеты и PEKA tPortmonetka).
  * Вынесена отдельно для простого обновления при изменении цен ZTM.
  */
 object ZtmTariffConfig {
 
+    @Immutable
     data class TimeTicketOption(
         val id: String,
         val label: String,
@@ -19,6 +22,7 @@ object ZtmTariffConfig {
         }
     }
 
+    @Immutable
     data class ShortTermTicketOption(
         val id: String,
         val label: String,

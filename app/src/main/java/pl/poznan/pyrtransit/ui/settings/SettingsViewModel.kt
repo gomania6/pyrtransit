@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.settings
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +26,7 @@ import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+@Immutable
 data class StorageStatusInfo(
     val stopsCount: Int = 0,
     val tripsCount: Int = 0,

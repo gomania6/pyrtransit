@@ -1,6 +1,7 @@
 package pl.poznan.pyrtransit.data.local
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.domain.model.AppLanguage
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.AppVisualStyle
@@ -38,6 +40,7 @@ enum class QuickDestinationSlot {
     WORK
 }
 
+@Immutable
 @Serializable
 data class SavedPlace(
     val title: String,
@@ -50,6 +53,7 @@ data class SavedPlace(
         get() = stopId.isNullOrBlank() && (latitude != 0.0 || longitude != 0.0)
 }
 
+@Immutable
 data class QuickDestination(
     val slot: QuickDestinationSlot,
     val title: String,
@@ -76,6 +80,7 @@ data class SyncMetadata(
     val addressesDbSha256: String? = null
 )
 
+@Immutable
 @Serializable
 data class TripHistoryEntry(
     val id: String,
@@ -101,6 +106,7 @@ enum class RecentPlaceType {
     ADDRESS
 }
 
+@Immutable
 @Serializable
 data class RecentPlace(
     val id: String,
@@ -119,6 +125,7 @@ data class RecentPlace(
     val eveningCount: Int = 0
 )
 
+@Immutable
 @Serializable
 data class RecentStopEntry(
     val stopId: String,
@@ -129,6 +136,7 @@ data class RecentStopEntry(
     val longitude: Double = 0.0
 )
 
+@Immutable
 @Serializable
 data class RecentTimetableLine(
     val routeId: String,
@@ -518,11 +526,11 @@ class PreferencesRepository(private val context: Context) {
                 preferredLines = prefs[Keys.PREFERRED_LINES] ?: emptySet(),
                 excludedZones = prefs[Keys.EXCLUDED_ZONES] ?: emptySet(),
                 lowFloorOnly = prefs[Keys.LOW_FLOOR_ONLY] ?: false,
-                minTransferMinutes = prefs[Keys.MIN_TRANSFER_MINUTES] ?: 3,
+                minTransferMinutes = prefs[Keys.MIN_TRANSFER_MINUTES] ?: RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES,
                 allowRiskyTransfers = prefs[Keys.ALLOW_RISKY_TRANSFERS] ?: false,
                 isUlgowyTicket = prefs[Keys.IS_ULGOWY_TICKET] ?: false,
                 walkingPace = WalkingPace.fromKey(prefs[Keys.WALKING_PACE]),
-                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: 800).coerceIn(300, 1000),
+                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()).coerceIn(300, 1200),
                 considerRushHourTraffic = prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] ?: true,
                 customTransfers = prefs[Keys.CUSTOM_TRANSFERS_JSON]
                     ?.let { runCatching { json.decodeFromString<List<CustomTransfer>>(it) }.getOrNull() }
@@ -685,7 +693,7 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setMaxOriginWalkMeters(meters: Int) {
-        context.dataStore.edit { it[Keys.MAX_ORIGIN_WALK_METERS] = meters.coerceIn(300, 1000) }
+        context.dataStore.edit { it[Keys.MAX_ORIGIN_WALK_METERS] = meters.coerceIn(300, 1200) }
     }
 
     suspend fun setConsiderRushHourTraffic(enabled: Boolean) {
@@ -746,10 +754,10 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.PREFERRED_LINES] = emptySet()
             prefs[Keys.EXCLUDED_ZONES] = emptySet()
             prefs[Keys.LOW_FLOOR_ONLY] = false
-            prefs[Keys.MIN_TRANSFER_MINUTES] = 3
+            prefs[Keys.MIN_TRANSFER_MINUTES] = RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES
             prefs[Keys.ALLOW_RISKY_TRANSFERS] = false
             prefs[Keys.WALKING_PACE] = WalkingPace.NORMAL.key
-            prefs[Keys.MAX_ORIGIN_WALK_METERS] = 800
+            prefs[Keys.MAX_ORIGIN_WALK_METERS] = RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()
             prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] = true
         }
     }

@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.map
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +31,7 @@ enum class LiveMapVehicleFilter {
     BUSES
 }
 
+@Immutable
 data class EnrichedMapVehicle(
     val vehicleId: String,
     val lineLabel: String,
@@ -47,6 +49,7 @@ data class EnrichedMapVehicle(
     val colorHex: String
 )
 
+@Immutable
 data class SelectedMapVehicleInfo(
     val vehicle: EnrichedMapVehicle,
     val headsign: String,
@@ -57,6 +60,7 @@ data class SelectedMapVehicleInfo(
     val lastUpdatedEpochMs: Long
 )
 
+@Immutable
 data class LiveMapUiState(
     val localMapFile: File? = null,
     val userLocation: UserLocation? = null,

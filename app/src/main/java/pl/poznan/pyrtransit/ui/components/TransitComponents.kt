@@ -139,7 +139,7 @@ object TimeFormatUtils {
                 else -> strings.departedMinutesAgo(minsAgo.coerceAtLeast(1))
             }
         } else {
-            val minsUntil = deltaSec / 60
+            val minsUntil = pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.roundMinutesFromDeltaSec(deltaSec)
             when {
                 minsUntil > 60 -> formatClock(departureTimeSec)
                 minsUntil == 0 -> strings.departingNow

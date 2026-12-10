@@ -67,5 +67,12 @@ interface RaptorSchedule {
     fun findTripIndex(tripId: String): Int
     fun findSiblingStopIndices(stopId: String): IntArray
     fun findStopsWithinRadiusCached(lat: Double, lon: Double, maxMeters: Double): List<Pair<Int, Double>>
+    fun forEachStopWithinRadius(lat: Double, lon: Double, maxMeters: Double, action: (stopIdx: Int, distMeters: Double) -> Unit) {
+        for ((idx, dist) in findStopsWithinRadiusCached(lat, lon, maxMeters)) {
+            action(idx, dist)
+        }
+    }
     fun resolveTripDelayArray(tripDelays: Map<String, Int>): IntArray?
+    fun liveMaxDelaySec(tripDelays: Map<String, Int>): Int = 0
+    fun liveMaxEarlySec(tripDelays: Map<String, Int>): Int = 0
 }

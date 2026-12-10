@@ -141,11 +141,11 @@ data class TripSettings(
     val preferredLines: Set<String> = emptySet(),
     val excludedZones: Set<String> = emptySet(),
     val lowFloorOnly: Boolean = false,
-    val minTransferMinutes: Int = pl.poznan.pyrtransit.config.RoutingConfig.MIN_TRANSFER_BUFFER_SEC / 60,
+    val minTransferMinutes: Int = RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES,
     val allowRiskyTransfers: Boolean = false,
     val isUlgowyTicket: Boolean = false,
     val walkingPace: WalkingPace = WalkingPace.NORMAL,
-    val maxOriginWalkMeters: Int = 800,
+    val maxOriginWalkMeters: Int = RoutingConfig.MAX_INITIAL_WALK_METERS.toInt(),
     val considerRushHourTraffic: Boolean = true,
     val customTransfers: List<CustomTransfer> = emptyList()
 ) {
@@ -187,10 +187,10 @@ data class TripSettings(
             preferredLines.isNotEmpty() ||
             excludedZones.isNotEmpty() ||
             lowFloorOnly ||
-            minTransferMinutes != 3 ||
+            minTransferMinutes != RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES ||
             allowRiskyTransfers ||
             walkingPace != WalkingPace.NORMAL ||
-            maxOriginWalkMeters != 800
+            maxOriginWalkMeters != RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()
 }
 
 data class TripNotificationSettings(

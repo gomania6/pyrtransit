@@ -45,6 +45,7 @@ import pl.poznan.pyrtransit.domain.navigation.DeviceLocationSample
 import pl.poznan.pyrtransit.domain.navigation.LiveRerouteEngine
 import pl.poznan.pyrtransit.domain.navigation.NavigationState
 import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
+import pl.poznan.pyrtransit.domain.navigation.ScoutCorridorAnalyzer
 import pl.poznan.pyrtransit.domain.navigation.TripNavigationStateMachine
 import pl.poznan.pyrtransit.domain.navigation.TripPhase
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
@@ -114,6 +115,7 @@ class TripTrackingService : Service() {
     private var currentFinishLabel: String = currentStrings.finishTripAction
 
     private val shapeCache = ConcurrentHashMap<String, List<Pair<Double, Double>>>()
+    private val scoutCorridorAnalyzer = ScoutCorridorAnalyzer()
     private var lastRerouteCheckMs: Long = 0L
     private var lastRerouteVibratedReason: String? = null
     private var lastNotificationUpdateMs: Long = 0L
@@ -168,6 +170,7 @@ class TripTrackingService : Service() {
         if (!currentState.isActive || currentState.journey?.id != journey.id) {
             latestDeviceLocation = null
             shapeCache.clear()
+            scoutCorridorAnalyzer.reset()
             lastRerouteVibratedReason = null
             stateMachine.startTrip(
                 journey = journey,
@@ -182,7 +185,15 @@ class TripTrackingService : Service() {
             preferencesRepository.appSettings.collect { appSettings ->
                 currentNotificationSettings = appSettings.tripNotifications
                 currentTripSettings = appSettings.tripSettings
-                stateMachine.setPowerMode(appSettings.powerTrackingMode)
+                val modeChanged = appSettings.powerTrackingMode != stateMachine.state.value.powerMode
+                if (modeChanged) {
+                    stateMachine.setPowerMode(appSettings.powerTrackingMode)
+                    val updatedNav = stateMachine.state.value
+                    syncGpsWithState(updatedNav)
+                    if (updatedNav.isActive) {
+                        postActiveNotification(updatedNav)
+                    }
+                }
                 val cfgLocales = resources.configuration.locales
                 val sysLocale = if (!cfgLocales.isEmpty) cfgLocales[0] else java.util.Locale.getDefault()
                 val resolvedStrings = stringsFor(
@@ -236,11 +247,21 @@ class TripTrackingService : Service() {
                 }
 
                 val vehicles = if (activeJourney.isFutureDay) emptyList() else realtimeRepository.vehicles.value
+                if (vehicles.isNotEmpty()) {
+                    scoutCorridorAnalyzer.recordSnapshot(
+                        vehicles = vehicles,
+                        delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                        nowMillis = nowMs
+                    )
+                }
                 val matchedVehicle = if (currentLeg != null) {
                     DepartureStatusResolver.findVehicleForLeg(currentLeg, vehicles)
                         ?: vehicles.firstOrNull { v ->
                             currentLeg.tripId.contains('_') &&
                                 v.tripId?.substringAfter('_', "") == currentLeg.tripId.substringAfter('_', "")
+                        }
+                        ?: navBefore.trackedVehicleId?.let { id ->
+                            vehicles.firstOrNull { it.vehicleId == id }
                         }
                 } else {
                     null
@@ -315,8 +336,11 @@ class TripTrackingService : Service() {
                     }
                 }
 
-                // Периодическая проверка срыва стыковок и раннего перехвата (раз в 12 сек)
-                if ((nowMs - lastRerouteCheckMs) >= REROUTE_CHECK_INTERVAL_MS && !activeJourney.isFutureDay) {
+                // Периодическая проверка срыва стыковок и раннего перехвата (раз в 12 сек или мгновенно при досрочном выходе)
+                val earlyExitJustTriggered = nav.earlyExitDetected && !navBefore.earlyExitDetected
+                if (earlyExitJustTriggered ||
+                    ((nowMs - lastRerouteCheckMs) >= REROUTE_CHECK_INTERVAL_MS && !activeJourney.isFutureDay)
+                ) {
                     lastRerouteCheckMs = nowMs
                     runDisruptionAndInterceptChecks(nav, vehicles, nowMs, nowSec)
                 }
@@ -355,7 +379,9 @@ class TripTrackingService : Service() {
                 state = nav,
                 vehicles = vehicles,
                 delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
-                tripSettings = currentTripSettings
+                tripSettings = currentTripSettings,
+                scoutAnalyzer = scoutCorridorAnalyzer,
+                nowMillis = nowMs
             )
             if (disruption != null) {
                 val proposal = liveRerouteEngine.buildRerouteProposal(
@@ -508,6 +534,7 @@ class TripTrackingService : Service() {
 
     override fun onDestroy() {
         stopLocationUpdates()
+        TripNotificationManager.cancelExitAlert(this)
         _trackedJourneyId.value = null
         serviceScope.cancel()
         super.onDestroy()

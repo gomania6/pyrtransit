@@ -637,7 +637,7 @@ private val RussianStrings = AppStrings(
     walkApprox = { d, m -> "$d м • пешком ~$m мин" },
     onSchedule = "По расписанию",
 
-    departingCaption = "Отправляется…",
+    departingCaption = "Через",
     departingNow = "<1 мин",
     inMinutes = { "через $it мин" },
     departedMinutesAgo = { "$it мин назад" },
@@ -681,7 +681,7 @@ private val RussianStrings = AppStrings(
     estimateMinutes = { "Оценка ~$it мин" },
     cheaperBadge = "ВЫГОДНЕЕ",
 
-    mapAndDetailsTitle = "Карта и детали поездки",
+    mapAndDetailsTitle = "Детали маршрута",
     selectRouteFromList = "Выберите маршрут из списка результатов",
     pmTilesOffline = "PMTiles • Офлайн",
     baseMap = "Базовая карта",
@@ -986,7 +986,7 @@ private val UkrainianStrings = AppStrings(
     walkApprox = { d, m -> "$d м • пішки ~$m хв" },
     onSchedule = "За розкладом",
 
-    departingCaption = "Відправляється…",
+    departingCaption = "За",
     departingNow = "<1 хв",
     inMinutes = { "через $it хв" },
     departedMinutesAgo = { "$it хв тому" },
@@ -1030,7 +1030,7 @@ private val UkrainianStrings = AppStrings(
     estimateMinutes = { "Оцінка ~$it хв" },
     cheaperBadge = "ВИГІДНІШЕ",
 
-    mapAndDetailsTitle = "Карта і деталі поїздки",
+    mapAndDetailsTitle = "Деталі маршруту",
     selectRouteFromList = "Оберіть маршрут зі списку результатів",
     pmTilesOffline = "PMTiles • Офлайн",
     baseMap = "Базова карта",
@@ -1381,7 +1381,7 @@ private val PolishStrings = AppStrings(
     walkApprox = { d, m -> "$d m • pieszo ~$m min" },
     onSchedule = "Wg rozkładu",
 
-    departingCaption = "Odjazd za…",
+    departingCaption = "Za",
     departingNow = "<1 min",
     inMinutes = { "za $it min" },
     departedMinutesAgo = { "$it min temu" },
@@ -1425,7 +1425,7 @@ private val PolishStrings = AppStrings(
     estimateMinutes = { "Szac. ~$it min" },
     cheaperBadge = "TANIEJ",
 
-    mapAndDetailsTitle = "Mapa i szczegóły podróży",
+    mapAndDetailsTitle = "Szczegóły trasy",
     selectRouteFromList = "Wybierz trasę z listy wyników",
     pmTilesOffline = "PMTiles • Offline",
     baseMap = "Mapa bazowa",
@@ -1795,7 +1795,7 @@ private val EnglishStrings = AppStrings(
     walkApprox = { d, m -> "$d m • walk ~$m min" },
     onSchedule = "Scheduled",
 
-    departingCaption = "Departs in…",
+    departingCaption = "In",
     departingNow = "<1 min",
     inMinutes = { "in $it min" },
     departedMinutesAgo = { "$it min ago" },
@@ -1832,7 +1832,7 @@ private val EnglishStrings = AppStrings(
     estimateMinutes = { "Est. ~$it min" },
     cheaperBadge = "CHEAPER",
 
-    mapAndDetailsTitle = "Map & trip details",
+    mapAndDetailsTitle = "Route details",
     selectRouteFromList = "Select a route from results",
     pmTilesOffline = "PMTiles • Offline",
     baseMap = "Base map",
@@ -2183,7 +2183,7 @@ private val GermanStrings = AppStrings(
     walkApprox = { d, m -> "$d m • zu Fuß ~$m Min." },
     onSchedule = "Planmäßig",
 
-    departingCaption = "Abfahrt in…",
+    departingCaption = "In",
     departingNow = "<1 Min.",
     inMinutes = { "in $it Min." },
     departedMinutesAgo = { "vor $it Min." },
@@ -2220,7 +2220,7 @@ private val GermanStrings = AppStrings(
     estimateMinutes = { "Ca. ~$it Min." },
     cheaperBadge = "GÜNSTIGER",
 
-    mapAndDetailsTitle = "Karte & Fahrtdetails",
+    mapAndDetailsTitle = "Routendetails",
     selectRouteFromList = "Wähle eine Route aus der Liste",
     pmTilesOffline = "PMTiles • Offline",
     baseMap = "Basiskarte",

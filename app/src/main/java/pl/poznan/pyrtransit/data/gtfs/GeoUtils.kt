@@ -9,6 +9,26 @@ import kotlin.math.sqrt
 
 object GeoUtils {
     private const val EARTH_RADIUS_METERS = 6_371_000.0
+    const val METERS_PER_DEG_LAT = 111_320.0
+    const val POZNAN_COS_LAT = 0.610
+    const val METERS_PER_DEG_LON_POZNAN = METERS_PER_DEG_LAT * POZNAN_COS_LAT
+
+    /**
+     * Быстрый квадрат расстояния на локальной плоскости Познани (`cos(52.4°) ≈ 0.610`)
+     * без тригонометрических вызовов `sin`/`cos`/`atan2` для горячего цикла поиска остановок.
+     */
+    fun fastFlatDistanceSqMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val dy = (lat2 - lat1) * METERS_PER_DEG_LAT
+        val dx = (lon2 - lon1) * METERS_PER_DEG_LON_POZNAN
+        return dx * dx + dy * dy
+    }
+
+    /**
+     * Быстрое плоское расстояние на локальной плоскости Познани (`cos(52.4°) ≈ 0.610`)
+     * без тригонометрии (`sin`/`cos`/`atan2`).
+     */
+    fun fastFlatDistanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        sqrt(fastFlatDistanceSqMeters(lat1, lon1, lat2, lon2))
 
     /**
      * Расстояние между двумя GPS-точками в метрах по формуле Хаверсина.

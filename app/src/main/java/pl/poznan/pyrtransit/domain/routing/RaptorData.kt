@@ -204,6 +204,54 @@ class RaptorData(
         hasOvernightTrips
     }
 
+    private val latSortedIndices: IntArray by lazy {
+        Array(stopCount) { it }
+            .apply { sortWith(compareBy<Int>({ stopLats[it] }, { stopLons[it] }, { it })) }
+            .toIntArray()
+    }
+
+    private val latSortedLats: DoubleArray by lazy {
+        val idxs = latSortedIndices
+        DoubleArray(stopCount) { stopLats[idxs[it]] }
+    }
+
+    private val latSortedLons: DoubleArray by lazy {
+        val idxs = latSortedIndices
+        DoubleArray(stopCount) { stopLons[idxs[it]] }
+    }
+
+    override fun forEachStopWithinRadius(
+        lat: Double,
+        lon: Double,
+        maxMeters: Double,
+        action: (stopIdx: Int, distMeters: Double) -> Unit
+    ) {
+        if (stopCount == 0 || maxMeters < 0.0) return
+        val latDelta = maxMeters / pl.poznan.pyrtransit.data.gtfs.GeoUtils.METERS_PER_DEG_LAT
+        val minLat = lat - latDelta
+        val maxLat = lat + latDelta
+        val maxDistSq = maxMeters * maxMeters
+
+        var lo = 0
+        var hi = stopCount
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (latSortedLats[mid] < minLat) lo = mid + 1 else hi = mid
+        }
+
+        var pos = lo
+        while (pos < stopCount) {
+            val candLat = latSortedLats[pos]
+            if (candLat > maxLat) break
+            val candLon = latSortedLons[pos]
+            val distSq = pl.poznan.pyrtransit.data.gtfs.GeoUtils.fastFlatDistanceSqMeters(lat, lon, candLat, candLon)
+            if (distSq <= maxDistSq) {
+                action(latSortedIndices[pos], kotlin.math.sqrt(distSq))
+            }
+            pos++
+        }
+    }
+
     /** Кэш радиусного поиска соседних остановок (убирает повторное сканирование координат). */
     private val nearbyStopsCache = java.util.concurrent.ConcurrentHashMap<String, List<Pair<Int, Double>>>()
 
@@ -211,20 +259,9 @@ class RaptorData(
         val key = "${Math.round(lat * 100_000.0)}|${Math.round(lon * 100_000.0)}|${maxMeters.toInt()}"
         nearbyStopsCache[key]?.let { return it }
 
-        val latDelta = maxMeters / 111_000.0 + 0.0005
-        val lonDelta = maxMeters / 68_000.0 + 0.0005
         val hits = ArrayList<Pair<Int, Double>>(24)
-        for (i in 0 until stopCount) {
-            val dLat = kotlin.math.abs(stopLats[i] - lat)
-            if (dLat > latDelta) continue
-            val dLon = kotlin.math.abs(stopLons[i] - lon)
-            if (dLon > lonDelta) continue
-            val straightDist = pl.poznan.pyrtransit.data.gtfs.GeoUtils.haversineMeters(
-                lat, lon, stopLats[i], stopLons[i]
-            )
-            if (straightDist <= maxMeters) {
-                hits.add(i to straightDist)
-            }
+        forEachStopWithinRadius(lat, lon, maxMeters) { idx, dist ->
+            hits.add(idx to dist)
         }
         if (nearbyStopsCache.size > 256) {
             nearbyStopsCache.clear()
@@ -297,6 +334,24 @@ class RaptorData(
             }
         }
         return arr
+    }
+
+    override fun liveMaxDelaySec(tripDelays: Map<String, Int>): Int {
+        if (tripDelays.isEmpty()) return 0
+        var maxD = 0
+        for (d in tripDelays.values) {
+            if (d > maxD) maxD = d
+        }
+        return maxD.coerceIn(0, pl.poznan.pyrtransit.config.RoutingConfig.MAX_EXPECTED_DELAY_SEC)
+    }
+
+    override fun liveMaxEarlySec(tripDelays: Map<String, Int>): Int {
+        if (tripDelays.isEmpty()) return 0
+        var maxE = 0
+        for (d in tripDelays.values) {
+            if (-d > maxE) maxE = -d
+        }
+        return maxE.coerceIn(0, pl.poznan.pyrtransit.config.RoutingConfig.EARLY_DEPARTURE_ALLOWANCE_SEC)
     }
 
     /**

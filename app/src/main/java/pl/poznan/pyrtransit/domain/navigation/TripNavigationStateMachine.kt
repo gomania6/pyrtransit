@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
+import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 
@@ -27,6 +28,9 @@ class TripNavigationStateMachine(
 
     private val alertedLegIndices = HashSet<Int>()
     private var destinationEnteredAtMs: Long? = null
+    private var earlyExitDivergenceStartMs: Long? = null
+    private var lastVehicleShapeS: Double = 0.0
+    private var ghostTripConfirmedManually: Boolean = false
     private var walkApproachStartLat: Double? = null
     private var walkApproachStartLon: Double? = null
     private var walkApproachStartMs: Long? = null
@@ -49,6 +53,9 @@ class TripNavigationStateMachine(
         offGraphWalker.reset()
         alertedLegIndices.clear()
         destinationEnteredAtMs = null
+        earlyExitDivergenceStartMs = null
+        lastVehicleShapeS = 0.0
+        ghostTripConfirmedManually = false
         lastCompletedWalkApproach = null
 
         val firstWalk = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg
@@ -90,6 +97,9 @@ class TripNavigationStateMachine(
         offGraphWalker.reset()
         alertedLegIndices.clear()
         destinationEnteredAtMs = null
+        earlyExitDivergenceStartMs = null
+        lastVehicleShapeS = 0.0
+        ghostTripConfirmedManually = false
         clearWalkApproachTracking()
         _state.value = NavigationState(
             isActive = false,
@@ -97,14 +107,22 @@ class TripNavigationStateMachine(
         )
     }
 
-    fun setPowerMode(mode: PowerTrackingMode) {
+    fun setPowerMode(
+        mode: PowerTrackingMode,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
         val cur = _state.value
         if (cur.powerMode == mode) return
+        val etaSec = if (cur.etaMillis > 0L) {
+            ((cur.etaMillis - nowMillis) / 1_000L).toInt().coerceAtLeast(0)
+        } else {
+            Int.MAX_VALUE
+        }
         val (gpsReq, gpsHigh, woken) = computeGpsRequirement(
             phase = cur.phase,
             powerMode = mode,
             distanceToAlightMeters = cur.distanceToTargetMeters,
-            etaToAlightSec = ((cur.etaMillis - System.currentTimeMillis()) / 1_000L).toInt(),
+            etaToAlightSec = etaSec,
             hasFollowingWalk = hasFollowingWalkAfterCurrentLeg(cur.journey, cur.currentTransitLegIndex)
         )
         _state.value = cur.copy(
@@ -117,8 +135,12 @@ class TripNavigationStateMachine(
 
     /**
      * Ручное подтверждение посадки кнопкой «Я в салоне».
+     * При [isGhostTrip] = true (нет борта в vehicle_positions.pb) GPS телефона становится виртуальным трекером рейса.
      */
-    fun confirmOnBoardManually(nowMillis: Long = System.currentTimeMillis()) {
+    fun confirmOnBoardManually(
+        nowMillis: Long = System.currentTimeMillis(),
+        isGhostTrip: Boolean = false
+    ) {
         val cur = _state.value
         val journey = cur.journey ?: return
         if (!cur.isActive || journey.transitLegs.isEmpty()) return
@@ -128,14 +150,21 @@ class TripNavigationStateMachine(
         if (cur.phase == TripPhase.WAITING_AT_STOP || cur.phase == TripPhase.WALKING_TO_STOP || cur.phase == TripPhase.TRANSFER_WALK) {
             offGraphWalker.reset()
             virtualRiderTracker.reset()
+            earlyExitDivergenceStartMs = null
+            lastVehicleShapeS = 0.0
+            ghostTripConfirmedManually = isGhostTrip
             val leg = journey.transitLegs.getOrNull(cur.currentTransitLegIndex) ?: return
-            val (gpsReq, gpsHigh, woken) = computeGpsRequirement(
-                phase = TripPhase.ON_BOARD,
-                powerMode = cur.powerMode,
-                distanceToAlightMeters = cur.distanceToTargetMeters ?: 2_000.0,
-                etaToAlightSec = (leg.endTimeSec - leg.startTimeSec).coerceAtLeast(120),
-                hasFollowingWalk = hasFollowingWalkAfterCurrentLeg(journey, cur.currentTransitLegIndex)
-            )
+            val (gpsReq, gpsHigh, woken) = if (isGhostTrip) {
+                Triple(true, true, false)
+            } else {
+                computeGpsRequirement(
+                    phase = TripPhase.ON_BOARD,
+                    powerMode = cur.powerMode,
+                    distanceToAlightMeters = cur.distanceToTargetMeters ?: 2_000.0,
+                    etaToAlightSec = (leg.endTimeSec - leg.startTimeSec).coerceAtLeast(120),
+                    hasFollowingWalk = hasFollowingWalkAfterCurrentLeg(journey, cur.currentTransitLegIndex)
+                )
+            }
             _state.value = cur.copy(
                 phase = TripPhase.ON_BOARD,
                 currentStopIndex = 0,
@@ -145,7 +174,13 @@ class TripNavigationStateMachine(
                 earlyIntercept = null,
                 gpsRequired = gpsReq,
                 gpsHighAccuracy = gpsHigh,
-                gpsWokenForExit = woken
+                gpsWokenForExit = woken,
+                showUserMarker = false,
+                isPreExitReleaseActive = false,
+                isGhostTripTrackerActive = isGhostTrip,
+                earlyExitDetected = false,
+                walkPaceStatus = null,
+                walkMarginSeconds = null
             )
         }
     }
@@ -166,6 +201,9 @@ class TripNavigationStateMachine(
         offGraphWalker.reset()
         alertedLegIndices.clear()
         destinationEnteredAtMs = null
+        earlyExitDivergenceStartMs = null
+        lastVehicleShapeS = 0.0
+        ghostTripConfirmedManually = false
 
         val firstWalk = newJourney.legs.firstOrNull() as? JourneyLeg.WalkLeg
         val nextPhase = when {
@@ -188,7 +226,17 @@ class TripNavigationStateMachine(
             destinationHoldSeconds = 0,
             gpsRequired = true,
             gpsHighAccuracy = true,
-            gpsWokenForExit = false
+            gpsWokenForExit = false,
+            showUserMarker = nextPhase != TripPhase.ON_BOARD,
+            isPreExitReleaseActive = false,
+            isGhostTripTrackerActive = false,
+            earlyExitDetected = false,
+            vehiclePositionOnShape = null,
+            vehicleBearingDeg = null,
+            vehicleSpeedMps = null,
+            isVehicleTelemetryStale = false,
+            walkPaceStatus = null,
+            walkMarginSeconds = null
         )
     }
 
@@ -353,18 +401,55 @@ class TripNavigationStateMachine(
         }
 
         // Автопереход: уже едем в транспорте (> 15 км/ч вдоль shape)
-        if (deviceLocation != null && VirtualRiderTracker.isMovementAlignedWithShape(deviceLocation, shapePoints)) {
+        val effShape = effectiveShapeForLeg(currentLeg, shapePoints)
+        if (deviceLocation != null && VirtualRiderTracker.isMovementAlignedWithShape(deviceLocation, effShape)) {
             finalizeWalkApproach(nowMillis)
             offGraphWalker.reset()
+            virtualRiderTracker.reset()
+            earlyExitDivergenceStartMs = null
+            lastVehicleShapeS = 0.0
+            ghostTripConfirmedManually = false
+            val delay = tripDelaySec ?: currentLeg.delaySeconds
+            val distToAlight = GeoUtils.haversineMeters(
+                deviceLocation.latitude, deviceLocation.longitude,
+                currentLeg.alightingStop.latitude, currentLeg.alightingStop.longitude
+            )
+            val etaToAlightSec = (currentLeg.alightingStop.scheduledTimeSec + delay - nowSec).coerceAtLeast(0)
+            val (gpsReq, gpsHigh, woken) = computeGpsRequirement(
+                phase = TripPhase.ON_BOARD,
+                powerMode = cur.powerMode,
+                distanceToAlightMeters = distToAlight,
+                etaToAlightSec = etaToAlightSec,
+                hasFollowingWalk = hasFollowingWalkAfterCurrentLeg(journey, cur.currentTransitLegIndex)
+            )
+            val boardEta = NavigationTimeUtils.secondsToEtaMillis(
+                nowMillis, nowSec, currentLeg.alightingStop.scheduledTimeSec + delay
+            )
             return cur.copy(
                 phase = TripPhase.ON_BOARD,
+                currentStopIndex = 0,
+                stopsRemaining = currentLeg.stopsPassed,
+                totalStopsInCurrentLeg = currentLeg.stopsPassed,
                 estimatedPosition = GeoPoint(deviceLocation.latitude, deviceLocation.longitude),
                 bearingDeg = deviceLocation.bearingDeg,
-                positionSource = PositionSource.DEVICE_GPS,
+                positionSource = if (gpsReq) PositionSource.DEVICE_GPS else PositionSource.VEHICLE_TRACKER,
                 isScheduleFallback = false,
+                distanceToTargetMeters = distToAlight,
+                etaMillis = boardEta,
+                countdownMinutes = NavigationTimeUtils.roundCountdownMinutes(boardEta, nowMillis),
                 offGraphWalk = OffGraphWalkState(),
                 earlyIntercept = null,
-                progressPct = progressPct
+                gpsRequired = gpsReq,
+                gpsHighAccuracy = gpsHigh,
+                gpsWokenForExit = woken,
+                currentLegDelaySec = delay,
+                progressPct = progressPct,
+                showUserMarker = false,
+                isPreExitReleaseActive = false,
+                isGhostTripTrackerActive = false,
+                earlyExitDetected = false,
+                walkPaceStatus = null,
+                walkMarginSeconds = null
             )
         }
 
@@ -388,9 +473,22 @@ class TripNavigationStateMachine(
                 gpsRequired = true,
                 gpsHighAccuracy = true,
                 progressPct = progressPct,
-                currentLegDelaySec = tripDelaySec ?: currentLeg.delaySeconds
+                currentLegDelaySec = tripDelaySec ?: currentLeg.delaySeconds,
+                walkPaceStatus = null,
+                walkMarginSeconds = null
             )
         }
+
+        val delay = tripDelaySec ?: currentLeg.delaySeconds
+        val depEffSec = currentLeg.boardingStop.scheduledTimeSec + delay
+        val walkRemainingSec = estimateRemainingWalkSeconds(
+            deviceLocation = deviceLocation,
+            offGraph = offGraph,
+            distMeters = distToStop,
+            plannedDurationSec = firstWalk?.durationSec ?: 0
+        )
+        val walkMarginSec = depEffSec - (nowSec + walkRemainingSec)
+        val walkPace = classifyWalkPace(walkMarginSec)
 
         return cur.copy(
             estimatedPosition = deviceLocation?.let { GeoPoint(it.latitude, it.longitude) } ?: cur.estimatedPosition,
@@ -404,7 +502,9 @@ class TripNavigationStateMachine(
             gpsRequired = true,
             gpsHighAccuracy = true,
             progressPct = progressPct,
-            currentLegDelaySec = tripDelaySec ?: currentLeg.delaySeconds
+            currentLegDelaySec = delay,
+            walkPaceStatus = walkPace,
+            walkMarginSeconds = walkMarginSec
         )
     }
 
@@ -435,8 +535,12 @@ class TripNavigationStateMachine(
         }
 
         // Автоматическое определение посадки: скорость > 15 км/ч + совпадение вектора с shape_id
-        if (deviceLocation != null && VirtualRiderTracker.isMovementAlignedWithShape(deviceLocation, shapePoints)) {
+        val effShape = effectiveShapeForLeg(currentLeg, shapePoints)
+        if (deviceLocation != null && VirtualRiderTracker.isMovementAlignedWithShape(deviceLocation, effShape)) {
             virtualRiderTracker.reset()
+            earlyExitDivergenceStartMs = null
+            lastVehicleShapeS = 0.0
+            ghostTripConfirmedManually = false
             val (gpsReq, gpsHigh, woken) = computeGpsRequirement(
                 phase = TripPhase.ON_BOARD,
                 powerMode = cur.powerMode,
@@ -461,7 +565,11 @@ class TripNavigationStateMachine(
                 gpsHighAccuracy = gpsHigh,
                 gpsWokenForExit = woken,
                 progressPct = progressPct,
-                currentLegDelaySec = delay
+                currentLegDelaySec = delay,
+                showUserMarker = false,
+                isPreExitReleaseActive = false,
+                isGhostTripTrackerActive = false,
+                earlyExitDetected = false
             )
         }
 
@@ -507,10 +615,21 @@ class TripNavigationStateMachine(
         val alightEff = currentLeg.alightingStop.scheduledTimeSec + delay
         val etaToAlightSec = (alightEff - nowSec).coerceAtLeast(0)
         val etaMillis = NavigationTimeUtils.secondsToEtaMillis(nowMillis, nowSec, alightEff)
+        val effShape = effectiveShapeForLeg(currentLeg, shapePoints)
+
+        if (ghostTripConfirmedManually && matchedVehicle != null) {
+            ghostTripConfirmedManually = false
+        }
+        val ghostActive = ghostTripConfirmedManually && matchedVehicle == null
+        val telemetryAgeMs = matchedVehicle?.timestampEpochSec
+            ?.takeIf { it > 0L }
+            ?.let { (nowMillis - it * 1_000L).coerceAtLeast(0L) }
+        val isTelemetryStale = telemetryAgeMs != null && telemetryAgeMs > STALE_VEHICLE_TELEMETRY_MS
+        val cumDist = VirtualRiderTracker.buildCumulativeDistances(effShape)
 
         val virtualEstimate = virtualRiderTracker.estimatePosition(
             leg = currentLeg,
-            shapePoints = shapePoints,
+            shapePoints = effShape,
             vehicle = matchedVehicle,
             nowMillis = nowMillis,
             nowSec = nowSec,
@@ -521,48 +640,136 @@ class TripNavigationStateMachine(
         val hasFollowingWalk = hasFollowingWalkAfterCurrentLeg(journey, cur.currentTransitLegIndex)
 
         // Определяем, нужно ли держать GPS активным в текущем профиле энергопотребления
+        val deviceDistToAlight = deviceLocation?.let {
+            GeoUtils.haversineMeters(
+                it.latitude, it.longitude,
+                currentLeg.alightingStop.latitude, currentLeg.alightingStop.longitude
+            )
+        }
+        val balancedWake = cur.powerMode == PowerTrackingMode.BALANCED && (
+            virtualEstimate.distanceToAlightMeters <= BALANCED_WAKEUP_RADIUS_METERS ||
+                (cur.gpsWokenForExit && (
+                    (deviceDistToAlight != null && deviceDistToAlight <= BALANCED_SLEEP_HYSTERESIS_METERS) ||
+                        virtualEstimate.distanceToAlightMeters <= BALANCED_SLEEP_HYSTERESIS_METERS
+                    ))
+            )
         val provisionalDistToAlight = when {
-            cur.powerMode == PowerTrackingMode.PRECISE && deviceLocation != null ->
-                GeoUtils.haversineMeters(
-                    deviceLocation.latitude, deviceLocation.longitude,
-                    currentLeg.alightingStop.latitude, currentLeg.alightingStop.longitude
-                )
-            cur.powerMode == PowerTrackingMode.BALANCED && deviceLocation != null &&
-                virtualEstimate.distanceToAlightMeters <= BALANCED_WAKEUP_RADIUS_METERS ->
-                GeoUtils.haversineMeters(
-                    deviceLocation.latitude, deviceLocation.longitude,
-                    currentLeg.alightingStop.latitude, currentLeg.alightingStop.longitude
-                )
+            (cur.powerMode == PowerTrackingMode.PRECISE || ghostActive) && deviceDistToAlight != null -> deviceDistToAlight
+            cur.powerMode == PowerTrackingMode.BALANCED && balancedWake && deviceDistToAlight != null ->
+                deviceDistToAlight.coerceAtMost(BALANCED_WAKEUP_RADIUS_METERS)
             else -> virtualEstimate.distanceToAlightMeters
         }
 
-        val (gpsReq, gpsHigh, wokenForExit) = computeGpsRequirement(
+        val (computedGpsReq, computedGpsHigh, computedWoken) = computeGpsRequirement(
             phase = TripPhase.ON_BOARD,
             powerMode = cur.powerMode,
             distanceToAlightMeters = provisionalDistToAlight,
             etaToAlightSec = etaToAlightSec,
             hasFollowingWalk = hasFollowingWalk
         )
+        val gpsReq = ghostActive || computedGpsReq || balancedWake
+        val gpsHigh = ghostActive || computedGpsHigh || balancedWake
+        val wokenForExit = !ghostActive && (computedWoken || balancedWake)
 
-        val useDeviceGpsPosition = gpsReq && deviceLocation != null && (
-            cur.powerMode == PowerTrackingMode.PRECISE ||
-                (cur.powerMode == PowerTrackingMode.BALANCED && provisionalDistToAlight <= BALANCED_WAKEUP_RADIUS_METERS)
+        // Map Matching живого борта на shape_id
+        val matchedProj = matchedVehicle?.let { v ->
+            VehicleTelemetryEngine.projectOntoShapeConstrained(
+                polyline = effShape,
+                cumDist = cumDist,
+                lat = v.latitude,
+                lon = v.longitude,
+                bearingDeg = v.bearing,
+                minSMeters = lastVehicleShapeS
             )
+        }
+        if (matchedProj != null && matchedProj.sMeters > lastVehicleShapeS) {
+            lastVehicleShapeS = matchedProj.sMeters
+        }
+        val boardPosForDivergence = matchedProj?.let { GeoPoint(it.lat, it.lon) } ?: virtualEstimate.position
+
+        // Защита от досрочного выхода (Hysteresis: > 70 м от борта на протяжении >= 10 с)
+        var earlyExitDetected = false
+        if (!ghostActive && deviceLocation != null) {
+            val divMeters = GeoUtils.haversineMeters(
+                deviceLocation.latitude, deviceLocation.longitude,
+                boardPosForDivergence.latitude, boardPosForDivergence.longitude
+            )
+            if (divMeters > EARLY_EXIT_DIVERGENCE_METERS) {
+                val startMs = earlyExitDivergenceStartMs ?: nowMillis.also { earlyExitDivergenceStartMs = it }
+                if ((nowMillis - startMs) >= EARLY_EXIT_HYSTERESIS_MS) {
+                    earlyExitDetected = true
+                }
+            } else {
+                earlyExitDivergenceStartMs = null
+            }
+        } else {
+            earlyExitDivergenceStartMs = null
+        }
+
+        // Локальное сглаживание позиции иконки транспорта по GPS телефона (для BALANCED/PRECISE или рейса-призрака)
+        val freshGpsAvailable = deviceLocation != null &&
+            ((nowMillis - deviceLocation.timestampMs) <= 15_000L || gpsReq)
+        val gpsShapeProj = if (!earlyExitDetected && freshGpsAvailable &&
+            (ghostActive || cur.powerMode == PowerTrackingMode.PRECISE || cur.powerMode == PowerTrackingMode.BALANCED)
+        ) {
+            val loc = deviceLocation!!
+            VehicleTelemetryEngine.projectOntoShapeConstrained(
+                polyline = effShape,
+                cumDist = cumDist,
+                lat = loc.latitude,
+                lon = loc.longitude,
+                bearingDeg = loc.bearingDeg,
+                minSMeters = lastVehicleShapeS
+            ).takeIf { it.distMeters <= MAX_LOCAL_SHAPE_SNAP_METERS }
+        } else {
+            null
+        }
+        if (gpsShapeProj != null && gpsShapeProj.sMeters > lastVehicleShapeS) {
+            lastVehicleShapeS = gpsShapeProj.sMeters
+        }
+
+        val vehiclePosOnShape: GeoPoint = gpsShapeProj?.let { GeoPoint(it.lat, it.lon) }
+            ?: matchedProj?.let { GeoPoint(it.lat, it.lon) }
+            ?: virtualEstimate.position
+        val vehicleBearing: Float? = gpsShapeProj?.segmentBearingDeg
+            ?: matchedProj?.segmentBearingDeg
+            ?: matchedVehicle?.bearing
+            ?: virtualEstimate.bearingDeg
+        val vehicleSpeedMps: Float? = deviceLocation?.speedMps?.takeIf { gpsShapeProj != null }
+            ?: matchedVehicle?.speedMps
 
         val activePos: GeoPoint
         val activeBearing: Float?
         val activeSource: PositionSource
         val isFallback: Boolean
-        if (useDeviceGpsPosition && deviceLocation != null) {
-            activePos = GeoPoint(deviceLocation.latitude, deviceLocation.longitude)
-            activeBearing = deviceLocation.bearingDeg ?: virtualEstimate.bearingDeg
-            activeSource = PositionSource.DEVICE_GPS
-            isFallback = false
-        } else {
-            activePos = virtualEstimate.position
-            activeBearing = virtualEstimate.bearingDeg
-            activeSource = virtualEstimate.source
-            isFallback = virtualEstimate.isScheduleFallback
+        when {
+            earlyExitDetected && deviceLocation != null -> {
+                activePos = GeoPoint(deviceLocation.latitude, deviceLocation.longitude)
+                activeBearing = deviceLocation.bearingDeg
+                activeSource = PositionSource.DEVICE_GPS
+                isFallback = false
+            }
+            ghostActive && deviceLocation != null -> {
+                activePos = gpsShapeProj?.let { GeoPoint(it.lat, it.lon) }
+                    ?: GeoPoint(deviceLocation.latitude, deviceLocation.longitude)
+                activeBearing = gpsShapeProj?.segmentBearingDeg
+                    ?: deviceLocation.bearingDeg
+                    ?: virtualEstimate.bearingDeg
+                activeSource = PositionSource.DEVICE_GPS
+                isFallback = false
+            }
+            gpsShapeProj != null -> {
+                activePos = GeoPoint(gpsShapeProj.lat, gpsShapeProj.lon)
+                activeBearing = gpsShapeProj.segmentBearingDeg
+                activeSource = PositionSource.DEVICE_GPS
+                isFallback = false
+            }
+            else -> {
+                activePos = vehiclePosOnShape
+                activeBearing = vehicleBearing
+                activeSource = virtualEstimate.source
+                isFallback = virtualEstimate.isScheduleFallback
+            }
         }
 
         val distToAlight = GeoUtils.haversineMeters(
@@ -580,13 +787,18 @@ class TripNavigationStateMachine(
         )
         val stopsRemaining = (currentLeg.stops.lastIndex - stopIdx).coerceAtLeast(0)
 
+        val preExitRelease = !earlyExitDetected &&
+            (distToAlight <= PRE_EXIT_RELEASE_RADIUS_METERS || stopsRemaining <= 1)
+        val showUserMarker = preExitRelease || earlyExitDetected
+
         // Триггер Heads-Up оповещения перед выходом (за 1–2 остановки или < 350 м)
         val shouldAlertExit = (stopsRemaining in 1..alertStopsBefore.coerceIn(1, 2) ||
             distToAlight <= EXIT_ALERT_DISTANCE_METERS) &&
             alertedLegIndices.add(cur.currentTransitLegIndex)
 
         // Проверяем выход на остановке высадки
-        val isSlowOrStopped = deviceLocation?.speedMps == null || deviceLocation.speedMps < EXIT_SPEED_THRESHOLD_MPS
+        val effectiveSpeedMps = deviceLocation?.speedMps ?: matchedVehicle?.speedMps
+        val isSlowOrStopped = effectiveSpeedMps == null || effectiveSpeedMps < EXIT_SPEED_THRESHOLD_MPS
         val arrivedAtAlightStop = (distToAlight <= ALIGHT_ARRIVAL_RADIUS_METERS && isSlowOrStopped) ||
             (stopsRemaining == 0 && nowSec >= alightEff + 15 && distToAlight <= 150.0)
 
@@ -595,6 +807,9 @@ class TripNavigationStateMachine(
             val nextTransit = journey.transitLegs.getOrNull(nextTransitIdx)
             virtualRiderTracker.reset()
             offGraphWalker.reset()
+            earlyExitDivergenceStartMs = null
+            lastVehicleShapeS = 0.0
+            ghostTripConfirmedManually = false
 
             if (nextTransit != null) {
                 val transferDist = GeoUtils.haversineMeters(
@@ -626,7 +841,15 @@ class TripNavigationStateMachine(
                     gpsHighAccuracy = true,
                     gpsWokenForExit = false,
                     exitAlertLegIndex = null,
-                    progressPct = progressPct
+                    progressPct = progressPct,
+                    showUserMarker = true,
+                    isPreExitReleaseActive = false,
+                    isGhostTripTrackerActive = false,
+                    earlyExitDetected = false,
+                    vehiclePositionOnShape = null,
+                    vehicleBearingDeg = null,
+                    vehicleSpeedMps = null,
+                    isVehicleTelemetryStale = false
                 )
             } else {
                 // Последний транспортный сегмент завершён -> FINAL_WALK (где проверится удержание < 45 м / 15 с)
@@ -648,7 +871,15 @@ class TripNavigationStateMachine(
                     gpsHighAccuracy = true,
                     gpsWokenForExit = false,
                     exitAlertLegIndex = null,
-                    progressPct = progressPct
+                    progressPct = progressPct,
+                    showUserMarker = true,
+                    isPreExitReleaseActive = false,
+                    isGhostTripTrackerActive = false,
+                    earlyExitDetected = false,
+                    vehiclePositionOnShape = null,
+                    vehicleBearingDeg = null,
+                    vehicleSpeedMps = null,
+                    isVehicleTelemetryStale = false
                 )
             }
         }
@@ -671,7 +902,15 @@ class TripNavigationStateMachine(
             gpsWokenForExit = wokenForExit,
             exitAlertLegIndex = if (shouldAlertExit) cur.currentTransitLegIndex else null,
             progressPct = progressPct,
-            currentLegDelaySec = delay
+            currentLegDelaySec = delay,
+            showUserMarker = showUserMarker,
+            isPreExitReleaseActive = preExitRelease,
+            isGhostTripTrackerActive = ghostActive,
+            earlyExitDetected = earlyExitDetected,
+            vehiclePositionOnShape = vehiclePosOnShape,
+            vehicleBearingDeg = vehicleBearing,
+            vehicleSpeedMps = vehicleSpeedMps,
+            isVehicleTelemetryStale = isTelemetryStale && gpsShapeProj == null && !ghostActive
         )
     }
 
@@ -709,16 +948,51 @@ class TripNavigationStateMachine(
         } ?: transferWalk?.distanceMeters?.toDouble()
 
         // Автопереход в ON_BOARD, если уже сели и поехали > 15 км/ч
-        if (deviceLocation != null && VirtualRiderTracker.isMovementAlignedWithShape(deviceLocation, shapePoints)) {
+        val effShape = effectiveShapeForLeg(currentLeg, shapePoints)
+        if (deviceLocation != null && VirtualRiderTracker.isMovementAlignedWithShape(deviceLocation, effShape)) {
             offGraphWalker.reset()
+            virtualRiderTracker.reset()
+            earlyExitDivergenceStartMs = null
+            lastVehicleShapeS = 0.0
+            ghostTripConfirmedManually = false
+            val delay = tripDelaySec ?: currentLeg.delaySeconds
+            val distToAlight = GeoUtils.haversineMeters(
+                deviceLocation.latitude, deviceLocation.longitude,
+                currentLeg.alightingStop.latitude, currentLeg.alightingStop.longitude
+            )
+            val etaToAlightSec = (currentLeg.alightingStop.scheduledTimeSec + delay - nowSec).coerceAtLeast(0)
+            val (gpsReq, gpsHigh, woken) = computeGpsRequirement(
+                phase = TripPhase.ON_BOARD,
+                powerMode = cur.powerMode,
+                distanceToAlightMeters = distToAlight,
+                etaToAlightSec = etaToAlightSec,
+                hasFollowingWalk = hasFollowingWalkAfterCurrentLeg(journey, cur.currentTransitLegIndex)
+            )
+            val boardEta = NavigationTimeUtils.secondsToEtaMillis(
+                nowMillis, nowSec, currentLeg.alightingStop.scheduledTimeSec + delay
+            )
             return cur.copy(
                 phase = TripPhase.ON_BOARD,
+                currentStopIndex = 0,
+                stopsRemaining = currentLeg.stopsPassed,
+                totalStopsInCurrentLeg = currentLeg.stopsPassed,
                 estimatedPosition = GeoPoint(deviceLocation.latitude, deviceLocation.longitude),
                 bearingDeg = deviceLocation.bearingDeg,
-                positionSource = PositionSource.DEVICE_GPS,
+                positionSource = if (gpsReq) PositionSource.DEVICE_GPS else PositionSource.VEHICLE_TRACKER,
                 isScheduleFallback = false,
+                distanceToTargetMeters = distToAlight,
+                etaMillis = boardEta,
+                countdownMinutes = NavigationTimeUtils.roundCountdownMinutes(boardEta, nowMillis),
                 offGraphWalk = OffGraphWalkState(),
-                progressPct = progressPct
+                gpsRequired = gpsReq,
+                gpsHighAccuracy = gpsHigh,
+                gpsWokenForExit = woken,
+                currentLegDelaySec = delay,
+                progressPct = progressPct,
+                showUserMarker = false,
+                isPreExitReleaseActive = false,
+                isGhostTripTrackerActive = false,
+                earlyExitDetected = false
             )
         }
 
@@ -741,7 +1015,9 @@ class TripNavigationStateMachine(
                 gpsRequired = true,
                 gpsHighAccuracy = true,
                 progressPct = progressPct,
-                currentLegDelaySec = delay
+                currentLegDelaySec = delay,
+                walkPaceStatus = null,
+                walkMarginSeconds = null
             )
         }
 
@@ -751,6 +1027,16 @@ class TripNavigationStateMachine(
             val depEff = currentLeg.boardingStop.scheduledTimeSec + (tripDelaySec ?: currentLeg.delaySeconds)
             NavigationTimeUtils.secondsToEtaMillis(nowMillis, nowSec, depEff)
         }
+        val delay = tripDelaySec ?: currentLeg.delaySeconds
+        val depEffSec = currentLeg.boardingStop.scheduledTimeSec + delay
+        val walkRemainingSec = estimateRemainingWalkSeconds(
+            deviceLocation = deviceLocation,
+            offGraph = offGraph,
+            distMeters = distToNextStop,
+            plannedDurationSec = transferWalk?.durationSec ?: 0
+        )
+        val walkMarginSec = depEffSec - (nowSec + walkRemainingSec)
+        val walkPace = classifyWalkPace(walkMarginSec)
 
         return cur.copy(
             estimatedPosition = deviceLocation?.let { GeoPoint(it.latitude, it.longitude) } ?: cur.estimatedPosition,
@@ -763,7 +1049,10 @@ class TripNavigationStateMachine(
             offGraphWalk = offGraph,
             gpsRequired = true,
             gpsHighAccuracy = true,
-            progressPct = progressPct
+            progressPct = progressPct,
+            currentLegDelaySec = delay,
+            walkPaceStatus = walkPace,
+            walkMarginSeconds = walkMarginSec
         )
     }
 
@@ -813,7 +1102,12 @@ class TripNavigationStateMachine(
                     gpsRequired = false,
                     gpsHighAccuracy = false,
                     destinationHoldSeconds = holdSec,
-                    progressPct = 100
+                    progressPct = 100,
+                    showUserMarker = false,
+                    isPreExitReleaseActive = false,
+                    isGhostTripTrackerActive = false,
+                    earlyExitDetected = false,
+                    vehiclePositionOnShape = null
                 )
             }
         } else {
@@ -880,7 +1174,11 @@ class TripNavigationStateMachine(
     ): Int {
         if (leg.stops.isEmpty()) return 0
         if (vehicle?.currentStopId != null) {
-            val byId = leg.stops.indexOfFirst { it.stopId == vehicle.currentStopId }
+            val vStopId = vehicle.currentStopId
+            val normVStop = RealtimeRepository.stripSchedulePrefixes(vStopId)
+            val byId = leg.stops.indexOfFirst {
+                it.stopId == vStopId || RealtimeRepository.stripSchedulePrefixes(it.stopId) == normVStop
+            }
             if (byId >= minIdx) return byId
         }
         var bestIdx = minIdx.coerceIn(0, leg.stops.lastIndex)
@@ -901,6 +1199,12 @@ class TripNavigationStateMachine(
         }
         return timeIdx
     }
+
+    private fun effectiveShapeForLeg(
+        leg: JourneyLeg.TransitLeg,
+        shapePoints: List<Pair<Double, Double>>
+    ): List<Pair<Double, Double>> =
+        if (shapePoints.size >= 2) shapePoints else leg.stops.map { it.latitude to it.longitude }
 
     private fun hasFollowingWalkAfterCurrentLeg(journey: TransitJourney?, transitLegIndex: Int): Boolean {
         if (journey == null) return false
@@ -926,6 +1230,21 @@ class TripNavigationStateMachine(
         return null
     }
 
+    private fun estimateRemainingWalkSeconds(
+        deviceLocation: DeviceLocationSample?,
+        offGraph: OffGraphWalkState,
+        distMeters: Double?,
+        plannedDurationSec: Int
+    ): Int {
+        if (deviceLocation != null && offGraph.estimatedRemainingSec > 0) {
+            return offGraph.estimatedRemainingSec
+        }
+        if (distMeters != null) {
+            return ((distMeters * 1.15) / 1.25).toInt().coerceAtLeast(0)
+        }
+        return plannedDurationSec.coerceAtLeast(0)
+    }
+
     private fun resolveFinalDestination(journey: TransitJourney): GeoPoint {
         val lastLeg = journey.legs.lastOrNull()
         return when (lastLeg) {
@@ -943,7 +1262,20 @@ class TripNavigationStateMachine(
         const val EXIT_SPEED_THRESHOLD_MPS: Float = 2.8f
         const val EXIT_ALERT_DISTANCE_METERS: Double = 350.0
         const val BALANCED_WAKEUP_RADIUS_METERS: Double = 900.0
+        const val BALANCED_SLEEP_HYSTERESIS_METERS: Double = 1_050.0
         const val ECO_PRE_EXIT_WAKEUP_SEC: Int = 90
+        const val PRE_EXIT_RELEASE_RADIUS_METERS: Double = 180.0
+        const val EARLY_EXIT_DIVERGENCE_METERS: Double = 70.0
+        const val EARLY_EXIT_HYSTERESIS_MS: Long = 10_000L
+        const val STALE_VEHICLE_TELEMETRY_MS: Long = 45_000L
+        const val MAX_LOCAL_SHAPE_SNAP_METERS: Double = 55.0
+        const val WALK_PACE_COMFORTABLE_MARGIN_SEC: Int = 180
+
+        fun classifyWalkPace(marginSeconds: Int): WalkPaceStatus = when {
+            marginSeconds < 0 -> WalkPaceStatus.LATE
+            marginSeconds <= WALK_PACE_COMFORTABLE_MARGIN_SEC -> WalkPaceStatus.HURRY
+            else -> WalkPaceStatus.COMFORTABLE
+        }
 
         /**
          * Вычисляет требования к GPS телефона для текущего этапа и профиля энергопотребления.

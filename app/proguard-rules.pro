@@ -14,6 +14,7 @@
 -keep @androidx.room.Entity class * { *; }
 -keep class pl.poznan.pyrtransit.data.local.entity.** { *; }
 -keep class pl.poznan.pyrtransit.data.local.GtfsDatabase_Impl { *; }
+-keep class pl.poznan.pyrtransit.data.local.navigation.UserNavigationDatabase_Impl { *; }
 
 # WorkManager workers (instantiated via reflection)
 -keep class pl.poznan.pyrtransit.data.worker.** { *; }

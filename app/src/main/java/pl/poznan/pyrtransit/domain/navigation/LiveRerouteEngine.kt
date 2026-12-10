@@ -34,7 +34,9 @@ class LiveRerouteEngine(
         state: NavigationState,
         vehicles: List<LiveVehicle>,
         delayLookup: (tripId: String, stopId: String?) -> Int?,
-        tripSettings: TripSettings
+        tripSettings: TripSettings,
+        scoutAnalyzer: ScoutCorridorAnalyzer? = null,
+        nowMillis: Long = System.currentTimeMillis()
     ): DisruptionCheckResult? {
         val journey = state.journey ?: return null
         if (state.phase != TripPhase.WAITING_AT_STOP && state.phase != TripPhase.ON_BOARD) {
@@ -43,6 +45,17 @@ class LiveRerouteEngine(
 
         val transitLegs = journey.transitLegs
         if (transitLegs.isEmpty()) return null
+
+        // Триггер 0: досрочный выход из салона (> 70 м от борта в течение > 10 с)
+        if (state.phase == TripPhase.ON_BOARD && state.earlyExitDetected) {
+            val leg = transitLegs.getOrNull(state.currentTransitLegIndex)
+            return DisruptionCheckResult(
+                reason = RerouteTriggerReason.EARLY_EXIT_DETECTED,
+                isCritical = true,
+                affectedRouteShortName = leg?.routeShortName,
+                transferStopName = leg?.stops?.getOrNull(state.currentStopIndex)?.stopName
+            )
+        }
 
         // Проверяем предстоящие стыковки ТОЛЬКО если есть минимум 2 сегмента и текущий не последний
         if (transitLegs.size >= 2 && state.currentTransitLegIndex < transitLegs.lastIndex) {
@@ -71,6 +84,26 @@ class LiveRerouteEngine(
                         connectingRouteShortName = nextLeg.routeShortName,
                         transferStopName = prevLeg.alightingStop.stopName
                     )
+                }
+
+                // Триггер 1b («Эффект разведчика»): замедление / рост задержек у попутных бортов впереди за 5–10 мин
+                if (i == state.currentTransitLegIndex && state.phase == TripPhase.ON_BOARD && scoutAnalyzer != null) {
+                    val scoutPred = scoutAnalyzer.predictExtraDelayForLeg(
+                        leg = prevLeg,
+                        currentStopIndex = state.currentStopIndex,
+                        currentTripDelaySec = arrDelay1,
+                        nowMillis = nowMillis
+                    )
+                    if (scoutPred != null && eta1 + scoutPred.extraDelaySec + minTransferSec > etd2) {
+                        return DisruptionCheckResult(
+                            reason = RerouteTriggerReason.SCOUT_CORRIDOR_CONGESTION,
+                            isCritical = true,
+                            affectedRouteShortName = prevLeg.routeShortName,
+                            delayMinutes = ((arrDelay1 + scoutPred.extraDelaySec + 30) / 60).coerceAtLeast(1),
+                            connectingRouteShortName = nextLeg.routeShortName,
+                            transferStopName = scoutPred.congestedStopName ?: prevLeg.alightingStop.stopName
+                        )
+                    }
                 }
 
                 // Триггер 2: по vehicle_positions.pb стыковочный транспорт уже прошёл платформу пересадки,
@@ -141,7 +174,10 @@ class LiveRerouteEngine(
         val anchorStopName: String
         val candidates: List<TransitJourney>
 
-        if (state.phase == TripPhase.ON_BOARD) {
+        if (state.phase == TripPhase.ON_BOARD &&
+            reason != RerouteTriggerReason.EARLY_EXIT_DETECTED &&
+            !state.earlyExitDetected
+        ) {
             val currentLeg = transitLegs.getOrNull(state.currentTransitLegIndex) ?: return null
             val nextStopIdx = (state.currentStopIndex + 1).coerceAtMost(currentLeg.stops.lastIndex)
             val anchorStop = currentLeg.stops[nextStopIdx]
@@ -160,6 +196,7 @@ class LiveRerouteEngine(
         } else {
             val currentLeg = transitLegs.getOrNull(state.currentTransitLegIndex)
             val pos = state.estimatedPosition
+            val isLateForBoarding = reason == RerouteTriggerReason.LATE_FOR_BOARDING
             if (pos != null) {
                 anchorStopName = currentLeg?.boardingStop?.stopName ?: "Текущая позиция"
                 candidates = raptorEngine.searchFromCoordinates(
@@ -173,11 +210,16 @@ class LiveRerouteEngine(
                 )
             } else if (currentLeg != null) {
                 anchorStopName = currentLeg.boardingStop.stopName
+                val depSec = if (isLateForBoarding) {
+                    maxOf(nowSec + 60, currentLeg.boardingStop.scheduledTimeSec + state.currentLegDelaySec + 30)
+                } else {
+                    nowSec
+                }
                 candidates = raptorEngine.searchFromStop(
                     data = schedule,
                     originStopId = currentLeg.boardingStop.stopId,
                     targetStopId = targetStopId,
-                    departureTimeSec = nowSec,
+                    departureTimeSec = depSec,
                     tripDelays = tripDelays,
                     tripSettings = tripSettings
                 )
@@ -187,9 +229,11 @@ class LiveRerouteEngine(
         }
 
         val currentFirstTripId = transitLegs.getOrNull(state.currentTransitLegIndex)?.tripId
+        val excludeCurrentTrip = reason == RerouteTriggerReason.FASTER_ALTERNATIVE_ON_DELAY ||
+            reason == RerouteTriggerReason.LATE_FOR_BOARDING
         val filtered = candidates
             .filter { it.transitLegs.isNotEmpty() && it.id != currentJourney.id }
-            .filterNot { reason == RerouteTriggerReason.FASTER_ALTERNATIVE_ON_DELAY && it.transitLegs.firstOrNull()?.tripId == currentFirstTripId }
+            .filterNot { excludeCurrentTrip && it.transitLegs.firstOrNull()?.tripId == currentFirstTripId }
             .sortedBy { it.arrivalTimeSec }
 
         if (filtered.isEmpty()) return null

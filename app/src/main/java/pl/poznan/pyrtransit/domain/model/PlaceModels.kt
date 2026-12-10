@@ -1,8 +1,11 @@
 package pl.poznan.pyrtransit.domain.model
 
+import androidx.compose.runtime.Immutable
+
 /**
  * Найденный адрес в Познани и агломерации (Geocoder / Nominatim).
  */
+@Immutable
 data class AddressResult(
     val id: String,
     val displayName: String,
@@ -16,17 +19,20 @@ data class AddressResult(
  * Унифицированная точка маршрута (Пункт А или Пункт Б):
  * либо объединённая остановка [Stop], либо произвольный адрес [Address].
  */
+@Immutable
 sealed interface RouteEndpoint {
     val displayName: String
     val latitude: Double
     val longitude: Double
 
+    @Immutable
     data class Stop(val group: StopGroup) : RouteEndpoint {
         override val displayName: String get() = group.displayName
         override val latitude: Double get() = group.latitude
         override val longitude: Double get() = group.longitude
     }
 
+    @Immutable
     data class Address(val address: AddressResult) : RouteEndpoint {
         override val displayName: String get() = address.displayName
         override val latitude: Double get() = address.latitude
@@ -46,6 +52,7 @@ enum class TimeQueryMode {
  * - [mode] == DEPART_AT -> выезд в [timeSec]
  * - [mode] == ARRIVE_BY -> прибытие не позже [timeSec]
  */
+@Immutable
 data class PlannedTime(
     val mode: TimeQueryMode = TimeQueryMode.DEPART_AT,
     val timeSec: Int? = null,
@@ -60,6 +67,7 @@ data class PlannedTime(
 /**
  * Параметры запроса маршрута, передаваемые между HomeScreen и RouteResultsScreen.
  */
+@Immutable
 data class RouteSearchRequest(
     /** `null` = старт от текущего GPS-местоположения */
     val from: RouteEndpoint? = null,

@@ -91,6 +91,22 @@ class WalkShortcutRepository(
         return memoryCache[geohash].orEmpty()
     }
 
+    /**
+     * Загружает все обученные сокращения (`fasterCount >= 2`) из Room в память при старте приложения,
+     * чтобы Range-RAPTOR сразу учитывал их на первом же поиске.
+     */
+    suspend fun preloadAllLearnedToCache() = withContext(Dispatchers.IO) {
+        val all = dao?.getAllLearned(MIN_FASTER_COUNT_TO_LEARN).orEmpty()
+        if (all.isEmpty()) return@withContext
+        val grouped = HashMap<String, MutableMap<String, Int>>(all.size)
+        for (row in all) {
+            grouped.getOrPut(row.startGeohash) { HashMap() }[row.stopId] = row.medianDurationSec
+        }
+        for ((geohash, map) in grouped) {
+            memoryCache[geohash] = map
+        }
+    }
+
     companion object {
         const val MIN_FASTER_COUNT_TO_LEARN: Int = 2
         private const val MAX_STORED_SAMPLES: Int = 11

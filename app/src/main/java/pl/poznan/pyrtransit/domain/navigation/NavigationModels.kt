@@ -118,6 +118,17 @@ data class EarlyInterceptProposal(
     val updatedJourney: TransitJourney
 )
 
+enum class WalkPaceStatus {
+    /** Запас до отправления > 3 мин (зелёный). */
+    COMFORTABLE,
+
+    /** Запас от 0 до 3 мин — нужно ускориться (жёлтый). */
+    HURRY,
+
+    /** Прогнозируемое опоздание к отправлению < 0 с (красный). */
+    LATE
+}
+
 enum class RerouteTriggerReason {
     /** Прогноз прибытия текущего борта + буфер пересадки > прогноз отправления следующего рейса. */
     TRANSFER_MISSED_BY_DELAY,
@@ -127,6 +138,15 @@ enum class RerouteTriggerReason {
 
     /** Текущий транспорт задерживается на посадке, и другой маршрут доставит быстрее. */
     FASTER_ALTERNATIVE_ON_DELAY,
+
+    /** Зафиксирован досрочный выход из салона (> 70 м от борта > 10 с). */
+    EARLY_EXIT_DETECTED,
+
+    /** Попутные борты на общем участке замедлились/задерживаются («эффект разведчика»). */
+    SCOUT_CORRIDOR_CONGESTION,
+
+    /** Пользователь не успевает к отправлению пешком — предложить следующий рейс. */
+    LATE_FOR_BOARDING,
 
     /** Пользователь вручную открыл подбор альтернативного маршрута. */
     MANUAL_REQUEST
@@ -237,5 +257,25 @@ data class NavigationState(
     /** Время непрерывного нахождения в радиусе < 45 м от конечной цели (сек). */
     val destinationHoldSeconds: Int = 0,
     /** Последняя известная задержка текущего рейса (сек). */
-    val currentLegDelaySec: Int = 0
+    val currentLegDelaySec: Int = 0,
+    /** Показывать ли синюю точку пользователя на карте (в ON_BOARD скрыта до «отпускания» или досрочного выхода). */
+    val showUserMarker: Boolean = true,
+    /** true за 150–200 м (или за 1 остановку) до высадки — точка пользователя возвращается с конусом направления. */
+    val isPreExitReleaseActive: Boolean = false,
+    /** true для «рейса-призрака» без GPS-трекера, когда локальный GPS телефона ведёт борт по shape_id. */
+    val isGhostTripTrackerActive: Boolean = false,
+    /** true при срабатывании гистерезиса досрочного выхода (> 70 м от борта > 10 с). */
+    val earlyExitDetected: Boolean = false,
+    /** Спроецированная на shape_id позиция активного борта (с учётом сглаживания локальным GPS). */
+    val vehiclePositionOnShape: GeoPoint? = null,
+    val vehicleBearingDeg: Float? = null,
+    val vehicleSpeedMps: Float? = null,
+    /** true, если от трекера борта нет обновлений > 45 с (прозрачность 0.55f). */
+    val isVehicleTelemetryStale: Boolean = false,
+    /** Прогнозируемая дополнительная задержка перегона от попутных бортов («эффект разведчика»). */
+    val scoutExtraDelaySec: Int = 0,
+    /** Оценка темпа ходьбы к посадке (зелёный / жёлтый / красный). */
+    val walkPaceStatus: WalkPaceStatus? = null,
+    /** Запас времени к моменту отправления рейса в секундах (< 0 — не успевает). */
+    val walkMarginSeconds: Int? = null
 )

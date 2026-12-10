@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.navigation
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -13,11 +14,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.map.MapDownloader
+import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
+import pl.poznan.pyrtransit.domain.navigation.CorridorLinesFinder
 import pl.poznan.pyrtransit.domain.navigation.LiveRerouteEngine
 import pl.poznan.pyrtransit.domain.navigation.NavigationState
 import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
@@ -25,6 +28,7 @@ import pl.poznan.pyrtransit.domain.navigation.RerouteOption
 import pl.poznan.pyrtransit.domain.navigation.RerouteProposal
 import pl.poznan.pyrtransit.domain.navigation.RerouteTriggerReason
 import pl.poznan.pyrtransit.domain.navigation.TripNavigationStateMachine
+import pl.poznan.pyrtransit.domain.navigation.TripPhase
 import pl.poznan.pyrtransit.domain.routing.ShapeSlicer
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.ui.details.RouteLegColors
@@ -38,13 +42,19 @@ enum class RerouteSheetError {
     NO_ALTERNATIVES
 }
 
+@Immutable
 data class LiveNavigationMapData(
     val journeyId: String? = null,
     val transitPolylines: List<RouteShapePolyline> = emptyList(),
+    /** Полные трассы `shape_id` (от начала рейса до конца) для привязки подъезжающего борта GTFS-RT */
+    val fullTransitShapes: Map<Int, List<Pair<Double, Double>>> = emptyMap(),
     val walkPolylines: List<List<Pair<Double, Double>>> = emptyList(),
+    val corridorPolylines: List<RouteShapePolyline> = emptyList(),
+    val corridorLineNames: List<String> = emptyList(),
     val localMapFile: File? = null
 )
 
+@Immutable
 data class RerouteSheetState(
     val isVisible: Boolean = false,
     val isLoading: Boolean = false,
@@ -79,15 +89,42 @@ class LiveNavigationViewModel(
     private val _rerouteSheet = MutableStateFlow(RerouteSheetState())
     val rerouteSheet: StateFlow<RerouteSheetState> = _rerouteSheet.asStateFlow()
 
+    private val _showCorridorLines = MutableStateFlow(false)
+    val showCorridorLines: StateFlow<Boolean> = _showCorridorLines.asStateFlow()
+
+    private var loadedCorridorKey: String? = null
+
+    private val _settingsLoaded = MutableStateFlow(false)
+    val isSettingsLoaded: StateFlow<Boolean> = _settingsLoaded.asStateFlow()
+
     init {
         viewModelScope.launch {
             runCatching { realtimeRepository.refreshOnce() }
         }
         viewModelScope.launch {
+            preferencesRepository.appSettings.collect { settings ->
+                _settingsLoaded.value = true
+                if (stateMachine.state.value.powerMode != settings.powerTrackingMode) {
+                    stateMachine.setPowerMode(settings.powerTrackingMode)
+                }
+            }
+        }
+        viewModelScope.launch {
             stateMachine.state.collect { nav ->
                 val journey = nav.journey
                 if (journey != null && journey.id != _mapData.value.journeyId) {
+                    loadedCorridorKey = null
+                    _showCorridorLines.value = false
                     loadMapPolylinesForJourney(journey)
+                }
+                if (nav.phase == TripPhase.WAITING_AT_STOP && journey != null) {
+                    val key = "${journey.id}#${nav.currentTransitLegIndex}"
+                    if (loadedCorridorKey != key) {
+                        loadedCorridorKey = key
+                        loadCorridorLinesForLeg(journey, nav.currentTransitLegIndex)
+                    }
+                } else if (_showCorridorLines.value) {
+                    _showCorridorLines.value = false
                 }
             }
         }
@@ -113,7 +150,17 @@ class LiveNavigationViewModel(
     }
 
     fun confirmOnBoardManually() {
-        stateMachine.confirmOnBoardManually(System.currentTimeMillis())
+        val nav = stateMachine.state.value
+        val currentLeg = nav.journey?.transitLegs?.getOrNull(nav.currentTransitLegIndex)
+        val hasLiveVehicle = if (currentLeg != null) {
+            DepartureStatusResolver.findVehicleForLeg(currentLeg, liveVehicles.value) != null
+        } else {
+            false
+        }
+        stateMachine.confirmOnBoardManually(
+            nowMillis = System.currentTimeMillis(),
+            isGhostTrip = !hasLiveVehicle
+        )
     }
 
     fun acceptEarlyIntercept() {
@@ -124,6 +171,17 @@ class LiveNavigationViewModel(
 
     fun dismissEarlyIntercept() {
         stateMachine.dismissEarlyIntercept()
+    }
+
+    fun toggleCorridorLines() {
+        _showCorridorLines.update { !it }
+    }
+
+    fun openNextDepartureReroute() {
+        triggerRerouteSearch(
+            reason = RerouteTriggerReason.LATE_FOR_BOARDING,
+            isCritical = true
+        )
     }
 
     fun openRerouteSheet() {
@@ -139,6 +197,16 @@ class LiveNavigationViewModel(
             )
             return
         }
+        triggerRerouteSearch(
+            reason = RerouteTriggerReason.MANUAL_REQUEST,
+            isCritical = false
+        )
+    }
+
+    private fun triggerRerouteSearch(
+        reason: RerouteTriggerReason,
+        isCritical: Boolean
+    ) {
         _rerouteSheet.value = RerouteSheetState(isVisible = true, isLoading = true)
         viewModelScope.launch {
             val nav = stateMachine.state.value
@@ -162,12 +230,11 @@ class LiveNavigationViewModel(
                     nowSec = nowSec,
                     tripDelays = delays,
                     tripSettings = appSettings.value.tripSettings,
-                    reason = RerouteTriggerReason.MANUAL_REQUEST,
-                    isCritical = false
+                    reason = reason,
+                    isCritical = isCritical
                 )
             }
             if (proposal != null && proposal.options.isNotEmpty()) {
-                // Ручной подбор храним только в _rerouteSheet, чтобы не показывать ложный баннер срыва стыковки
                 _rerouteSheet.value = RerouteSheetState(
                     isVisible = true,
                     isLoading = false,
@@ -207,6 +274,7 @@ class LiveNavigationViewModel(
     private suspend fun loadMapPolylinesForJourney(journey: TransitJourney) {
         val mapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
         val activeLines = ArrayList<RouteShapePolyline>()
+        val fullShapes = HashMap<Int, List<Pair<Double, Double>>>()
         val walkLines = ArrayList<List<Pair<Double, Double>>>()
 
         withContext(Dispatchers.Default) {
@@ -228,6 +296,9 @@ class LiveNavigationViewModel(
                         val rawShape = runCatching {
                             transitGraphRepository.getShapePoints(leg.shapeId).map { it.lat to it.lon }
                         }.getOrDefault(emptyList())
+                        if (rawShape.size >= 2) {
+                            fullShapes[transitIdx] = rawShape
+                        }
                         val legStops = leg.stops.map { it.latitude to it.longitude }
                         val sliced = ShapeSlicer.slice(
                             shapePoints = rawShape,
@@ -255,8 +326,67 @@ class LiveNavigationViewModel(
         _mapData.value = LiveNavigationMapData(
             journeyId = journey.id,
             transitPolylines = activeLines,
+            fullTransitShapes = fullShapes,
             walkPolylines = walkLines,
+            corridorPolylines = emptyList(),
+            corridorLineNames = emptyList(),
             localMapFile = mapFile
         )
+    }
+
+    private fun loadCorridorLinesForLeg(journey: TransitJourney, transitLegIndex: Int) {
+        val currentLeg = journey.transitLegs.getOrNull(transitLegIndex) ?: return
+        viewModelScope.launch {
+            val schedule = transitGraphRepository.ensureLoadedForToday() ?: return@launch
+            val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+            val (polylines, names) = withContext(Dispatchers.Default) {
+                val infos = CorridorLinesFinder.findCommonCorridorLines(
+                    schedule = schedule,
+                    currentLeg = currentLeg,
+                    nowSec = nowSec
+                )
+                if (infos.isEmpty()) return@withContext emptyList<RouteShapePolyline>() to emptyList()
+                val lines = ArrayList<RouteShapePolyline>(infos.size)
+                infos.forEachIndexed { idx, info ->
+                    val rawShape = runCatching {
+                        transitGraphRepository.getShapePoints(info.shapeId).map { it.lat to it.lon }
+                    }.getOrDefault(emptyList())
+                    val sliced = if (rawShape.size >= 2 && info.sharedStopCoords.size >= 2) {
+                        ShapeSlicer.slice(
+                            shapePoints = rawShape,
+                            legStops = info.sharedStopCoords,
+                            prevStop = null,
+                            nextStop = null
+                        ).activeCoordinates
+                    } else {
+                        info.sharedStopCoords
+                    }
+                    if (sliced.size >= 2) {
+                        val isTram = info.routeType == 0
+                        val isRail = info.routeType == 2
+                        lines.add(
+                            RouteShapePolyline(
+                                legIndex = idx + 1,
+                                isTram = isTram,
+                                isRail = isRail,
+                                colorHex = RouteLegColors.hexForLeg(
+                                    transitLegIndex = idx + 1,
+                                    shortName = info.routeShortName,
+                                    isTram = isTram,
+                                    isRail = isRail
+                                ),
+                                coordinates = sliced
+                            )
+                        )
+                    }
+                }
+                lines to infos.map { it.routeShortName }
+            }
+            if (_mapData.value.journeyId == journey.id) {
+                _mapData.update { cur ->
+                    cur.copy(corridorPolylines = polylines, corridorLineNames = names)
+                }
+            }
+        }
     }
 }

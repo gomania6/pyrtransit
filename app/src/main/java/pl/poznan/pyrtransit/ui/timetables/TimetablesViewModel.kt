@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.timetables
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -34,6 +35,7 @@ enum class LineCategoryFilter {
     RAIL
 }
 
+@Immutable
 data class TimetablesUiState(
     val isLoadingRoutes: Boolean = true,
     val allRoutes: List<RouteEntity> = emptyList(),

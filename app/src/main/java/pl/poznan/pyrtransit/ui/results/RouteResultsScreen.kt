@@ -142,6 +142,7 @@ import pl.poznan.pyrtransit.domain.model.CheapestTicketChoice
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
+import pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
@@ -179,6 +180,7 @@ fun RouteResultsScreen(
     val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
     val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
     val considerRushHourTraffic by viewModel.considerRushHourTraffic.collectAsStateWithLifecycle()
+    val tripSettings by viewModel.tripSettings.collectAsStateWithLifecycle()
     var offlineBannerDismissed by rememberSaveable { mutableStateOf(false) }
     val s = LocalStrings.current
     val context = LocalContext.current
@@ -784,6 +786,28 @@ fun RouteResultsScreen(
                                     .size(112.dp)
                             )
                         }
+                        val todayDate = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+                        // Финальная строгая хронологическая сортировка карточек в UI (по возрастанию Za X min
+                        // с учётом GTFS-RT задержки; при совпадении до минуты — по GeneralizedCost).
+                        val displayedJourneys = remember(
+                            state.journeys,
+                            tripSettings,
+                            liveTripDelays,
+                            liveVehicles,
+                            lastUpdatedTimestamp,
+                            todayDate
+                        ) {
+                            GeneralizedCostRanker.sortChronologically(
+                                journeys = state.journeys,
+                                settings = tripSettings,
+                                todayDate = todayDate,
+                                delayLookup = { tripId, stopId ->
+                                    viewModel.getDelayForStop(tripId, stopId)
+                                        ?: liveTripDelays[tripId]
+                                        ?: tripId.substringAfter('_', "").takeIf { it.isNotEmpty() }?.let { liveTripDelays[it] }
+                                }
+                            )
+                        }
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
@@ -823,10 +847,9 @@ fun RouteResultsScreen(
                                 }
                             }
 
-                            val todayDate = LocalDate.now(ZoneId.of("Europe/Warsaw"))
-                            itemsIndexed(state.journeys, key = { _, j -> j.id }) { idx, journey ->
+                            itemsIndexed(displayedJourneys, key = { _, j -> j.id }) { idx, journey ->
                                 val dividerDate = resolveJourneyDayDivider(
-                                    journeys = state.journeys,
+                                    journeys = displayedJourneys,
                                     index = idx,
                                     todayDate = todayDate
                                 )

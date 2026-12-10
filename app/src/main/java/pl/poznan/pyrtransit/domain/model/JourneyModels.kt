@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.domain.model
 
 import androidx.compose.runtime.Immutable
 import java.time.LocalDate
+import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.config.ZtmTariffConfig
 
 enum class CatchabilityStatus {
@@ -137,6 +138,15 @@ enum class JourneyAlternativeTag {
 }
 
 @Immutable
+data class ShortTransferWarning(
+    val fromLegIndex: Int,
+    val toLegIndex: Int,
+    val fromStopId: String,
+    val toStopId: String,
+    val transferSeconds: Int
+)
+
+@Immutable
 data class TransitJourney(
     val id: String,
     val legs: List<JourneyLeg>,
@@ -172,6 +182,39 @@ data class TransitJourney(
 
     val totalWalkMeters: Int
         get() = legs.filterIsInstance<JourneyLeg.WalkLeg>().sumOf { it.distanceMeters }
+
+    val totalWalkSeconds: Int
+        get() = legs.filterIsInstance<JourneyLeg.WalkLeg>().sumOf { it.durationSec }
+
+    val shortCrossPlatformTransfers: List<ShortTransferWarning>
+        get() {
+            val transit = transitLegs
+            if (transit.size < 2) return emptyList()
+            var warnings: MutableList<ShortTransferWarning>? = null
+            for (i in 0 until transit.lastIndex) {
+                val prev = transit[i]
+                val next = transit[i + 1]
+                if (prev.alightingStop.stopId != next.boardingStop.stopId) {
+                    val gapSec = next.startTimeSec - prev.endTimeSec
+                    if (gapSec in 0 until RoutingConfig.SHORT_TRANSFER_WARNING_MAX_SEC) {
+                        if (warnings == null) warnings = ArrayList(2)
+                        warnings.add(
+                            ShortTransferWarning(
+                                fromLegIndex = i,
+                                toLegIndex = i + 1,
+                                fromStopId = prev.alightingStop.stopId,
+                                toStopId = next.boardingStop.stopId,
+                                transferSeconds = gapSec
+                            )
+                        )
+                    }
+                }
+            }
+            return warnings ?: emptyList()
+        }
+
+    val hasShortCrossPlatformTransfer: Boolean
+        get() = shortCrossPlatformTransfers.isNotEmpty()
 
     /** true, если маршрут запланирован на будущий день (сдвинут через `d1_`, `d2_` и т.д.) */
     val isFutureDay: Boolean

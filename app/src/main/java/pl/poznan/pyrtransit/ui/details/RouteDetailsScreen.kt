@@ -153,7 +153,10 @@ import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
+import pl.poznan.pyrtransit.domain.navigation.VehicleTelemetryEngine
+import pl.poznan.pyrtransit.domain.navigation.VirtualRiderTracker
 import pl.poznan.pyrtransit.domain.routing.RaptorData
+import pl.poznan.pyrtransit.domain.routing.RouteLineOffsetCalculator
 import pl.poznan.pyrtransit.domain.routing.TransitLegInsight
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
@@ -231,7 +234,8 @@ private sealed interface TimelineDisplayItem {
         val nextPlatformCode: String = "",
         val focusLat: Double? = null,
         val focusLon: Double? = null,
-        val isHighTrafficTransferRisk: Boolean = false
+        val isHighTrafficTransferRisk: Boolean = false,
+        val isShortCrossPlatformTransfer: Boolean = false
     ) : TimelineDisplayItem
 
     data class Transit(
@@ -304,6 +308,9 @@ private fun buildTimelineItems(
                 val focusLon = midPoint?.second ?: ((leg.fromLon + leg.toLon) / 2.0)
                 val prevWarning = if (prevTransit != null && nextTransit != null) warningByLegIndex[i - 1] else null
                 val waitMins = (waitSec + 30) / 60
+                val isShortCrossPlatform = prevTransit != null && nextTransit != null &&
+                    prevTransit.alightingStop.stopId != nextTransit.boardingStop.stopId &&
+                    (nextTransit.startTimeSec - prevTransit.endTimeSec) in 0 until pl.poznan.pyrtransit.config.RoutingConfig.SHORT_TRANSFER_WARNING_MAX_SEC
                 result.add(
                     TimelineDisplayItem.WalkOrWait(
                         walkLeg = leg,
@@ -316,7 +323,8 @@ private fun buildTimelineItems(
                         isHighTrafficTransferRisk = JourneyTrafficEvaluator.isHighRiskTrafficTransfer(
                             prevLegWarning = prevWarning,
                             transferWaitMinutes = waitMins
-                        )
+                        ),
+                        isShortCrossPlatformTransfer = isShortCrossPlatform
                     )
                 )
             }
@@ -328,6 +336,8 @@ private fun buildTimelineItems(
                     val totalDisplayedMins =
                         ((leg.startTimeSec / 60) - (prevTransit.endTimeSec / 60)).coerceAtLeast(0)
                     val prevWarning = warningByLegIndex[i - 1]
+                    val isShortCrossPlatform = prevTransit.alightingStop.stopId != leg.boardingStop.stopId &&
+                        (leg.startTimeSec - prevTransit.endTimeSec) in 0 until pl.poznan.pyrtransit.config.RoutingConfig.SHORT_TRANSFER_WARNING_MAX_SEC
                     result.add(
                         TimelineDisplayItem.WalkOrWait(
                             walkLeg = null,
@@ -338,7 +348,8 @@ private fun buildTimelineItems(
                             isHighTrafficTransferRisk = JourneyTrafficEvaluator.isHighRiskTrafficTransfer(
                                 prevLegWarning = prevWarning,
                                 transferWaitMinutes = totalDisplayedMins
-                            )
+                            ),
+                            isShortCrossPlatformTransfer = isShortCrossPlatform
                         )
                     )
                 }
@@ -1687,7 +1698,7 @@ private fun JakdojadeWalkOrWaitRow(
             else -> "0 ${s.minShort}"
         }
         val showWalkRow = walkDistMeters > 0 || item.isPlatformChange
-        val isTightTransfer = waitMins <= 2
+        val isTightTransfer = waitMins <= 2 || item.isShortCrossPlatformTransfer
         val bottomSpacerDp = 14.dp
 
         Row(
@@ -2984,9 +2995,12 @@ private fun renderRouteOverlay(
         )
     }
 
-    // 2. Активные полилинии маршрута (от посадки до высадки — 100% непрозрачность)
-    val lineFeatures = polylines.mapNotNull { poly ->
-        if (poly.coordinates.size < 2) return@mapNotNull null
+    // 2. Активные полилинии маршрута (от посадки до высадки — 100% непрозрачность + боковое смещение при наложении)
+    val lineOffsetsDp = RouteLineOffsetCalculator.computeLineOffsetsDp(
+        polylines = polylines.map { it.coordinates }
+    )
+    val lineFeatures = polylines.mapIndexedNotNull { polyIdx, poly ->
+        if (poly.coordinates.size < 2) return@mapIndexedNotNull null
         val points = poly.coordinates.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
         val themedHex = RouteLegColors.hexForLeg(
             transitLegIndex = poly.legIndex,
@@ -2996,6 +3010,7 @@ private fun renderRouteOverlay(
         )
         Feature.fromGeometry(LineString.fromLngLats(points)).apply {
             addStringProperty("color", themedHex)
+            addNumberProperty("lineOffset", lineOffsetsDp.getOrElse(polyIdx) { 0f })
         }
     }
     val routeCollection = FeatureCollection.fromFeatures(lineFeatures)
@@ -3009,6 +3024,7 @@ private fun renderRouteOverlay(
                 PropertyFactory.lineColor(Expression.get("color")),
                 PropertyFactory.lineOpacity(1.0f),
                 PropertyFactory.lineWidth(5.8f),
+                PropertyFactory.lineOffset(Expression.get("lineOffset")),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -3121,6 +3137,7 @@ private fun renderRouteOverlay(
         }
     }
 
+    val nowMs = System.currentTimeMillis()
     val vehicleFeatures = matchedPairs.map { (v, legPair) ->
         val (legIdx, leg) = legPair
         val label = leg.routeShortName
@@ -3135,7 +3152,33 @@ private fun renderRouteOverlay(
         val delaySec = getTripDelaySec(v.tripId, leg.boardingStop.stopId)
             ?: getTripDelaySec(leg.tripId, leg.boardingStop.stopId)
             ?: leg.delaySeconds
-        val updatedMs = fallbackFeedUpdatedMs
+        val updatedMs = v.timestampEpochSec?.takeIf { it > 0L }?.let { it * 1_000L } ?: fallbackFeedUpdatedMs
+        val ageMs = if (updatedMs > 0L) (nowMs - updatedMs).coerceAtLeast(0L) else 0L
+        val alpha = if (ageMs > VehicleTelemetryEngine.STALE_TELEMETRY_MS) {
+            VehicleTelemetryEngine.STALE_VEHICLE_ALPHA
+        } else {
+            1.0f
+        }
+
+        val legShape = polylines.firstOrNull { it.legIndex == legIdx }?.coordinates
+            ?.takeIf { it.size >= 2 }
+            ?: outsidePolylines.firstOrNull { it.legIndex == legIdx }?.coordinates
+                ?.takeIf { it.size >= 2 }
+            ?: leg.stops.map { it.latitude to it.longitude }
+        val projected = if (legShape.size >= 2) {
+            val cumDist = VirtualRiderTracker.buildCumulativeDistances(legShape)
+            VehicleTelemetryEngine.projectOntoShapeConstrained(
+                polyline = legShape,
+                cumDist = cumDist,
+                lat = v.latitude,
+                lon = v.longitude,
+                bearingDeg = v.bearing
+            )
+        } else {
+            null
+        }
+        val snappedLat = if (projected != null && projected.distMeters <= 80.0) projected.lat else v.latitude
+        val snappedLon = if (projected != null && projected.distMeters <= 80.0) projected.lon else v.longitude
 
         val iconId = "veh_circle_v2_${if (leg.isRail) "r" else if (isTram) "t" else "b"}_${colorHex.removePrefix("#")}_$label"
         if (style.getImage(iconId) == null) {
@@ -3150,13 +3193,14 @@ private fun renderRouteOverlay(
                 )
             )
         }
-        Feature.fromGeometry(Point.fromLngLat(v.longitude, v.latitude)).apply {
+        Feature.fromGeometry(Point.fromLngLat(snappedLon, snappedLat)).apply {
             addStringProperty("icon", iconId)
             addStringProperty("label", label)
             addBooleanProperty("isTram", isTram)
             addNumberProperty("delaySec", delaySec)
             addNumberProperty("updatedMs", updatedMs)
             addStringProperty("colorHex", colorHex)
+            addNumberProperty("alpha", alpha)
         }
     }
     val vehicleCollection = FeatureCollection.fromFeatures(vehicleFeatures)
@@ -3168,6 +3212,7 @@ private fun renderRouteOverlay(
         style.addLayer(
             SymbolLayer(LAYER_LIVE_VEHICLES, SOURCE_LIVE_VEHICLES).withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")),
+                PropertyFactory.iconOpacity(Expression.get("alpha")),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )

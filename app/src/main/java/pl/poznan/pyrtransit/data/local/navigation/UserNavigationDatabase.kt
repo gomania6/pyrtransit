@@ -41,6 +41,9 @@ interface WalkShortcutDao {
     @Query("SELECT * FROM walk_shortcuts WHERE startGeohash = :geohash AND fasterCount >= :minCount")
     suspend fun getLearnedForGeohash(geohash: String, minCount: Int = 2): List<WalkShortcutEntity>
 
+    @Query("SELECT * FROM walk_shortcuts WHERE fasterCount >= :minCount")
+    suspend fun getAllLearned(minCount: Int = 2): List<WalkShortcutEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entity: WalkShortcutEntity)
 

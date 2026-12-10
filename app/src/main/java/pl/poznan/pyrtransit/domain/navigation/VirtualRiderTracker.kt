@@ -63,13 +63,13 @@ class VirtualRiderTracker {
         val cumDist = ensureCumDist(polyline)
         val totalLen = cumDist.lastOrNull() ?: 0.0
 
-        val isVehicleFresh = isNetworkAvailable && vehicle != null && isVehicleDataFresh(vehicle, nowMillis)
+        val freshVehicle = vehicle?.takeIf { isNetworkAvailable && isVehicleDataFresh(it, nowMillis) }
 
-        if (isVehicleFresh && vehicle != null) {
-            val projected = projectOntoPolyline(polyline, cumDist, vehicle.latitude, vehicle.longitude)
+        if (freshVehicle != null) {
+            val projected = projectOntoPolyline(polyline, cumDist, freshVehicle.latitude, freshVehicle.longitude)
             val snapToShape = projected.distMeters <= MAX_SHAPE_SNAP_METERS && polyline.size >= 2
-            val posLat = if (snapToShape) projected.lat else vehicle.latitude
-            val posLon = if (snapToShape) projected.lon else vehicle.longitude
+            val posLat = if (snapToShape) projected.lat else freshVehicle.latitude
+            val posLon = if (snapToShape) projected.lon else freshVehicle.longitude
             val (_, _, tangentBearing) = if (snapToShape) {
                 interpolatePointAndBearing(polyline, cumDist, projected.sMeters)
             } else {
@@ -82,7 +82,7 @@ class VirtualRiderTracker {
 
             return VirtualRiderEstimate(
                 position = GeoPoint(posLat, posLon),
-                bearingDeg = tangentBearing ?: vehicle.bearing,
+                bearingDeg = tangentBearing ?: freshVehicle.bearing,
                 source = PositionSource.VEHICLE_TRACKER,
                 isScheduleFallback = false,
                 distanceAlongShapeMeters = projected.sMeters,

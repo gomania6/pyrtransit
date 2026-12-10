@@ -370,6 +370,9 @@ class LiveNavigationAndVirtualRiderTest {
             override suspend fun getLearnedForGeohash(geohash: String, minCount: Int): List<WalkShortcutEntity> =
                 fakeStorage.values.filter { it.startGeohash == geohash && it.fasterCount >= minCount }
 
+            override suspend fun getAllLearned(minCount: Int): List<WalkShortcutEntity> =
+                fakeStorage.values.filter { it.fasterCount >= minCount }
+
             override suspend fun upsert(entity: WalkShortcutEntity) {
                 fakeStorage["${entity.startGeohash}:${entity.stopId}"] = entity
             }

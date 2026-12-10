@@ -1,6 +1,7 @@
 package pl.poznan.pyrtransit.domain.routing
 
 import pl.poznan.pyrtransit.config.RoutingConfig
+import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.realtime.DepartureStatus
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
@@ -11,6 +12,8 @@ import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
+import java.time.LocalDate
+import java.time.ZoneId
 import kotlin.math.abs
 
 /**
@@ -50,6 +53,89 @@ object GeneralizedCostRanker {
         )
     }
 
+    val deterministicTieBreaker: Comparator<TransitJourney> = compareBy<TransitJourney>(
+        { it.transitDepartureTimeSec },
+        { it.arrivalTimeSec },
+        { it.transferCount },
+        { it.totalWalkSeconds },
+        { it.transitLegs.firstOrNull()?.tripId.orEmpty() },
+        { it.transitLegs.firstOrNull()?.routeShortName.orEmpty() },
+        { it.id }
+    )
+
+    /**
+     * Вычисляет фактическое время отправления маршрута в секундах (с учётом живой задержки GTFS-RT),
+     * соответствующее отображаемому на карточке «Через X мин» (`Za X min`) и времени отправления.
+     */
+    fun actualDepartureSec(
+        journey: TransitJourney,
+        delayLookup: ((tripId: String, stopId: String) -> Int?)? = null
+    ): Int {
+        val firstTransit = journey.transitLegs.firstOrNull()
+            ?: return journey.departureTimeSec
+        if (journey.isFutureDay || delayLookup == null) {
+            return firstTransit.startTimeSec
+        }
+        val liveDelay = delayLookup(firstTransit.tripId, firstTransit.boardingStop.stopId)
+        return if (liveDelay != null) {
+            firstTransit.boardingStop.scheduledTimeSec + liveDelay
+        } else {
+            firstTransit.startTimeSec
+        }
+    }
+
+    /**
+     * Строгая хронологическая сортировка выдачи по фактическому времени отправления (`Za X min`):
+     * 1. Абсолютная календарная дата отправления (`resolveDepartureDate`).
+     * 2. Фактическая минута отправления (`Math.floorDiv(actualDepartureSec, 60)`).
+     * 3. При совпадении времени отправления до минуты — `GeneralizedCost` (`score`, более быстрый/удобный вариант выше).
+     * 4. Точная секунда отправления и детерминированный tie-breaker.
+     */
+    fun sortChronologically(
+        journeys: List<TransitJourney>,
+        settings: TripSettings,
+        todayDate: LocalDate = LocalDate.now(ZoneId.of("Europe/Warsaw")),
+        delayLookup: ((tripId: String, stopId: String) -> Int?)? = null
+    ): List<TransitJourney> {
+        if (journeys.size <= 1) return journeys
+        return journeys.sortedWith(
+            compareBy<TransitJourney>(
+                { it.resolveDepartureDate(todayDate) },
+                { Math.floorDiv(actualDepartureSec(it, delayLookup), 60) },
+                { score(it, settings) },
+                { actualDepartureSec(it, delayLookup) }
+            ).then(deterministicTieBreaker)
+        )
+    }
+
+    fun walkBucket(walkSeconds: Int): Int =
+        walkSeconds.coerceAtLeast(0) / RoutingConfig.PARETO_WALK_BUCKET_SEC
+
+    /**
+     * Штраф за переезд остановки на финальном пешем участке (egress backtracking):
+     * проверяет скалярное произведение вектора последнего перегона `(stop[N] - stop[N-1])`
+     * и вектора пешего отхода к цели `(target - stop[N])`.
+     * Если угол тупой (`dot < 0`), возвращает [RoutingConfig.OVERSHOOT_EGRESS_PENALTY_SEC].
+     */
+    fun computeOvershootEgressPenaltySec(journey: TransitJourney): Int {
+        if (journey.legs.size < 2) return 0
+        val lastWalk = journey.legs.lastOrNull() as? JourneyLeg.WalkLeg ?: return 0
+        if (lastWalk.distanceMeters < 30) return 0
+        val prevTransit = journey.legs[journey.legs.lastIndex - 1] as? JourneyLeg.TransitLeg ?: return 0
+        if (prevTransit.stops.size < 2) return 0
+        val stopN = prevTransit.stops.last()
+        val stopPrev = prevTransit.stops[prevTransit.stops.lastIndex - 1]
+        val vTransitX = (stopN.longitude - stopPrev.longitude) * GeoUtils.POZNAN_COS_LAT
+        val vTransitY = stopN.latitude - stopPrev.latitude
+        val vWalkX = (lastWalk.toLon - stopN.longitude) * GeoUtils.POZNAN_COS_LAT
+        val vWalkY = lastWalk.toLat - stopN.latitude
+        return if (vTransitX * vWalkX + vTransitY * vWalkY < 0.0) {
+            RoutingConfig.OVERSHOOT_EGRESS_PENALTY_SEC
+        } else {
+            0
+        }
+    }
+
     /**
      * Базовая формула обобщённой стоимости (в минутах):
      * `inVehicleMinutes * IN_VEHICLE_WEIGHT + waitMinutes * WAITING_AT_STOP_WEIGHT + walkPenalty + transferPenalty`
@@ -80,8 +166,36 @@ object GeneralizedCostRanker {
             waitMinutes * RoutingConfig.WAITING_AT_STOP_WEIGHT +
             nonFinalWalkMinutes * coeff.walkMultiplier +
             finalWalkMinutes * finalWalkMultiplier
-        return weightedTime + coeff.transferPenaltyMinutes * journey.transferCount
+        val overshootPenaltyMin = computeOvershootEgressPenaltySec(journey) / 60.0
+        val pricePenalty = computePricePenalty(journey)
+        return weightedTime + coeff.transferPenaltyMinutes * journey.transferCount + overshootPenaltyMin + pricePenalty
     }
+
+    /**
+     * Эффективная цена билета (в PLN) для мягкого штрафа `PricePenalty` в Generalized Cost.
+     * Для чисто пеших маршрутов или рейсов PKS возвращает `0.0`.
+     */
+    fun computeEffectivePricePln(journey: TransitJourney): Double {
+        if (journey.transitLegs.isEmpty()) return 0.0
+        val rec = journey.ticketRecommendation
+        if (rec.hasNonZtmPksLeg) return 0.0
+        if (rec.hasRailLeg && !rec.hasZtmLegs) return 0.0
+        val hasPeka = rec.pekaCostPln > 0.0 && !rec.hasRailLeg
+        val bestPln = if (hasPeka) {
+            minOf(rec.recommendedTimeTicketPricePln, rec.pekaCostPln)
+        } else {
+            rec.recommendedTimeTicketPricePln
+        }
+        return bestPln.coerceAtLeast(0.0)
+    }
+
+    /**
+     * Мягкий штраф цены (`~1.5 балла за 1.00 zł`), чтобы экономия 0.20–0.40 zł в tPortmonetka
+     * никогда не перевешивала лишнюю ходьбу, но ощутимая разница (например, 4.00 zł vs 8.40 zł)
+     * поднимала более выгодный вариант.
+     */
+    fun computePricePenalty(journey: TransitJourney): Double =
+        computeEffectivePricePln(journey) * RoutingConfig.PRICE_PENALTY_PER_PLN
 
     /**
      * Полная оценка с учётом дополнительных пользовательских фильтров
@@ -203,9 +317,62 @@ object GeneralizedCostRanker {
     }
 
     /**
+     * Проверяет, допустимо ли временное доминирование варианта `dominator` над `victim` с учётом пешего подхода:
+     * - если `dominator` идёт не больше (в том же или меньшем Парето-бакете ходьбы) — доминирование валидно;
+     * - если `dominator` требует заметно больше ходьбы (например, до дальней остановки +400 м),
+     *   он может временно доминировать только если выигрыш в более позднем выходе из дома
+     *   перекрывает взвешенный штраф за лишнюю ходьбу (`depGainSec >= extraWalkSec * INITIAL_WALK_WEIGHT`).
+     */
+    internal fun isWalkAcceptableForTemporalDominance(
+        dominatorDepartureSec: Int,
+        dominatorWalkSec: Int,
+        victimDepartureSec: Int,
+        victimWalkSec: Int
+    ): Boolean {
+        if (walkBucket(dominatorWalkSec) <= walkBucket(victimWalkSec)) return true
+        val extraWalkSec = (dominatorWalkSec - victimWalkSec).coerceAtLeast(0)
+        val depGainSec = (dominatorDepartureSec - victimDepartureSec).coerceAtLeast(0)
+        return depGainSec >= (extraWalkSec * RoutingConfig.INITIAL_WALK_WEIGHT)
+    }
+
+    /**
+     * Мягкое правило Парето для дублей прибытия:
+     * если два маршрута прибывают в одну и ту же минуту (например, `17:50`), но используют
+     * разные первые линии или цепочки пересадок (например, `182 → 703` в `16:32` против `11 → 17 → 703` в `16:46`),
+     * при этом более ранний вариант не требует больше пересадок (`victimTransferCount <= dominatorTransferCount`)
+     * и разница в общей длительности не превышает 15 минут ([RoutingConfig.SOFT_PARETO_SAME_ARRIVAL_MAX_DURATION_DIFF_SEC]),
+     * оба варианта сохраняются в выдаче (меньше пересадок vs быстрее через трамваи).
+     */
+    internal fun shouldPreserveSameArrivalAlternative(
+        dominatorDepartureSec: Int,
+        dominatorArrivalSec: Int,
+        dominatorTransferCount: Int,
+        dominatorFirstRoute: String,
+        dominatorLineChain: String,
+        victimDepartureSec: Int,
+        victimArrivalSec: Int,
+        victimTransferCount: Int,
+        victimFirstRoute: String,
+        victimLineChain: String
+    ): Boolean {
+        if (Math.floorDiv(dominatorArrivalSec, 60) != Math.floorDiv(victimArrivalSec, 60)) return false
+        if (victimTransferCount > dominatorTransferCount) return false
+        val differentFirstRoute = victimFirstRoute.isNotEmpty() && dominatorFirstRoute.isNotEmpty() &&
+            !victimFirstRoute.equals(dominatorFirstRoute, ignoreCase = true)
+        val differentLineChain = victimLineChain.isNotEmpty() && dominatorLineChain.isNotEmpty() &&
+            !victimLineChain.equals(dominatorLineChain, ignoreCase = true)
+        if (!differentFirstRoute && !differentLineChain) return false
+        val domDur = (dominatorArrivalSec - dominatorDepartureSec).coerceAtLeast(0)
+        val vicDur = (victimArrivalSec - victimDepartureSec).coerceAtLeast(0)
+        return abs(vicDur - domDur) <= RoutingConfig.SOFT_PARETO_SAME_ARRIVAL_MAX_DURATION_DIFF_SEC
+    }
+
+    /**
      * Строгая безусловная временная Парето-отсечка по готовому списку результатов:
-     * 1. Если `B.departureTimeSec > A.departureTimeSec && B.arrivalTimeSec <= A.arrivalTimeSec` —
-     *    более ранний вариант `A` безусловно удаляется (`03:37 → 04:48` vs `04:07 → 04:48`).
+     * 1. Если `B.departureTimeSec > A.departureTimeSec && B.arrivalTimeSec <= A.arrivalTimeSec`
+     *    при сопоставимой ходьбе (или компенсирующем выигрыше времени выхода) —
+     *    более ранний вариант `A` удаляется (`03:37 → 04:48` vs `04:07 → 04:48`),
+     *    за исключением мягкого правила Парето для дублей прибытия с разными линиями/меньшим числом пересадок (≤ 15 мин).
      * 2. Если `B` выезжает не раньше, приезжает не позже и имеет меньше пересадок
      *    (`B.transferCount < A.transferCount`), вариант `A` с лишней промежуточной пересадкой
      *    (`703 → 14 → 178 → 907` vs `703 → 14 → 907`) безусловно удаляется.
@@ -215,11 +382,38 @@ object GeneralizedCostRanker {
     fun pruneStrictTemporalDominance(journeys: List<TransitJourney>): List<TransitJourney> {
         if (journeys.size <= 1) return journeys
         return journeys.filter { a ->
-            val aFirstTrip = a.transitLegs.firstOrNull()?.tripId
+            val aFirstLeg = a.transitLegs.firstOrNull()
+            val aFirstTrip = aFirstLeg?.tripId
+            val aFirstRoute = aFirstLeg?.routeShortName.orEmpty()
+            val aLineChain = lineChainSignature(a)
             val aLastTrip = a.transitLegs.lastOrNull()?.tripId
             val dominated = journeys.any { b ->
                 if (b === a || b.id == a.id) return@any false
-                if (b.departureTimeSec > a.departureTimeSec && b.arrivalTimeSec <= a.arrivalTimeSec) {
+                val bFirstLeg = b.transitLegs.firstOrNull()
+                val bFirstRoute = bFirstLeg?.routeShortName.orEmpty()
+                val bLineChain = lineChainSignature(b)
+                val preserveSameArrivalAlt = shouldPreserveSameArrivalAlternative(
+                    dominatorDepartureSec = b.departureTimeSec,
+                    dominatorArrivalSec = b.arrivalTimeSec,
+                    dominatorTransferCount = b.transferCount,
+                    dominatorFirstRoute = bFirstRoute,
+                    dominatorLineChain = bLineChain,
+                    victimDepartureSec = a.departureTimeSec,
+                    victimArrivalSec = a.arrivalTimeSec,
+                    victimTransferCount = a.transferCount,
+                    victimFirstRoute = aFirstRoute,
+                    victimLineChain = aLineChain
+                )
+                if (!preserveSameArrivalAlt &&
+                    b.departureTimeSec > a.departureTimeSec &&
+                    b.arrivalTimeSec <= a.arrivalTimeSec &&
+                    isWalkAcceptableForTemporalDominance(
+                        dominatorDepartureSec = b.departureTimeSec,
+                        dominatorWalkSec = b.totalWalkSeconds,
+                        victimDepartureSec = a.departureTimeSec,
+                        victimWalkSec = a.totalWalkSeconds
+                    )
+                ) {
                     return@any true
                 }
                 if (b.departureTimeSec >= a.departureTimeSec &&
@@ -234,7 +428,7 @@ object GeneralizedCostRanker {
                     b.arrivalTimeSec <= a.arrivalTimeSec &&
                     b.transferCount < a.transferCount &&
                     (b.departureTimeSec >= a.departureTimeSec - 60 ||
-                        (aFirstTrip != null && aFirstTrip == b.transitLegs.firstOrNull()?.tripId))
+                        (aFirstTrip != null && aFirstTrip == bFirstLeg?.tripId))
                 ) {
                     return@any true
                 }
@@ -246,8 +440,9 @@ object GeneralizedCostRanker {
 
     /**
      * Строгая Парето-отсечка:
-     * 1. Безусловно удаляет более ранние варианты с тем же или худшим прибытием, а также цепочки
-     *    с лишней промежуточной пересадкой при том же финальном рейсе / времени прибытия.
+     * 1. Удаляет более ранние варианты с тем же или худшим прибытием (не теряя более короткий подход
+     *    и сохраняя альтернативные линии/меньше пересадок при совпадении минуты прибытия в пределах 15 мин),
+     *    а также цепочки с лишней промежуточной пересадкой при том же финальном рейсе / времени прибытия.
      * 2. Убирает строго доминируемые маршруты по `(departure, arrival, transfers, walk, score)`.
      */
     fun pruneStrictlyDominated(
@@ -257,15 +452,42 @@ object GeneralizedCostRanker {
         if (journeys.size <= 1) return journeys
         return journeys.filter { candidate ->
             val candidateScore = score(candidate, settings)
-            val candFirstTrip = candidate.transitLegs.firstOrNull()?.tripId
+            val candFirstLeg = candidate.transitLegs.firstOrNull()
+            val candFirstTrip = candFirstLeg?.tripId
+            val candFirstRoute = candFirstLeg?.routeShortName.orEmpty()
+            val candLineChain = lineChainSignature(candidate)
             val candLastTrip = candidate.transitLegs.lastOrNull()?.tripId
             val isDominated = journeys.any { other ->
                 if (other === candidate || other.id == candidate.id) return@any false
                 val otherScore = score(other, settings)
+                val otherFirstLeg = other.transitLegs.firstOrNull()
+                val otherFirstRoute = otherFirstLeg?.routeShortName.orEmpty()
+                val otherLineChain = lineChainSignature(other)
+                val comparableWalk = walkBucket(other.totalWalkSeconds) <= walkBucket(candidate.totalWalkSeconds)
+                val preserveSameArrivalAlt = shouldPreserveSameArrivalAlternative(
+                    dominatorDepartureSec = other.departureTimeSec,
+                    dominatorArrivalSec = other.arrivalTimeSec,
+                    dominatorTransferCount = other.transferCount,
+                    dominatorFirstRoute = otherFirstRoute,
+                    dominatorLineChain = otherLineChain,
+                    victimDepartureSec = candidate.departureTimeSec,
+                    victimArrivalSec = candidate.arrivalTimeSec,
+                    victimTransferCount = candidate.transferCount,
+                    victimFirstRoute = candFirstRoute,
+                    victimLineChain = candLineChain
+                )
 
-                // Безусловное строгое временное доминирование: выезжает позже, а приезжает не позже
-                if (other.departureTimeSec > candidate.departureTimeSec &&
-                    other.arrivalTimeSec <= candidate.arrivalTimeSec
+                // Строгое временное доминирование: выходит из дома позже, приезжает не позже и не заставляет идти неоправданно дальше
+                if (!preserveSameArrivalAlt &&
+                    other.departureTimeSec > candidate.departureTimeSec &&
+                    other.arrivalTimeSec <= candidate.arrivalTimeSec &&
+                    isWalkAcceptableForTemporalDominance(
+                        dominatorDepartureSec = other.departureTimeSec,
+                        dominatorWalkSec = other.totalWalkSeconds,
+                        victimDepartureSec = candidate.departureTimeSec,
+                        victimWalkSec = candidate.totalWalkSeconds
+                    ) &&
+                    (comparableWalk || otherScore <= candidateScore)
                 ) {
                     return@any true
                 }
@@ -285,14 +507,17 @@ object GeneralizedCostRanker {
                     other.arrivalTimeSec <= candidate.arrivalTimeSec &&
                     other.transferCount < candidate.transferCount &&
                     (other.departureTimeSec >= candidate.departureTimeSec - 60 ||
-                        (candFirstTrip != null && candFirstTrip == other.transitLegs.firstOrNull()?.tripId))
+                        (candFirstTrip != null && candFirstTrip == otherFirstLeg?.tripId))
                 ) {
                     return@any true
                 }
 
-                val leavesStrictlyLater = other.transitDepartureTimeSec > candidate.transitDepartureTimeSec
+                // Более поздняя посадка на транспорт доминирует только если выход из дома также НЕ раньше
+                // и пеший подход не хуже (иначе посадка на дальнюю следующую остановку ложно удалит ближнюю!).
+                val leavesStrictlyLater = other.transitDepartureTimeSec > candidate.transitDepartureTimeSec &&
+                    other.departureTimeSec >= candidate.departureTimeSec
                 val arrivesEarlierOrSame = other.arrivalTimeSec <= candidate.arrivalTimeSec
-                if (leavesStrictlyLater && arrivesEarlierOrSame) {
+                if (!preserveSameArrivalAlt && leavesStrictlyLater && arrivesEarlierOrSame && comparableWalk) {
                     val directExceptions = candidate.transferCount == 0 &&
                         other.transferCount > 0 &&
                         (other.transitDepartureTimeSec - candidate.transitDepartureTimeSec) <= DIRECT_ADVANTAGE_THRESHOLD_SEC &&
@@ -302,12 +527,13 @@ object GeneralizedCostRanker {
                 }
 
                 // Классическая многокритериальная Парето-отсечка
-                val leavesLaterOrSame = other.transitDepartureTimeSec >= candidate.transitDepartureTimeSec
-                val strictlyBetterTime = other.transitDepartureTimeSec > candidate.transitDepartureTimeSec ||
+                val leavesLaterOrSame = other.departureTimeSec >= candidate.departureTimeSec &&
+                    other.transitDepartureTimeSec >= candidate.transitDepartureTimeSec
+                val strictlyBetterTime = other.departureTimeSec > candidate.departureTimeSec ||
+                    other.transitDepartureTimeSec > candidate.transitDepartureTimeSec ||
                     other.arrivalTimeSec < candidate.arrivalTimeSec
                 val notMoreTransfers = other.transferCount <= candidate.transferCount
-                val comparableWalk = other.totalWalkMeters <= candidate.totalWalkMeters + 150
-                leavesLaterOrSame && arrivesEarlierOrSame && strictlyBetterTime &&
+                !preserveSameArrivalAlt && leavesLaterOrSame && arrivesEarlierOrSame && strictlyBetterTime &&
                     notMoreTransfers && comparableWalk && otherScore <= candidateScore
             }
             !isDominated
@@ -330,8 +556,8 @@ object GeneralizedCostRanker {
             compareBy<TransitJourney>(
                 { score(it, settings) },
                 { it.arrivalTimeSec },
-                { it.totalWalkMeters }
-            )
+                { it.totalWalkSeconds }
+            ).then(deterministicTieBreaker)
         )
         val kept = ArrayList<TransitJourney>(sorted.size)
         for (candidate in sorted) {
@@ -390,7 +616,11 @@ object GeneralizedCostRanker {
                 { score(journeys[it], settings) },
                 { journeys[it].arrivalTimeSec },
                 { journeys[it].transferCount },
-                { journeys[it].totalWalkMeters }
+                { journeys[it].totalWalkSeconds },
+                { journeys[it].transitDepartureTimeSec },
+                { journeys[it].transitLegs.firstOrNull()?.tripId.orEmpty() },
+                { journeys[it].transitLegs.firstOrNull()?.routeShortName.orEmpty() },
+                { journeys[it].id }
             )
             if (urbanIndices.isNotEmpty() && railIndices.isNotEmpty() && maxPerFirstTrip >= 2) {
                 val bestUrban = urbanIndices.minWith(byScore)
@@ -399,7 +629,11 @@ object GeneralizedCostRanker {
                         { journeys[it].arrivalTimeSec },
                         { score(journeys[it], settings) },
                         { journeys[it].transferCount },
-                        { journeys[it].totalWalkMeters }
+                        { journeys[it].totalWalkSeconds },
+                        { journeys[it].transitDepartureTimeSec },
+                        { journeys[it].transitLegs.firstOrNull()?.tripId.orEmpty() },
+                        { journeys[it].transitLegs.firstOrNull()?.routeShortName.orEmpty() },
+                        { journeys[it].id }
                     )
                 )
                 keptIndexSet.add(bestUrban)
@@ -466,16 +700,19 @@ object GeneralizedCostRanker {
         }
 
         val orderedMain = filtered.sortedWith(
-            compareBy<TransitJourney>(
-                { score(it, settings) },
-                { it.transitDepartureTimeSec },
-                { it.arrivalTimeSec }
-            )
+            compareBy<TransitJourney> { score(it, settings) }
+                .then(deterministicTieBreaker)
         )
         return if (orderedMain.isNotEmpty()) {
-            orderedMain + demoted.sortedBy { score(it, settings) }
+            orderedMain + demoted.sortedWith(
+                compareBy<TransitJourney> { score(it, settings) }
+                    .then(deterministicTieBreaker)
+            )
         } else {
-            journeys.sortedBy { score(it, settings) }
+            journeys.sortedWith(
+                compareBy<TransitJourney> { score(it, settings) }
+                    .then(deterministicTieBreaker)
+            )
         }
     }
 
@@ -513,19 +750,40 @@ object GeneralizedCostRanker {
         val candInitWalk = initialWalkSec(candidate)
         val existInitWalk = initialWalkSec(existing)
         if (candInitWalk != existInitWalk) return candInitWalk < existInitWalk
+        val candInitDist = initialWalkMeters(candidate)
+        val existInitDist = initialWalkMeters(existing)
+        if (candInitDist != existInitDist) return candInitDist < existInitDist
         if (candidate.departureTimeSec != existing.departureTimeSec) {
             return candidate.departureTimeSec > existing.departureTimeSec
         }
         val extraWeight = (RoutingConfig.FINAL_WALK_WEIGHT - 1.0).coerceAtLeast(0.0)
-        val candEffArr = candidate.arrivalTimeSec + (finalWalkSec(candidate) * extraWeight).toInt()
-        val existEffArr = existing.arrivalTimeSec + (finalWalkSec(existing) * extraWeight).toInt()
+        val candEffArr = candidate.arrivalTimeSec +
+            (finalWalkSec(candidate) * extraWeight).toInt() +
+            computeOvershootEgressPenaltySec(candidate)
+        val existEffArr = existing.arrivalTimeSec +
+            (finalWalkSec(existing) * extraWeight).toInt() +
+            computeOvershootEgressPenaltySec(existing)
         if (candEffArr != existEffArr) {
             return candEffArr < existEffArr
         }
         if (candidate.arrivalTimeSec != existing.arrivalTimeSec) {
             return candidate.arrivalTimeSec < existing.arrivalTimeSec
         }
-        return candidate.totalWalkMeters < existing.totalWalkMeters
+        if (candidate.totalWalkSeconds != existing.totalWalkSeconds) {
+            return candidate.totalWalkSeconds < existing.totalWalkSeconds
+        }
+        if (candidate.totalWalkMeters != existing.totalWalkMeters) {
+            return candidate.totalWalkMeters < existing.totalWalkMeters
+        }
+        val candFirstLeg = candidate.transitLegs.firstOrNull()
+        val existFirstLeg = existing.transitLegs.firstOrNull()
+        val candTrip = candFirstLeg?.tripId.orEmpty()
+        val existTrip = existFirstLeg?.tripId.orEmpty()
+        if (candTrip != existTrip) return candTrip < existTrip
+        val candRoute = candFirstLeg?.routeShortName.orEmpty()
+        val existRoute = existFirstLeg?.routeShortName.orEmpty()
+        if (candRoute != existRoute) return candRoute < existRoute
+        return candidate.id < existing.id
     }
 
     fun initialWalkSec(journey: TransitJourney): Int {
@@ -533,10 +791,78 @@ object GeneralizedCostRanker {
         return firstLeg.durationSec.coerceAtLeast(0)
     }
 
+    fun initialWalkMeters(journey: TransitJourney): Int {
+        val firstLeg = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg ?: return 0
+        return firstLeg.distanceMeters.coerceAtLeast(0)
+    }
+
     fun finalWalkSec(journey: TransitJourney): Int {
         if (journey.legs.size < 2) return 0
         val lastLeg = journey.legs.lastOrNull() as? JourneyLeg.WalkLeg ?: return 0
         return lastLeg.durationSec.coerceAtLeast(0)
+    }
+
+    /**
+     * Жёсткое правило выбора ближней остановки для одного и того же рейса (`firstLeg.tripId`):
+     * если вариант А садится на ближнюю остановку (`walkTime` / `walkMeters` меньше) и пользователь
+     * успевает на этот рейс (`walkArrivalTime <= departureTime`), а вариант Б заставляет идти пешком
+     * дальше до более ранней или более поздней остановки того же `tripId` — вариант Б удаляется безусловно.
+     * Исключение: вариант с более дальней остановкой сохраняется только если на ближнюю остановку
+     * пользователь не успевает (`marginSeconds < 0` или ближний вариант отсутствует).
+     */
+    fun pruneWalkAheadSameTrip(journeys: List<TransitJourney>): List<TransitJourney> {
+        if (journeys.size <= 1) return journeys
+        return journeys.filter { candidate ->
+            val candFirst = candidate.transitLegs.firstOrNull() ?: return@filter true
+            val candWalkSec = initialWalkSec(candidate)
+            val candWalkMeters = initialWalkMeters(candidate)
+            val eclipsedByCloserStop = journeys.any { other ->
+                if (other === candidate || other.id == candidate.id) return@any false
+                val otherFirst = other.transitLegs.firstOrNull() ?: return@any false
+                if (otherFirst.tripId != candFirst.tripId) return@any false
+                val otherCatchable = other.catchability?.let { it.marginSeconds >= 0 } ?: true
+                if (!otherCatchable) return@any false
+                initialWalkSec(other) < candWalkSec ||
+                    (initialWalkSec(other) == candWalkSec && initialWalkMeters(other) < candWalkMeters)
+            }
+            !eclipsedByCloserStop
+        }.ifEmpty { journeys }
+    }
+
+    /**
+     * В дневном окне (`05:00–22:00`), если в радиусе 500 м найдено >= 2 вариантов с 0–1 пересадкой,
+     * отсекает варианты с подходом >= 15 минут ТОЛЬКО при сравнении с ближними маршрутами,
+     * прибывающими в пункт назначения внутри одного 25-минутного окна (`LONG_WALK_COMPARISON_WINDOW_SEC`).
+     * В свободных окнах между рейсами ближней остановки альтернативы с соседних остановок обязательно сохраняются.
+     */
+    fun filterLongWalkWhenNearbyAvailable(
+        journeys: List<TransitJourney>,
+        isNightWindow: Boolean,
+        settings: TripSettings = TripSettings()
+    ): List<TransitJourney> {
+        if (isNightWindow || journeys.size <= 2) return journeys
+        val nearbyFast = journeys.filter { j ->
+            initialWalkMeters(j) <= RoutingConfig.NEARBY_FAST_STOP_RADIUS_METERS && j.transferCount <= 1
+        }
+        if (nearbyFast.size < 2) return journeys
+        return journeys.filter { j ->
+            val initWalkSec = initialWalkSec(j)
+            if (initWalkSec < RoutingConfig.LONG_WALK_SUPPRESS_THRESHOLD_SEC) {
+                true
+            } else {
+                val nearbyInWindow = nearbyFast.filter { n ->
+                    abs(n.arrivalTimeSec - j.arrivalTimeSec) <= RoutingConfig.LONG_WALK_COMPARISON_WINDOW_SEC
+                }
+                if (nearbyInWindow.isEmpty()) {
+                    true
+                } else {
+                    val bestWindowNearbyArrivalSec = nearbyInWindow.minOf { it.arrivalTimeSec }
+                    val savesEnoughTime = j.arrivalTimeSec < bestWindowNearbyArrivalSec - RoutingConfig.LONG_WALK_MIN_ARRIVAL_GAIN_SEC
+                    val beatsByGeneralizedCost = score(j, settings) < nearbyInWindow.minOf { score(it, settings) }
+                    savesEnoughTime || beatsByGeneralizedCost
+                }
+            }
+        }.ifEmpty { journeys }
     }
 
     /**

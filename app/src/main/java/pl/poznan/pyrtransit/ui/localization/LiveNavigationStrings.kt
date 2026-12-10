@@ -380,6 +380,27 @@ fun AppStrings.navRerouteSubtitle(proposal: RerouteProposal): String {
             "de" -> if (routeDetail.isNotEmpty()) "Verspätung $routeDetail — schnellere Route verfügbar" else "Schnellere Alternative wegen Verspätung"
             else -> if (routeDetail.isNotEmpty()) "Delay on $routeDetail — faster route available" else "Faster alternative found due to delay"
         }
+        RerouteTriggerReason.EARLY_EXIT_DETECTED -> when (localeTag) {
+            "ru" -> "Вы вышли раньше запланированной остановки"
+            "uk" -> "Ви вийшли раніше запланованої зупинки"
+            "pl" -> "Wysiadłeś wcześniej niż zaplanowano"
+            "de" -> "Vorzeitig vor dem Zielhalt ausgestiegen"
+            else -> "Exited earlier than planned stop"
+        }
+        RerouteTriggerReason.SCOUT_CORRIDOR_CONGESTION -> when (localeTag) {
+            "ru" -> if (routeDetail.isNotEmpty()) "Попутные рейсы замедлились: $routeDetail" else "Затор впереди по маршруту — стыковка под угрозой"
+            "uk" -> if (routeDetail.isNotEmpty()) "Попутні рейси сповільнились: $routeDetail" else "Затор попереду — стикування під загрозою"
+            "pl" -> if (routeDetail.isNotEmpty()) "Korki przed Tobą: $routeDetail" else "Zator na trasie — przesiadka zagrożona"
+            "de" -> if (routeDetail.isNotEmpty()) "Stau voraus: $routeDetail" else "Stau auf dem Korridor — Anschluss gefährdet"
+            else -> if (routeDetail.isNotEmpty()) "Ahead corridor slowdown: $routeDetail" else "Corridor congestion ahead — transfer at risk"
+        }
+        RerouteTriggerReason.LATE_FOR_BOARDING -> when (localeTag) {
+            "ru" -> "Следующие доступные рейсы"
+            "uk" -> "Наступні доступні рейси"
+            "pl" -> "Następne dostępne kursy"
+            "de" -> "Nächste verfügbare Verbindungen"
+            else -> "Next available departures"
+        }
         RerouteTriggerReason.MANUAL_REQUEST -> when (localeTag) {
             "ru" -> "Альтернативные варианты маршрута"
             "uk" -> "Альтернативні варіанти маршруту"
@@ -672,5 +693,76 @@ fun AppStrings.navExitAlertBody(route: String, stopsLeft: Int, stopName: String,
         "Line $route: exit in $stopsLeft stops ($stopName) → $nextRoute"
     } else {
         "Line $route: $stopsLeft stops left until $stopName"
+    }
+}
+
+val AppStrings.navBatterySettingsTitle: String
+    get() = when (localeTag) {
+        "ru" -> "Работа в фоне без ограничений"
+        "uk" -> "Робота у фоні без обмежень"
+        "pl" -> "Praca w tle bez ograniczeń"
+        "de" -> "Hintergrundbetrieb ohne Einschränkung"
+        else -> "Unrestricted background battery"
+    }
+
+val AppStrings.navBatteryUnrestrictedLabel: String
+    get() = when (localeTag) {
+        "ru" -> "Разрешено (рекомендуется) — сервис «Еду» защищён"
+        "uk" -> "Дозволено (рекомендовано) — сервіс «Їду» захищений"
+        "pl" -> "Dozwolono (zalecane) — tryb «Jadę» chroniony"
+        "de" -> "Erlaubt (empfohlen) — Navigation geschützt"
+        else -> "Allowed (recommended) — live trip protected"
+    }
+
+fun AppStrings.navBatteryRestrictedDesc(firmware: String): String = when (localeTag) {
+    "ru" -> "Сейчас ограничено ($firmware). Нажмите, чтобы выбрать «Нет ограничений»."
+    "uk" -> "Зараз обмежено ($firmware). Натисніть, щоб обрати «Без обмежень»."
+    "pl" -> "Obecnie ograniczone ($firmware). Kliknij, aby ustawić «Bez ograniczeń»."
+    "de" -> "Derzeit eingeschränkt ($firmware). Tippen für «Nicht optimieren»."
+    else -> "Currently restricted ($firmware). Tap to set unrestricted."
+}
+
+fun AppStrings.navWalkPaceComfortable(marginMin: Int): String = when (localeTag) {
+    "ru" -> "Спокойный темп • запас +$marginMin мин"
+    "uk" -> "Спокійний темп • запас +$marginMin хв"
+    "pl" -> "Spokojne tempo • zapas +$marginMin min"
+    "de" -> "Entspanntes Tempo • +$marginMin Min. Puffer"
+    else -> "Comfortable pace • +$marginMin min spare"
+}
+
+fun AppStrings.navWalkPaceHurry(marginMin: Int): String = when (localeTag) {
+    "ru" -> "Нужно ускориться • запас ~$marginMin мин"
+    "uk" -> "Потрібно прискоритися • запас ~$marginMin хв"
+    "pl" -> "Trzeba przyspieszyć • zapas ~$marginMin min"
+    "de" -> "Beeilen • ~$marginMin Min. Puffer"
+    else -> "Hurry up • ~$marginMin min spare"
+}
+
+val AppStrings.navWalkPaceLateTitle: String
+    get() = when (localeTag) {
+        "ru" -> "Не успеваете — переключить на следующий?"
+        "uk" -> "Не встигаєте — перемкнути на наступний?"
+        "pl" -> "Nie zdążysz — przełączyć na następny?"
+        "de" -> "Nicht rechtzeitig — auf nächsten wechseln?"
+        else -> "Won't make it — switch to next?"
+    }
+
+val AppStrings.navWalkPaceSwitchAction: String
+    get() = when (localeTag) {
+        "ru" -> "Следующий"
+        "uk" -> "Наступний"
+        "pl" -> "Następny"
+        "de" -> "Nächster"
+        else -> "Next"
+    }
+
+fun AppStrings.navCorridorLinesToggle(lineNames: List<String>): String {
+    val list = lineNames.joinToString(", ")
+    return when (localeTag) {
+        "ru" -> "Попутные: $list"
+        "uk" -> "Попутні: $list"
+        "pl" -> "Wspólne linie: $list"
+        "de" -> "Parallellinien: $list"
+        else -> "Shared lines: $list"
     }
 }

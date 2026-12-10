@@ -57,7 +57,24 @@ class RaptorBinaryStore private constructor(
     /** Массив живых задержек GTFS-RT (в секундах) для каждого `tripIdx in 0 until numTrips`. */
     val liveDelaysSec: IntArray = IntArray(numTrips)
 
+    /** Алиас для O(1)-доступа из Range-RAPTOR без HashMap. */
+    val rtDelaysSec: IntArray
+        get() = liveDelaysSec
+
+    @Volatile
+    var maxLiveDelaySec: Int = 0
+        private set
+
+    @Volatile
+    var maxLiveEarlySec: Int = 0
+        private set
+
+    private var bgMaxDelayAcc: Int = 0
+    private var bgMaxEarlyAcc: Int = 0
+
     private val liveDelaysLock = Any()
+    @Volatile
+    private var boundBackgroundMapRef: Map<String, Int>? = null
     @Volatile
     private var lastAppliedDelaysRef: Map<String, Int>? = null
     @Volatile
@@ -313,9 +330,44 @@ class RaptorBinaryStore private constructor(
         return -1
     }
 
+    fun isBoundToBackgroundMap(tripDelaysByGtfsId: Map<String, Int>): Boolean =
+        tripDelaysByGtfsId === boundBackgroundMapRef
+
+    fun beginBackgroundDelayUpdate() {
+        synchronized(liveDelaysLock) {
+            liveDelaysSec.fill(0)
+            bgMaxDelayAcc = 0
+            bgMaxEarlyAcc = 0
+            lastAppliedDelaysRef = null
+            lastAppliedDelaysSize = -1
+        }
+    }
+
+    fun setBackgroundLiveDelay(tripIdx: Int, delaySec: Int) {
+        if (closed || tripIdx !in liveDelaysSec.indices) return
+        liveDelaysSec[tripIdx] = delaySec
+        if (delaySec > bgMaxDelayAcc) bgMaxDelayAcc = delaySec
+        else if (-delaySec > bgMaxEarlyAcc) bgMaxEarlyAcc = -delaySec
+    }
+
+    fun commitBackgroundDelayUpdate(sourceMap: Map<String, Int>) {
+        synchronized(liveDelaysLock) {
+            maxLiveDelaySec = bgMaxDelayAcc.coerceIn(0, pl.poznan.pyrtransit.config.RoutingConfig.MAX_EXPECTED_DELAY_SEC)
+            maxLiveEarlySec = bgMaxEarlyAcc.coerceIn(0, pl.poznan.pyrtransit.config.RoutingConfig.EARLY_DEPARTURE_ALLOWANCE_SEC)
+            boundBackgroundMapRef = sourceMap
+            lastAppliedDelaysRef = null
+            lastAppliedDelaysSize = -1
+        }
+    }
+
     fun clearLiveDelays() {
         synchronized(liveDelaysLock) {
             liveDelaysSec.fill(0)
+            bgMaxDelayAcc = 0
+            bgMaxEarlyAcc = 0
+            maxLiveDelaySec = 0
+            maxLiveEarlySec = 0
+            boundBackgroundMapRef = null
             lastAppliedDelaysRef = null
             lastAppliedDelaysSize = 0
         }
@@ -323,25 +375,34 @@ class RaptorBinaryStore private constructor(
 
     fun applyLiveDelays(tripDelaysByGtfsId: Map<String, Int>) {
         if (closed) return
+        if (tripDelaysByGtfsId === boundBackgroundMapRef) return
         // Быстрый путь O(1), если передан тот же неизменяемый снимок задержек
         if (tripDelaysByGtfsId === lastAppliedDelaysRef && tripDelaysByGtfsId.size == lastAppliedDelaysSize) {
             return
         }
         synchronized(liveDelaysLock) {
             if (closed) return
+            if (tripDelaysByGtfsId === boundBackgroundMapRef) return
             if (tripDelaysByGtfsId === lastAppliedDelaysRef && tripDelaysByGtfsId.size == lastAppliedDelaysSize) {
                 return
             }
             liveDelaysSec.fill(0)
+            var maxD = 0
+            var maxE = 0
             if (tripDelaysByGtfsId.isNotEmpty()) {
                 for ((tripId, delaySec) in tripDelaysByGtfsId) {
                     if (delaySec == 0) continue
                     val idx = findTripIndexByGtfsId(tripId)
                     if (idx >= 0) {
                         liveDelaysSec[idx] = delaySec
+                        if (delaySec > maxD) maxD = delaySec
+                        else if (-delaySec > maxE) maxE = -delaySec
                     }
                 }
             }
+            maxLiveDelaySec = maxD.coerceIn(0, pl.poznan.pyrtransit.config.RoutingConfig.MAX_EXPECTED_DELAY_SEC)
+            maxLiveEarlySec = maxE.coerceIn(0, pl.poznan.pyrtransit.config.RoutingConfig.EARLY_DEPARTURE_ALLOWANCE_SEC)
+            boundBackgroundMapRef = null
             lastAppliedDelaysRef = tripDelaysByGtfsId
             lastAppliedDelaysSize = tripDelaysByGtfsId.size
         }

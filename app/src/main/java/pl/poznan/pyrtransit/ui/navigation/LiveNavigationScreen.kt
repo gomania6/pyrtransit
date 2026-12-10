@@ -4,6 +4,8 @@ import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -70,6 +72,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -119,7 +122,13 @@ import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
 import pl.poznan.pyrtransit.domain.navigation.RerouteOption
 import pl.poznan.pyrtransit.domain.navigation.RerouteProposal
 import pl.poznan.pyrtransit.domain.navigation.RerouteTriggerReason
+import pl.poznan.pyrtransit.domain.navigation.SmartBanner
+import pl.poznan.pyrtransit.domain.navigation.SmartBannerResolver
 import pl.poznan.pyrtransit.domain.navigation.TripPhase
+import pl.poznan.pyrtransit.domain.navigation.VehicleTelemetryEngine
+import pl.poznan.pyrtransit.domain.navigation.VirtualRiderTracker
+import pl.poznan.pyrtransit.domain.navigation.WalkPaceStatus
+import pl.poznan.pyrtransit.domain.routing.RouteLineOffsetCalculator
 import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
@@ -136,6 +145,7 @@ import pl.poznan.pyrtransit.ui.localization.navBatteryDialogTitle
 import pl.poznan.pyrtransit.ui.localization.navCloseAction
 import pl.poznan.pyrtransit.ui.localization.navConfigureAction
 import pl.poznan.pyrtransit.ui.localization.navContinueTripAction
+import pl.poznan.pyrtransit.ui.localization.navCorridorLinesToggle
 import pl.poznan.pyrtransit.ui.localization.navCountdownText
 import pl.poznan.pyrtransit.ui.localization.navCurrentStopBadge
 import pl.poznan.pyrtransit.ui.localization.navDirectShortcutBadge
@@ -171,23 +181,37 @@ import pl.poznan.pyrtransit.ui.localization.navStopShort
 import pl.poznan.pyrtransit.ui.localization.navStopsRemainingLabel
 import pl.poznan.pyrtransit.ui.localization.navTapForFullRouteHint
 import pl.poznan.pyrtransit.ui.localization.navVehicleAwayMeters
+import pl.poznan.pyrtransit.ui.localization.navWalkPaceComfortable
+import pl.poznan.pyrtransit.ui.localization.navWalkPaceHurry
+import pl.poznan.pyrtransit.ui.localization.navWalkPaceLateTitle
+import pl.poznan.pyrtransit.ui.localization.navWalkPaceSwitchAction
 import pl.poznan.pyrtransit.ui.localization.navWalkSegmentLabel
 import pl.poznan.pyrtransit.ui.localization.navYesShort
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
 
+private const val SRC_NAV_CORRIDOR_LINES = "pyr-nav-corridor-lines-src"
+private const val LYR_NAV_CORRIDOR_LINES = "pyr-nav-corridor-lines-lyr"
 private const val SRC_NAV_TRANSIT = "pyr-nav-transit-src"
 private const val LYR_NAV_TRANSIT = "pyr-nav-transit-lyr"
 private const val SRC_NAV_WALK = "pyr-nav-walk-src"
 private const val LYR_NAV_WALK = "pyr-nav-walk-lyr"
+private const val SRC_NAV_HIGHLIGHT_WALK = "pyr-nav-highlight-walk-src"
+private const val LYR_NAV_HIGHLIGHT_WALK = "pyr-nav-highlight-walk-lyr"
 private const val SRC_NAV_SHORTCUT_RAY = "pyr-nav-shortcut-ray-src"
 private const val LYR_NAV_SHORTCUT_RAY = "pyr-nav-shortcut-ray-lyr"
+private const val SRC_NAV_TRANSFER_MARKERS = "pyr-nav-transfer-markers-src"
+private const val LYR_NAV_TRANSFER_MARKERS = "pyr-nav-transfer-markers-lyr"
 private const val SRC_NAV_RIDER = "pyr-nav-rider-src"
+private const val LYR_NAV_RIDER_CONE = "pyr-nav-rider-cone-lyr"
 private const val LYR_NAV_RIDER_HALO = "pyr-nav-rider-halo-lyr"
 private const val LYR_NAV_RIDER_DOT = "pyr-nav-rider-dot-lyr"
+private const val SRC_NAV_VEHICLE_ARCS = "pyr-nav-vehicle-arcs-src"
+private const val LYR_NAV_VEHICLE_ARCS = "pyr-nav-vehicle-arcs-lyr"
 private const val SRC_NAV_VEHICLES = "pyr-nav-vehicles-src"
 private const val LYR_NAV_VEHICLES = "pyr-nav-vehicles-lyr"
+private const val IMG_NAV_RIDER_CONE = "pyr-nav-rider-cone-img"
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -197,9 +221,11 @@ fun LiveNavigationScreen(
 ) {
     val navState by viewModel.navigationState.collectAsStateWithLifecycle()
     val mapData by viewModel.mapData.collectAsStateWithLifecycle()
+    val showCorridorLines by viewModel.showCorridorLines.collectAsStateWithLifecycle()
     val liveVehicles by viewModel.liveVehicles.collectAsStateWithLifecycle()
     val rerouteSheet by viewModel.rerouteSheet.collectAsStateWithLifecycle()
     val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+    val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
     val s = LocalStrings.current
 
     val context = LocalContext.current
@@ -232,8 +258,9 @@ fun LiveNavigationScreen(
     }
 
     // При первом запуске режима «Еду» мягко проверяем оптимизацию батареи прошивки (HyperOS/MIUI/OneUI)
-    LaunchedEffect(appSettings.batteryOptimizationPromptShown) {
-        if (!appSettings.batteryOptimizationPromptShown &&
+    LaunchedEffect(isSettingsLoaded, appSettings.batteryOptimizationPromptShown) {
+        if (isSettingsLoaded &&
+            !appSettings.batteryOptimizationPromptShown &&
             !BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
         ) {
             showBatteryOptDialog = true
@@ -245,6 +272,7 @@ fun LiveNavigationScreen(
         LiveNavigationMapView(
             navState = navState,
             mapData = mapData,
+            showCorridorLines = showCorridorLines,
             liveVehicles = liveVehicles,
             isDark = isDark,
             followCamera = followCamera,
@@ -341,64 +369,36 @@ fun LiveNavigationScreen(
                 onSelectMode = viewModel::setPowerMode
             )
 
-            // Статус Dead-man switch (нет связи с трекером борта)
-            AnimatedVisibility(visible = navState.isScheduleFallback, enter = fadeIn(), exit = fadeOut()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = DelayAmber.copy(alpha = 0.94f),
-                    shadowElevation = 3.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            tint = Color.Black,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = s.navScheduleFallbackBanner,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.Black
-                        )
-                    }
-                }
-            }
-
-            // Неблокирующая плашка раннего перехвата рейса («народная тропа»)
-            navState.earlyIntercept?.let { intercept ->
-                EarlyInterceptBanner(
-                    proposal = intercept,
-                    onAccept = viewModel::acceptEarlyIntercept,
-                    onDismiss = viewModel::dismissEarlyIntercept
-                )
-            }
-
-            // Заметная плашка «Перестроить маршрут?» при реальном срыве стыковки
-            navState.rerouteProposal
-                ?.takeIf { it.reason != RerouteTriggerReason.MANUAL_REQUEST }
-                ?.let { proposal ->
-                    RerouteAlertBanner(
-                        proposal = proposal,
-                        onOpenOptions = viewModel::openRerouteSheet
-                    )
-                }
+            // Единая контекстная плашка (Smart Banner): не более одного приоритетного события одновременно
+            val activeBanner = remember(navState) { SmartBannerResolver.resolve(navState) }
+            SmartNavigationBanner(
+                banner = activeBanner,
+                onAcceptEarlyIntercept = viewModel::acceptEarlyIntercept,
+                onDismissEarlyIntercept = viewModel::dismissEarlyIntercept,
+                onOpenReroute = viewModel::openRerouteSheet,
+                onSwitchToNextDeparture = viewModel::openNextDepartureReroute
+            )
         }
 
         // 3. Нижняя карточка сопровождения поездки
         LiveNavigationBottomPanel(
             navState = navState,
+            corridorLineNames = mapData.corridorLineNames,
+            showCorridorLines = showCorridorLines,
+            onToggleCorridorLines = viewModel::toggleCorridorLines,
             onOpenFullRoute = {
                 if (navState.journey != null) showFullRouteSheet = true
             },
             onConfirmOnBoard = viewModel::confirmOnBoardManually,
-            onOpenReroute = viewModel::openRerouteSheet,
-            onRequestStopTrip = { showStopConfirmDialog = true },
+            onRequestStopTrip = {
+                if (navState.phase == TripPhase.COMPLETED) {
+                    viewModel.stopTrip()
+                    TripTrackingService.stop(context)
+                    onBack()
+                } else {
+                    showStopConfirmDialog = true
+                }
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -547,6 +547,129 @@ private fun PowerModeQuickBar(
 }
 
 @Composable
+private fun SmartNavigationBanner(
+    banner: SmartBanner?,
+    onAcceptEarlyIntercept: () -> Unit,
+    onDismissEarlyIntercept: () -> Unit,
+    onOpenReroute: () -> Unit,
+    onSwitchToNextDeparture: () -> Unit
+) {
+    val s = LocalStrings.current
+    AnimatedVisibility(visible = banner != null, enter = fadeIn(), exit = fadeOut()) {
+        when (banner) {
+            is SmartBanner.RerouteAlert -> RerouteAlertBanner(
+                proposal = banner.proposal,
+                onOpenOptions = onOpenReroute
+            )
+            is SmartBanner.EarlyIntercept -> EarlyInterceptBanner(
+                proposal = banner.proposal,
+                onAccept = onAcceptEarlyIntercept,
+                onDismiss = onDismissEarlyIntercept
+            )
+            is SmartBanner.WalkPace -> WalkPaceBanner(
+                status = banner.status,
+                marginSeconds = banner.marginSeconds,
+                onSwitchToNext = onSwitchToNextDeparture
+            )
+            SmartBanner.ScheduleFallback -> Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = DelayAmber.copy(alpha = 0.94f),
+                shadowElevation = 3.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Text(
+                        text = s.navScheduleFallbackBanner,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.Black
+                    )
+                }
+            }
+            null -> Unit
+        }
+    }
+}
+
+@Composable
+private fun WalkPaceBanner(
+    status: WalkPaceStatus,
+    marginSeconds: Int,
+    onSwitchToNext: () -> Unit
+) {
+    val s = LocalStrings.current
+    val marginMin = (kotlin.math.abs(marginSeconds) / 60).coerceAtLeast(if (marginSeconds >= 0) 0 else 1)
+    val bgColor = when (status) {
+        WalkPaceStatus.COMFORTABLE -> LiveGreen.copy(alpha = 0.94f)
+        WalkPaceStatus.HURRY -> DelayAmber.copy(alpha = 0.95f)
+        WalkPaceStatus.LATE -> DelayRed.copy(alpha = 0.96f)
+    }
+    val fgColor = if (status == WalkPaceStatus.HURRY) Color.Black else Color.White
+    val text = when (status) {
+        WalkPaceStatus.COMFORTABLE -> s.navWalkPaceComfortable(marginMin)
+        WalkPaceStatus.HURRY -> s.navWalkPaceHurry(marginMin)
+        WalkPaceStatus.LATE -> s.navWalkPaceLateTitle
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = bgColor,
+        shadowElevation = 4.dp,
+        modifier = if (status == WalkPaceStatus.LATE) {
+            Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onSwitchToNext)
+        } else {
+            Modifier.fillMaxWidth()
+        }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = if (status == WalkPaceStatus.COMFORTABLE) {
+                    Icons.AutoMirrored.Filled.DirectionsWalk
+                } else {
+                    Icons.Default.Warning
+                },
+                contentDescription = null,
+                tint = fgColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = fgColor,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (status == WalkPaceStatus.LATE) {
+                Text(
+                    text = s.navWalkPaceSwitchAction,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun EarlyInterceptBanner(
     proposal: EarlyInterceptProposal,
     onAccept: () -> Unit,
@@ -633,9 +756,11 @@ private fun RerouteAlertBanner(
 @Composable
 private fun LiveNavigationBottomPanel(
     navState: NavigationState,
+    corridorLineNames: List<String>,
+    showCorridorLines: Boolean,
+    onToggleCorridorLines: () -> Unit,
     onOpenFullRoute: () -> Unit,
     onConfirmOnBoard: () -> Unit,
-    onOpenReroute: () -> Unit,
     onRequestStopTrip: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -783,8 +908,34 @@ private fun LiveNavigationBottomPanel(
                     .clip(RoundedCornerShape(3.dp))
             )
 
-            // Кнопка «Я в салоне» в WAITING_AT_STOP (и при подходе)
-            if (navState.phase == TripPhase.WAITING_AT_STOP || navState.phase == TripPhase.WALKING_TO_STOP) {
+            // В режиме ожидания — компактный переключатель подсветки попутных линий
+            if (navState.phase == TripPhase.WAITING_AT_STOP && corridorLineNames.isNotEmpty()) {
+                FilterChip(
+                    selected = showCorridorLines,
+                    onClick = onToggleCorridorLines,
+                    label = {
+                        Text(
+                            text = s.navCorridorLinesToggle(corridorLineNames),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.AltRoute,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // Кнопка «Я в салоне» в WAITING_AT_STOP (и при подходе / пересадке)
+            if (navState.phase == TripPhase.WAITING_AT_STOP ||
+                navState.phase == TripPhase.WALKING_TO_STOP ||
+                navState.phase == TripPhase.TRANSFER_WALK
+            ) {
                 Button(
                     onClick = onConfirmOnBoard,
                     modifier = Modifier.fillMaxWidth(),
@@ -796,30 +947,15 @@ private fun LiveNavigationBottomPanel(
                 }
             }
 
-            // Кнопки «Перестроить» и «Прекратить»
-            Row(
+            // Кнопка прекращения поездки (с подтверждением в диалоге)
+            OutlinedButton(
+                onClick = onRequestStopTrip,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
             ) {
-                OutlinedButton(
-                    onClick = onOpenReroute,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Filled.AltRoute, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(s.navRerouteShortAction, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-
-                OutlinedButton(
-                    onClick = onRequestStopTrip,
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f))
-                ) {
-                    Text(s.navStopShort, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                Text(s.navStopShort, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -1181,6 +1317,7 @@ private fun RerouteOptionCard(
 private fun LiveNavigationMapView(
     navState: NavigationState,
     mapData: LiveNavigationMapData,
+    showCorridorLines: Boolean,
     liveVehicles: List<LiveVehicle>,
     isDark: Boolean,
     followCamera: Boolean,
@@ -1203,11 +1340,14 @@ private fun LiveNavigationMapView(
         mapView.setMaximumFps(mapMaxFps)
     }
 
+    var activeStyle by remember { mutableStateOf<Style?>(null) }
+
     DisposableEffect(lifecycleOwner, mapView) {
         var destroyed = false
         fun destroyOnce() {
             if (!destroyed) {
                 destroyed = true
+                activeStyle = null
                 mapView.onPause()
                 mapView.onStop()
                 mapView.onDestroy()
@@ -1243,13 +1383,40 @@ private fun LiveNavigationMapView(
     var initializedCamera by remember { mutableStateOf(false) }
     var listenerAttached by remember { mutableStateOf(false) }
     var lastAnimatedLatLng by remember { mutableStateOf<LatLng?>(null) }
+    var lastAnimatedZoom by remember { mutableStateOf(15.5) }
+    val telemetryEngine = remember { VehicleTelemetryEngine() }
 
     val latestNavState by rememberUpdatedState(navState)
     val latestMapData by rememberUpdatedState(mapData)
+    val latestShowCorridorLines by rememberUpdatedState(showCorridorLines)
     val latestLiveVehicles by rememberUpdatedState(liveVehicles)
     val latestIsDark by rememberUpdatedState(isDark)
     val latestShowLandmarks by rememberUpdatedState(showLandmarks)
     val latestFollowCamera by rememberUpdatedState(followCamera)
+
+    // 60 FPS Dead Reckoning loop для плавного движения иконок транспорта по shape_id
+    LaunchedEffect(activeStyle, mapMaxFps) {
+        val style = activeStyle ?: return@LaunchedEffect
+        val minFrameMs = (1_000L / mapMaxFps.coerceIn(15, 60)).coerceAtLeast(16L)
+        var lastPushMs = 0L
+        while (true) {
+            withFrameMillis {
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastPushMs >= minFrameMs && latestNavState.isActive) {
+                    lastPushMs = nowMs
+                    pushInterpolatedVehicleFeatures(
+                        style = style,
+                        navState = latestNavState,
+                        liveVehicles = latestLiveVehicles,
+                        isDarkTheme = latestIsDark,
+                        density = density.density,
+                        telemetryEngine = telemetryEngine,
+                        nowMillis = nowMs
+                    )
+                }
+            }
+        }
+    }
 
     AndroidView(
         factory = { mapView },
@@ -1260,6 +1427,7 @@ private fun LiveNavigationMapView(
             val targetStyleJson = styleJson
             val curNav = navState
             val curMapData = mapData
+            val curShowCorridorLines = showCorridorLines
             val curVehicles = liveVehicles
             val curIsDark = isDark
             val curFollow = followCamera
@@ -1291,6 +1459,7 @@ private fun LiveNavigationMapView(
                 val currentStyle = map.style
                 if (appliedStyleKey != targetStyleKey) {
                     appliedStyleKey = targetStyleKey
+                    activeStyle = null
                     map.setStyle(Style.Builder().fromJson(targetStyleJson)) { loadedStyle ->
                         if (latestShowLandmarks) {
                             OfflineMapStyleHelper.addPoznanLandmarksLayer(
@@ -1299,40 +1468,54 @@ private fun LiveNavigationMapView(
                                 density = density.density
                             )
                         }
-                        addNavigationLayers(loadedStyle)
+                        addNavigationLayers(loadedStyle, density.density)
                         updateNavigationSources(
                             style = loadedStyle,
                             navState = latestNavState,
                             mapData = latestMapData,
+                            showCorridorLines = latestShowCorridorLines,
                             liveVehicles = latestLiveVehicles,
                             isDarkTheme = latestIsDark,
-                            density = density.density
+                            density = density.density,
+                            telemetryEngine = telemetryEngine
                         )
+                        activeStyle = loadedStyle
                     }
                 } else if (currentStyle != null) {
                     updateNavigationSources(
                         style = currentStyle,
                         navState = curNav,
                         mapData = curMapData,
+                        showCorridorLines = curShowCorridorLines,
                         liveVehicles = curVehicles,
                         isDarkTheme = curIsDark,
-                        density = density.density
+                        density = density.density,
+                        telemetryEngine = telemetryEngine
                     )
                 }
 
                 val pos = curNav.estimatedPosition
                 if (curFollow && pos != null) {
+                    val targetZoom = if (curNav.isPreExitReleaseActive) 16.6 else 15.5
                     val last = lastAnimatedLatLng
                     val moved = last == null ||
                         kotlin.math.abs(last.latitude - pos.latitude) > 1e-6 ||
-                        kotlin.math.abs(last.longitude - pos.longitude) > 1e-6
+                        kotlin.math.abs(last.longitude - pos.longitude) > 1e-6 ||
+                        kotlin.math.abs(lastAnimatedZoom - targetZoom) > 0.1
                     if (moved) {
                         val targetLatLng = LatLng(pos.latitude, pos.longitude)
                         lastAnimatedLatLng = targetLatLng
-                        val animMs = if (curNav.positionSource == PositionSource.DEVICE_GPS) 300 else 450
+                        lastAnimatedZoom = targetZoom
+                        val animMs = if (curNav.isPreExitReleaseActive) {
+                            650
+                        } else if (curNav.positionSource == PositionSource.DEVICE_GPS) {
+                            300
+                        } else {
+                            450
+                        }
                         val cam = CameraPosition.Builder()
                             .target(targetLatLng)
-                            .zoom(15.5)
+                            .zoom(targetZoom)
                             .build()
                         map.animateCamera(CameraUpdateFactory.newCameraPosition(cam), animMs)
                     }
@@ -1346,32 +1529,146 @@ private fun updateNavigationSources(
     style: Style,
     navState: NavigationState,
     mapData: LiveNavigationMapData,
+    showCorridorLines: Boolean,
     liveVehicles: List<LiveVehicle>,
     isDarkTheme: Boolean,
-    density: Float
+    density: Float,
+    telemetryEngine: VehicleTelemetryEngine
 ) {
-    // 1. Транзитные линии маршрута
-    val transitFeatures = mapData.transitPolylines.mapNotNull { poly ->
-        if (poly.coordinates.size < 2) return@mapNotNull null
+    // 0. Подсветка попутных линий в режиме ожидания (WAITING_AT_STOP)
+    val corridorFeatures = if (showCorridorLines &&
+        navState.phase == TripPhase.WAITING_AT_STOP &&
+        mapData.corridorPolylines.isNotEmpty()
+    ) {
+        val corridorOffsets = RouteLineOffsetCalculator.computeLineOffsetsDp(
+            polylines = mapData.corridorPolylines.map { it.coordinates },
+            offsetDp = 3.0f
+        )
+        mapData.corridorPolylines.mapIndexedNotNull { idx, poly ->
+            if (poly.coordinates.size < 2) return@mapIndexedNotNull null
+            val pts = poly.coordinates.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
+            Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
+                addStringProperty("color", poly.colorHex)
+                addNumberProperty("lineOffset", corridorOffsets.getOrElse(idx) { 2.5f })
+            }
+        }
+    } else {
+        emptyList()
+    }
+    (style.getSource(SRC_NAV_CORRIDOR_LINES) as? GeoJsonSource)
+        ?.setGeoJson(FeatureCollection.fromFeatures(corridorFeatures))
+
+    // 1. Транзитные линии маршрута с боковым смещением накладывающихся плеч (2–3 dp)
+    val lineOffsetsDp = RouteLineOffsetCalculator.computeLineOffsetsDp(
+        polylines = mapData.transitPolylines.map { it.coordinates }
+    )
+    val transitFeatures = mapData.transitPolylines.mapIndexedNotNull { idx, poly ->
+        if (poly.coordinates.size < 2) return@mapIndexedNotNull null
         val pts = poly.coordinates.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
         Feature.fromGeometry(LineString.fromLngLats(pts)).apply {
             addStringProperty("color", poly.colorHex)
+            addNumberProperty("lineOffset", lineOffsetsDp.getOrElse(idx) { 0f })
         }
     }
     (style.getSource(SRC_NAV_TRANSIT) as? GeoJsonSource)
         ?.setGeoJson(FeatureCollection.fromFeatures(transitFeatures))
 
-    // 2. Пешие линии маршрута
+    // 1b. Контрастные маркеры-разделители в точках пересадок между плечами
+    val journey = navState.journey
+    val transferFeatures = ArrayList<Feature>()
+    if (journey != null && journey.transitLegs.size > 1) {
+        for (i in 0 until journey.transitLegs.lastIndex) {
+            val prevLeg = journey.transitLegs[i]
+            val nextLeg = journey.transitLegs[i + 1]
+            transferFeatures.add(
+                Feature.fromGeometry(
+                    Point.fromLngLat(prevLeg.alightingStop.longitude, prevLeg.alightingStop.latitude)
+                ).apply {
+                    addStringProperty(
+                        "color",
+                        RouteLegColors.hexForLeg(i, prevLeg.routeShortName, prevLeg.isTram, prevLeg.isRail, isDarkTheme)
+                    )
+                }
+            )
+            val gapMeters = pl.poznan.pyrtransit.data.gtfs.GeoUtils.haversineMeters(
+                prevLeg.alightingStop.latitude,
+                prevLeg.alightingStop.longitude,
+                nextLeg.boardingStop.latitude,
+                nextLeg.boardingStop.longitude
+            )
+            if (gapMeters > 25.0) {
+                transferFeatures.add(
+                    Feature.fromGeometry(
+                        Point.fromLngLat(nextLeg.boardingStop.longitude, nextLeg.boardingStop.latitude)
+                    ).apply {
+                        addStringProperty(
+                            "color",
+                            RouteLegColors.hexForLeg(i + 1, nextLeg.routeShortName, nextLeg.isTram, nextLeg.isRail, isDarkTheme)
+                        )
+                    }
+                )
+            }
+        }
+    }
+    (style.getSource(SRC_NAV_TRANSFER_MARKERS) as? GeoJsonSource)
+        ?.setGeoJson(FeatureCollection.fromFeatures(transferFeatures))
+
+    // 2. Пешие линии маршрута (скрываем отклонившийся участок при переходе на «народную тропу»)
+    val rayFrom = navState.offGraphWalk.rayFrom
+    val rayTo = navState.offGraphWalk.rayTo
+    val skipActiveWalkForRay = navState.offGraphWalk.isUsingDirectShortcutRay && rayTo != null
     val walkFeatures = mapData.walkPolylines.mapNotNull { pts ->
         if (pts.size < 2) return@mapNotNull null
+        if (skipActiveWalkForRay) {
+            val endPt = pts.last()
+            val dEnd = pl.poznan.pyrtransit.data.gtfs.GeoUtils.haversineMeters(
+                endPt.first, endPt.second, rayTo!!.latitude, rayTo.longitude
+            )
+            if (dEnd <= 80.0) return@mapNotNull null
+        }
         Feature.fromGeometry(LineString.fromLngLats(pts.map { (lat, lon) -> Point.fromLngLat(lon, lat) }))
     }
     (style.getSource(SRC_NAV_WALK) as? GeoJsonSource)
         ?.setGeoJson(FeatureCollection.fromFeatures(walkFeatures))
 
+    // 2b. Подсветка предстоящего пешего перехода перед выходом (pre-exit release <= 180 м / 1 ост.)
+    val highlightWalkFeatures = ArrayList<Feature>()
+    if (navState.isPreExitReleaseActive && journey != null) {
+        val curLeg = journey.transitLegs.getOrNull(navState.currentTransitLegIndex)
+        val nextLeg = journey.transitLegs.getOrNull(navState.currentTransitLegIndex + 1)
+        if (curLeg != null) {
+            val matchedWalk = mapData.walkPolylines.firstOrNull { pts ->
+                pts.size >= 2 && pl.poznan.pyrtransit.data.gtfs.GeoUtils.haversineMeters(
+                    pts.first().first,
+                    pts.first().second,
+                    curLeg.alightingStop.latitude,
+                    curLeg.alightingStop.longitude
+                ) <= 120.0
+            }
+            if (matchedWalk != null) {
+                highlightWalkFeatures.add(
+                    Feature.fromGeometry(
+                        LineString.fromLngLats(matchedWalk.map { (lat, lon) -> Point.fromLngLat(lon, lat) })
+                    )
+                )
+            } else if (nextLeg != null) {
+                highlightWalkFeatures.add(
+                    Feature.fromGeometry(
+                        LineString.fromLngLats(
+                            listOf(
+                                Point.fromLngLat(curLeg.alightingStop.longitude, curLeg.alightingStop.latitude),
+                                Point.fromLngLat(nextLeg.boardingStop.longitude, nextLeg.boardingStop.latitude)
+                            )
+                        )
+                    )
+                )
+            }
+        }
+    }
+    (style.getSource(SRC_NAV_HIGHLIGHT_WALK) as? GeoJsonSource)
+        ?.setGeoJson(FeatureCollection.fromFeatures(highlightWalkFeatures))
+
     // 3. Прямой пунктирный луч «народной тропы» при отклонении от графа OSRM
-    val rayFrom = navState.offGraphWalk.rayFrom
-    val rayTo = navState.offGraphWalk.rayTo
     val rayFeatures = if (navState.offGraphWalk.isUsingDirectShortcutRay && rayFrom != null && rayTo != null) {
         listOf(
             Feature.fromGeometry(
@@ -1389,97 +1686,273 @@ private fun updateNavigationSources(
     (style.getSource(SRC_NAV_SHORTCUT_RAY) as? GeoJsonSource)
         ?.setGeoJson(FeatureCollection.fromFeatures(rayFeatures))
 
-    // 4. Позиция пользователя (синяя точка только при активном опросе GPS телефона;
-    //    внутри транспорта по трекеру борта/расписанию показывается только значок транспорта)
+    // 4. Позиция пользователя и конус направления:
+    //    в ON_BOARD скрыта (слияние маркеров) до «отпускания» (<= 180 м / 1 ост.) или досрочного выхода
     val pos = navState.estimatedPosition
-    val riderFeatures = if (pos != null && navState.positionSource == PositionSource.DEVICE_GPS) {
-        listOf(Feature.fromGeometry(Point.fromLngLat(pos.longitude, pos.latitude)))
+    val riderFeatures = if (pos != null && navState.showUserMarker) {
+        listOf(
+            Feature.fromGeometry(Point.fromLngLat(pos.longitude, pos.latitude)).apply {
+                addNumberProperty("bearing", navState.bearingDeg ?: 0f)
+                addNumberProperty("coneOpacity", if (navState.bearingDeg != null) 0.9f else 0f)
+            }
+        )
     } else {
         emptyList()
     }
     (style.getSource(SRC_NAV_RIDER) as? GeoJsonSource)
         ?.setGeoJson(FeatureCollection.fromFeatures(riderFeatures))
 
-    // 5. Живые маркеры транспорта (автобус / трамвай / поезд), чтобы видеть приближающийся борт до посадки
-    //    и сам транспорт во время поездки
-    val journey = navState.journey
-    val vehicleFeatures = ArrayList<Feature>()
+    // 5. Обновление пакетов телеметрии транспорта из активного потока vehicle_positions.pb
+    //    (привязанного к полному shape_id). Без fallback на координаты остановки посадки:
+    //    если свежего пакета для trip_id нет, маркер транспорта скрывается на карте.
+    val nowMillis = System.currentTimeMillis()
+    val activeKeys = HashSet<String>()
     if (journey != null && !journey.isFutureDay) {
         val usedVehicleIds = HashSet<String>()
         for (idx in navState.currentTransitLegIndex until journey.transitLegs.size) {
             val leg = journey.transitLegs[idx]
-            val matched = if (liveVehicles.isNotEmpty()) {
-                DepartureStatusResolver.findVehicleForRouteMap(
-                    leg = leg,
-                    vehicles = liveVehicles,
-                    excludeVehicleIds = usedVehicleIds
-                ) ?: DepartureStatusResolver.findVehicleForLeg(leg, liveVehicles)
-                    ?.takeIf { it.vehicleId !in usedVehicleIds }
-                    ?: liveVehicles.firstOrNull { v ->
-                        v.vehicleId !in usedVehicleIds &&
-                            leg.tripId.contains('_') &&
-                            v.tripId?.substringAfter('_', "") == leg.tripId.substringAfter('_', "")
-                    }
-            } else {
-                null
+            val matched = findFreshLiveVehicleForLeg(
+                leg = leg,
+                liveVehicles = liveVehicles,
+                excludeVehicleIds = usedVehicleIds,
+                nowMillis = nowMillis
+            ) ?: continue
+
+            usedVehicleIds.add(matched.vehicleId)
+            val key = "leg_${idx}_${matched.vehicleId}"
+            activeKeys.add(key)
+
+            val isCurrentOnBoardLeg = idx == navState.currentTransitLegIndex && navState.phase == TripPhase.ON_BOARD
+            // Используем полную трассу shape_id (включая участок подхода ДО остановки посадки),
+            // чтобы иконка автобуса двигалась по реальному маршруту, а не прилипала к остановке посадки.
+            val shape = mapData.fullTransitShapes[idx]?.takeIf { it.size >= 2 }
+                ?: mapData.transitPolylines.firstOrNull { it.legIndex == idx }?.coordinates
+                    ?.takeIf { it.size >= 2 }
+                ?: leg.stops.map { it.latitude to it.longitude }
+            val cumDist = VirtualRiderTracker.buildCumulativeDistances(shape)
+
+            val nextStopForDecel = when {
+                isCurrentOnBoardLeg && leg.stops.size >= 2 ->
+                    leg.stops.getOrNull((navState.currentStopIndex + 1).coerceAtMost(leg.stops.lastIndex))
+                !isCurrentOnBoardLeg && leg.stops.isNotEmpty() ->
+                    leg.boardingStop
+                else -> null
+            }
+            val nextStopS = nextStopForDecel?.let {
+                val proj = VehicleTelemetryEngine.projectOntoShapeConstrained(
+                    polyline = shape,
+                    cumDist = cumDist,
+                    lat = it.latitude,
+                    lon = it.longitude,
+                    bearingDeg = null,
+                    minSMeters = 0.0
+                )
+                proj.sMeters.takeIf { proj.distMeters <= VehicleTelemetryEngine.MAX_SNAP_DISTANCE_METERS }
             }
 
-            val isCurrentOnBoardLeg = idx == navState.currentTransitLegIndex &&
-                navState.phase == TripPhase.ON_BOARD &&
-                pos != null
+            val useSmoothedLocal = isCurrentOnBoardLeg && navState.vehiclePositionOnShape != null &&
+                !navState.earlyExitDetected && navState.positionSource == PositionSource.DEVICE_GPS
+            val srcLat = if (useSmoothedLocal) navState.vehiclePositionOnShape!!.latitude else matched.latitude
+            val srcLon = if (useSmoothedLocal) navState.vehiclePositionOnShape!!.longitude else matched.longitude
+            val srcBearing = if (useSmoothedLocal) navState.vehicleBearingDeg ?: matched.bearing else matched.bearing
+            val srcSpeed = if (useSmoothedLocal) navState.vehicleSpeedMps ?: matched.speedMps else matched.speedMps
+            val packetEpochMs = if (useSmoothedLocal) {
+                nowMillis
+            } else {
+                matched.timestampEpochSec?.takeIf { it > 0L }?.let { it * 1_000L } ?: nowMillis
+            }
 
-            if (matched != null || (isCurrentOnBoardLeg && navState.isScheduleFallback)) {
-                if (matched != null) {
-                    usedVehicleIds.add(matched.vehicleId)
-                }
-                val colorHex = RouteLegColors.hexForLeg(
-                    transitLegIndex = idx,
-                    shortName = leg.routeShortName,
-                    isTram = leg.isTram,
-                    isRail = leg.isRail,
-                    isDarkTheme = isDarkTheme
-                )
-                val iconId = "nav_veh_${if (leg.isRail) "r" else if (leg.isTram) "t" else "b"}_${colorHex.removePrefix("#")}_${leg.routeShortName}"
-                if (style.getImage(iconId) == null) {
-                    style.addImage(
-                        iconId,
-                        createNavVehicleBadgeBitmap(
-                            label = leg.routeShortName,
-                            isTram = leg.isTram,
-                            isRail = leg.isRail,
-                            colorHex = colorHex,
-                            density = density
-                        )
+            telemetryEngine.updatePacket(
+                vehicleKey = key,
+                polyline = shape,
+                cumDist = cumDist,
+                lat = srcLat,
+                lon = srcLon,
+                bearingDeg = srcBearing,
+                speedMps = srcSpeed,
+                packetEpochMs = packetEpochMs,
+                nowMillis = nowMillis,
+                nextStopSMeters = nextStopS
+            )
+        }
+    }
+    telemetryEngine.retainKeys(activeKeys)
+    pushInterpolatedVehicleFeatures(
+        style = style,
+        navState = navState,
+        liveVehicles = liveVehicles,
+        isDarkTheme = isDarkTheme,
+        density = density,
+        telemetryEngine = telemetryEngine,
+        nowMillis = nowMillis
+    )
+}
+
+/**
+ * Ищет свежий реальный пакет борта в `vehicle_positions.pb` строго по `trip_id`.
+ * Если рейс ещё не вышел на линию или пакет устарел (> 5 мин) — возвращает `null`
+ * (никакого fallback на координаты остановки посадки).
+ */
+private fun findFreshLiveVehicleForLeg(
+    leg: JourneyLeg.TransitLeg,
+    liveVehicles: List<LiveVehicle>,
+    excludeVehicleIds: Set<String>,
+    nowMillis: Long
+): LiveVehicle? {
+    if (liveVehicles.isEmpty()) return null
+    val candidate = DepartureStatusResolver.findVehicleForRouteMap(
+        leg = leg,
+        vehicles = liveVehicles,
+        excludeVehicleIds = excludeVehicleIds
+    ) ?: DepartureStatusResolver.findVehicleForLeg(
+        leg = leg,
+        vehicles = liveVehicles,
+        excludeVehicleIds = excludeVehicleIds
+    ) ?: liveVehicles.firstOrNull { v ->
+        v.vehicleId !in excludeVehicleIds &&
+            leg.tripId.contains('_') &&
+            v.tripId?.substringAfter('_', "") == leg.tripId.substringAfter('_', "")
+    } ?: return null
+
+    if (candidate.latitude == 0.0 && candidate.longitude == 0.0) return null
+    val packetSec = candidate.timestampEpochSec
+    if (packetSec != null && packetSec > 0L) {
+        val ageMs = nowMillis - packetSec * 1_000L
+        if (ageMs > VehicleTelemetryEngine.MAX_LIVE_VEHICLE_AGE_MS) return null
+    }
+    return candidate
+}
+
+private fun pushInterpolatedVehicleFeatures(
+    style: Style,
+    navState: NavigationState,
+    liveVehicles: List<LiveVehicle>,
+    isDarkTheme: Boolean,
+    density: Float,
+    telemetryEngine: VehicleTelemetryEngine,
+    nowMillis: Long
+) {
+    if (!style.isFullyLoaded) return
+    val journey = navState.journey
+    val vehicleFeatures = ArrayList<Feature>()
+    val arcFeatures = ArrayList<Feature>()
+
+    if (journey != null && !journey.isFutureDay) {
+        val usedVehicleIds = HashSet<String>()
+        for (idx in navState.currentTransitLegIndex until journey.transitLegs.size) {
+            val leg = journey.transitLegs[idx]
+            val matched = findFreshLiveVehicleForLeg(
+                leg = leg,
+                liveVehicles = liveVehicles,
+                excludeVehicleIds = usedVehicleIds,
+                nowMillis = nowMillis
+            ) ?: continue
+            usedVehicleIds.add(matched.vehicleId)
+
+            val isCurrentOnBoardLeg = idx == navState.currentTransitLegIndex && navState.phase == TripPhase.ON_BOARD
+            val key = "leg_${idx}_${matched.vehicleId}"
+            val sample = telemetryEngine.interpolateAt(key, nowMillis) ?: continue
+
+            val colorHex = RouteLegColors.hexForLeg(
+                transitLegIndex = idx,
+                shortName = leg.routeShortName,
+                isTram = leg.isTram,
+                isRail = leg.isRail,
+                isDarkTheme = isDarkTheme
+            )
+            val iconId = "nav_veh_${if (leg.isRail) "r" else if (leg.isTram) "t" else "b"}_${colorHex.removePrefix("#")}_${leg.routeShortName}"
+            if (style.getImage(iconId) == null) {
+                style.addImage(
+                    iconId,
+                    createNavVehicleBadgeBitmap(
+                        label = leg.routeShortName,
+                        isTram = leg.isTram,
+                        isRail = leg.isRail,
+                        colorHex = colorHex,
+                        density = density
                     )
+                )
+            }
+
+            val speedBucket = when {
+                sample.speedMps < 1.2f -> 0
+                sample.speedMps < 5.5f -> 1
+                sample.speedMps < 11.5f -> 2
+                else -> 3
+            }
+            val arcIconId = "nav_arc_${colorHex.removePrefix("#")}_$speedBucket"
+            if (style.getImage(arcIconId) == null) {
+                style.addImage(
+                    arcIconId,
+                    createNavVehicleSpeedArcBitmap(
+                        colorHex = colorHex,
+                        speedBucket = speedBucket,
+                        density = density
+                    )
+                )
+            }
+
+            val alpha = if (isCurrentOnBoardLeg && navState.isVehicleTelemetryStale) {
+                VehicleTelemetryEngine.STALE_VEHICLE_ALPHA
+            } else {
+                sample.alpha
+            }
+            val point = Point.fromLngLat(sample.lon, sample.lat)
+            vehicleFeatures.add(
+                Feature.fromGeometry(point).apply {
+                    addStringProperty("icon", iconId)
+                    addNumberProperty("alpha", alpha)
                 }
-                val lat: Double
-                val lon: Double
-                if (isCurrentOnBoardLeg && (matched == null || navState.positionSource == PositionSource.DEVICE_GPS)) {
-                    lat = pos!!.latitude
-                    lon = pos.longitude
-                } else {
-                    lat = matched!!.latitude
-                    lon = matched.longitude
-                }
-                vehicleFeatures.add(
-                    Feature.fromGeometry(Point.fromLngLat(lon, lat)).apply {
-                        addStringProperty("icon", iconId)
+            )
+            if (sample.bearingDeg != null) {
+                arcFeatures.add(
+                    Feature.fromGeometry(point).apply {
+                        addStringProperty("icon", arcIconId)
+                        addNumberProperty("bearing", sample.bearingDeg)
+                        addNumberProperty("alpha", alpha)
                     }
                 )
             }
         }
     }
+
+    (style.getSource(SRC_NAV_VEHICLE_ARCS) as? GeoJsonSource)
+        ?.setGeoJson(FeatureCollection.fromFeatures(arcFeatures))
     (style.getSource(SRC_NAV_VEHICLES) as? GeoJsonSource)
         ?.setGeoJson(FeatureCollection.fromFeatures(vehicleFeatures))
+    style.getLayer(LYR_NAV_VEHICLE_ARCS)?.setProperties(
+        PropertyFactory.visibility(if (arcFeatures.isEmpty()) Property.NONE else Property.VISIBLE)
+    )
+    style.getLayer(LYR_NAV_VEHICLES)?.setProperties(
+        PropertyFactory.visibility(if (vehicleFeatures.isEmpty()) Property.NONE else Property.VISIBLE)
+    )
 }
 
-private fun addNavigationLayers(style: Style) {
+private fun addNavigationLayers(style: Style, density: Float) {
+    if (style.getImage(IMG_NAV_RIDER_CONE) == null) {
+        style.addImage(IMG_NAV_RIDER_CONE, createRiderBearingConeBitmap(density))
+    }
+    if (style.getSource(SRC_NAV_CORRIDOR_LINES) == null) {
+        style.addSource(GeoJsonSource(SRC_NAV_CORRIDOR_LINES))
+        style.addLayer(
+            LineLayer(LYR_NAV_CORRIDOR_LINES, SRC_NAV_CORRIDOR_LINES).withProperties(
+                PropertyFactory.lineColor(Expression.get("color")),
+                PropertyFactory.lineWidth(4.5f),
+                PropertyFactory.lineOpacity(0.75f),
+                PropertyFactory.lineOffset(Expression.get("lineOffset")),
+                PropertyFactory.lineDasharray(arrayOf(2.4f, 1.4f)),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+    }
     if (style.getSource(SRC_NAV_TRANSIT) == null) {
         style.addSource(GeoJsonSource(SRC_NAV_TRANSIT))
         style.addLayer(
             LineLayer(LYR_NAV_TRANSIT, SRC_NAV_TRANSIT).withProperties(
                 PropertyFactory.lineColor(Expression.get("color")),
                 PropertyFactory.lineWidth(5.5f),
+                PropertyFactory.lineOffset(Expression.get("lineOffset")),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -1496,6 +1969,17 @@ private fun addNavigationLayers(style: Style) {
             )
         )
     }
+    if (style.getSource(SRC_NAV_HIGHLIGHT_WALK) == null) {
+        style.addSource(GeoJsonSource(SRC_NAV_HIGHLIGHT_WALK))
+        style.addLayer(
+            LineLayer(LYR_NAV_HIGHLIGHT_WALK, SRC_NAV_HIGHLIGHT_WALK).withProperties(
+                PropertyFactory.lineColor("#F59E0B"),
+                PropertyFactory.lineWidth(5.0f),
+                PropertyFactory.lineDasharray(arrayOf(1.6f, 1.4f)),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND)
+            )
+        )
+    }
     if (style.getSource(SRC_NAV_SHORTCUT_RAY) == null) {
         style.addSource(GeoJsonSource(SRC_NAV_SHORTCUT_RAY))
         style.addLayer(
@@ -1507,8 +1991,29 @@ private fun addNavigationLayers(style: Style) {
             )
         )
     }
+    if (style.getSource(SRC_NAV_TRANSFER_MARKERS) == null) {
+        style.addSource(GeoJsonSource(SRC_NAV_TRANSFER_MARKERS))
+        style.addLayer(
+            CircleLayer(LYR_NAV_TRANSFER_MARKERS, SRC_NAV_TRANSFER_MARKERS).withProperties(
+                PropertyFactory.circleRadius(8.0f),
+                PropertyFactory.circleColor("#FFFFFF"),
+                PropertyFactory.circleStrokeWidth(3.6f),
+                PropertyFactory.circleStrokeColor(Expression.get("color"))
+            )
+        )
+    }
     if (style.getSource(SRC_NAV_RIDER) == null) {
         style.addSource(GeoJsonSource(SRC_NAV_RIDER))
+        style.addLayer(
+            SymbolLayer(LYR_NAV_RIDER_CONE, SRC_NAV_RIDER).withProperties(
+                PropertyFactory.iconImage(IMG_NAV_RIDER_CONE),
+                PropertyFactory.iconRotate(Expression.get("bearing")),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconOpacity(Expression.get("coneOpacity")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
         style.addLayer(
             CircleLayer(LYR_NAV_RIDER_HALO, SRC_NAV_RIDER).withProperties(
                 PropertyFactory.circleRadius(14f),
@@ -1525,16 +2030,95 @@ private fun addNavigationLayers(style: Style) {
             )
         )
     }
-    if (style.getSource(SRC_NAV_VEHICLES) == null) {
-        style.addSource(GeoJsonSource(SRC_NAV_VEHICLES))
+    if (style.getSource(SRC_NAV_VEHICLE_ARCS) == null) {
+        style.addSource(GeoJsonSource(SRC_NAV_VEHICLE_ARCS))
         style.addLayer(
-            SymbolLayer(LYR_NAV_VEHICLES, SRC_NAV_VEHICLES).withProperties(
+            SymbolLayer(LYR_NAV_VEHICLE_ARCS, SRC_NAV_VEHICLE_ARCS).withProperties(
                 PropertyFactory.iconImage(Expression.get("icon")),
+                PropertyFactory.iconRotate(Expression.get("bearing")),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconOpacity(Expression.get("alpha")),
                 PropertyFactory.iconAllowOverlap(true),
                 PropertyFactory.iconIgnorePlacement(true)
             )
         )
     }
+    if (style.getSource(SRC_NAV_VEHICLES) == null) {
+        style.addSource(GeoJsonSource(SRC_NAV_VEHICLES))
+        style.addLayer(
+            SymbolLayer(LYR_NAV_VEHICLES, SRC_NAV_VEHICLES).withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")),
+                PropertyFactory.iconOpacity(Expression.get("alpha")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+}
+
+private fun createRiderBearingConeBitmap(density: Float = 2.5f): Bitmap {
+    val scale = (density / 2.5f).coerceIn(0.75f, 1.45f)
+    val size = (112f * scale).toInt().coerceAtLeast(80)
+    val cx = size / 2f
+    val cy = size / 2f
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val conePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.argb(95, 37, 99, 235)
+        style = Paint.Style.FILL
+    }
+    val coneRadius = size * 0.45f
+    val rect = RectF(cx - coneRadius, cy - coneRadius, cx + coneRadius, cy + coneRadius)
+    canvas.drawArc(rect, -118f, 56f, true, conePaint)
+    return bitmap
+}
+
+private fun createNavVehicleSpeedArcBitmap(
+    colorHex: String,
+    speedBucket: Int,
+    density: Float = 2.5f
+): Bitmap {
+    val scale = (density / 2.5f).coerceIn(0.75f, 1.45f)
+    val size = (116f * scale).toInt().coerceAtLeast(84)
+    val cx = size / 2f
+    val cy = size / 2f
+    val arcRadius = size / 2f - 7f * scale
+
+    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+    val parsed = android.graphics.Color.parseColor(colorHex)
+
+    val sweep = when (speedBucket) {
+        0 -> 26f
+        1 -> 58f
+        2 -> 92f
+        else -> 124f
+    }
+    val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = parsed
+        style = Paint.Style.STROKE
+        strokeWidth = 5.5f * scale
+        strokeCap = Paint.Cap.ROUND
+    }
+    val rect = RectF(cx - arcRadius, cy - arcRadius, cx + arcRadius, cy + arcRadius)
+    canvas.drawArc(rect, -90f - sweep / 2f, sweep, false, arcPaint)
+
+    // Указатель направления (стрелочка вверху дуги — bearing 0°)
+    val tipY = cy - arcRadius - 6.5f * scale
+    val baseY = cy - arcRadius + 1.5f * scale
+    val halfW = 5.2f * scale
+    val tipPath = Path().apply {
+        moveTo(cx, tipY)
+        lineTo(cx - halfW, baseY)
+        lineTo(cx + halfW, baseY)
+        close()
+    }
+    val tipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = parsed
+        style = Paint.Style.FILL
+    }
+    canvas.drawPath(tipPath, tipPaint)
+    return bitmap
 }
 
 private fun createNavVehicleBadgeBitmap(

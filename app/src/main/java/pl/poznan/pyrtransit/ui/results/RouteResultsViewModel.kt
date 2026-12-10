@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.results
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +18,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.config.RoutingConfig
+import pl.poznan.pyrtransit.config.ZtmTariffConfig
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.location.GpsReadiness
@@ -29,6 +32,7 @@ import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.CatchabilityInfo
 import pl.poznan.pyrtransit.domain.model.CatchabilityStatus
+import pl.poznan.pyrtransit.domain.model.CheapestTicketChoice
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.RouteEndpoint
 import pl.poznan.pyrtransit.domain.model.RouteSearchRequest
@@ -44,6 +48,7 @@ import pl.poznan.pyrtransit.domain.routing.RaptorSchedule
 import pl.poznan.pyrtransit.domain.routing.RealTimeTransferValidator
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.routing.ViaRouteComposer
+import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 import java.time.LocalDate
 import java.time.LocalTime
@@ -59,6 +64,7 @@ enum class RouteSearchError {
     GPS_UNAVAILABLE
 }
 
+@Immutable
 data class RouteResultsUiState(
     val fromStopName: String? = null,
     val viaStopName: String? = null,
@@ -106,6 +112,11 @@ class RouteResultsViewModel(
         .map { it.tripSettings.considerRushHourTraffic }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
+
+    val tripSettings: StateFlow<TripSettings> = preferencesRepository.appSettings
+        .map { it.tripSettings }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TripSettings())
 
     fun getDelayForStop(tripId: String?, stopId: String?): Int? =
         realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId)
@@ -219,8 +230,24 @@ class RouteResultsViewModel(
     }
 
     private fun applyFinalParetoCleanup(journeys: List<TransitJourney>): List<TransitJourney> {
-        val temporalClean = GeneralizedCostRanker.pruneStrictTemporalDominance(journeys.distinctBy { it.id })
-        return GeneralizedCostRanker.limitVariantsPerFirstTrip(temporalClean, currentTripSettings)
+        val walkAheadPruned = GeneralizedCostRanker.pruneWalkAheadSameTrip(journeys.distinctBy { it.id })
+        val temporalClean = GeneralizedCostRanker.pruneStrictTemporalDominance(walkAheadPruned)
+        val perTripLimited = GeneralizedCostRanker.limitVariantsPerFirstTrip(temporalClean, currentTripSettings)
+        val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+        return GeneralizedCostRanker.sortChronologically(
+            journeys = perTripLimited,
+            settings = currentTripSettings,
+            todayDate = today,
+            delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) }
+        )
+    }
+
+    private fun physicalJourneySignature(journey: TransitJourney, todayDate: LocalDate): String {
+        val date = journey.resolveDepartureDate(todayDate)
+        val chain = journey.transitLegs.joinToString(">") { leg ->
+            "${leg.routeShortName}@${leg.boardingStop.stopId}:${leg.startTimeSec}->${leg.alightingStop.stopId}:${leg.endTimeSec}"
+        }
+        return "$date|${journey.transitDepartureTimeSec}|$chain"
     }
 
     suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
@@ -659,6 +686,58 @@ class RouteResultsViewModel(
             }
             results = applyFinalParetoCleanup(results)
 
+            // Ночной режим (22:00–05:00): при дистанции <= 2.5 км и отсутствии ночного транспорта разрешаем чисто пеший маршрут
+            val isNightWindow = RoutingConfig.isNightWalkWindowSec(queryTimeSec)
+            if (results.isEmpty() &&
+                viaEndpoint == null &&
+                directDistMeters <= RoutingConfig.NIGHT_WALK_ONLY_MAX_METERS &&
+                isNightWindow
+            ) {
+                val directRoute = pedestrianRouter.route(
+                    fromLat = effOriginLat,
+                    fromLon = effOriginLon,
+                    toLat = effTargetLat,
+                    toLon = effTargetLon,
+                    walkingSpeedMps = settings.walkingPace.speedMps
+                )
+                val walkDur = directRoute.durationSeconds.coerceAtLeast(60)
+                val walkLeg = JourneyLeg.WalkLeg(
+                    fromName = originName,
+                    toStopId = targetStopId.orEmpty(),
+                    toName = targetDisplayName,
+                    fromLat = effOriginLat,
+                    fromLon = effOriginLon,
+                    toLat = effTargetLat,
+                    toLon = effTargetLon,
+                    distanceMeters = directRoute.distanceMeters,
+                    startTimeSec = queryTimeSec,
+                    endTimeSec = queryTimeSec + walkDur,
+                    polyline = directRoute.points
+                )
+                val freeTicket = ZtmTicketCalculator.calculateForLegs(
+                    legs = listOf(walkLeg),
+                    isUlgowy = settings.isUlgowyTicket
+                ).copy(
+                    recommendedTimeTicket = ZtmTariffConfig.TIME_TICKETS.first().copy(
+                        pricePln = 0.0,
+                        pricePlnZonesAbcd = 0.0
+                    ),
+                    pekaCostPln = 0.0,
+                    cheapestChoice = CheapestTicketChoice.TIME_TICKET
+                )
+                val walkJourney = TransitJourney(
+                    id = "night_walk_${queryTimeSec}",
+                    legs = listOf(walkLeg),
+                    departureTimeSec = queryTimeSec,
+                    arrivalTimeSec = queryTimeSec + walkDur,
+                    transferCount = 0,
+                    ticketRecommendation = freeTicket,
+                    catchability = null,
+                    departureDate = targetDate
+                )
+                results = listOf(shiftJourneyByDays(walkJourney, initialDayOffset, targetDate))
+            }
+
             val durationMs = results.firstOrNull()?.searchDurationMs ?: 0L
             val isTooClose = results.isEmpty() && directDistMeters <= WALK_ONLY_THRESHOLD_METERS
             val (walkMetersEst, walkMinsEst) = if (isTooClose) {
@@ -706,26 +785,28 @@ class RouteResultsViewModel(
 
         earlierJob?.cancel()
         earlierJob = viewModelScope.launch {
-            val earliestJourney = current.journeys.minByOrNull { it.departureTimeSec }
-            val anchorSec = earliestJourney?.departureTimeSec ?: current.referenceNowSec
-            val earliestDayOffset = earliestJourney?.let { extractDayOffset(it) } ?: 0
             val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+            val earliestJourney = current.journeys.minWithOrNull(
+                compareBy<TransitJourney>({ it.resolveDepartureDate(today) }, { it.departureTimeSec })
+            )
+            val earliestDate = earliestJourney?.resolveDepartureDate(today) ?: today
+            val earliestDayOffset = ChronoUnit.DAYS.between(today, earliestDate).toInt().coerceAtLeast(0)
+            val anchorSec = earliestJourney?.departureTimeSec ?: current.referenceNowSec
+            val dayShiftSec = earliestDayOffset * 86_400
+            val localAnchorSec = (anchorSec - dayShiftSec).coerceIn(0, 86_400)
             val dayGraph = if (earliestDayOffset == 0) {
                 transitGraphRepository.ensureLoadedForToday()
             } else {
-                transitGraphRepository.buildGraphForDate(today.plusDays(earliestDayOffset.toLong()))
+                transitGraphRepository.buildGraphForDate(earliestDate, timeOfDaySec = localAnchorSec)
             }
             if (dayGraph == null) {
                 _uiState.update { it.copy(isLoadingEarlier = false, noMoreEarlier = true) }
                 return@launch
             }
-
-            val dayShiftSec = earliestDayOffset * 86_400
-            val localAnchorSec = (anchorSec - dayShiftSec).coerceAtLeast(0)
             val delaysForDay = if (earliestDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
             val existingLocalIds = unshiftedIdsForDay(current.journeys, earliestDayOffset)
             val existingLocalJourneys = current.journeys
-                .filter { extractDayOffset(it) == earliestDayOffset }
+                .filter { it.resolveDepartureDate(today) == earliestDate }
                 .map { unshiftJourneyByDays(it, earliestDayOffset) }
 
             val originStopId = (request.from as? RouteEndpoint.Stop)?.group?.primaryStopId
@@ -777,7 +858,7 @@ class RouteResultsViewModel(
                         existingJourneys = existingLocalJourneys
                     )
                 }
-                raw.map { shiftJourneyByDays(it, earliestDayOffset, today.plusDays(earliestDayOffset.toLong())) }
+                raw.map { shiftJourneyByDays(it, earliestDayOffset, earliestDate) }
             }
 
             // Если на этом дне раньше 00:00 рейсов нет, а это день > 0 — подгружаем конец предыдущего дня
@@ -787,7 +868,7 @@ class RouteResultsViewModel(
                 val prevGraph = if (prevOffset == 0) {
                     transitGraphRepository.ensureLoadedForToday()
                 } else {
-                    transitGraphRepository.buildGraphForDate(prevDate)
+                    transitGraphRepository.buildGraphForDate(prevDate, timeOfDaySec = 23 * 3600)
                 }
                 if (prevGraph != null) {
                     val prevDelays = if (prevOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
@@ -838,10 +919,24 @@ class RouteResultsViewModel(
                 }
             }
 
+            earlier = earlier.filter { it.departureTimeSec < anchorSec }
             earlier = reconcileJourneysWithPedestrianRouter(earlier, currentTripSettings, current.referenceNowSec)
 
             _uiState.update { state ->
-                val merged = applyFinalParetoCleanup(earlier + state.journeys)
+                val existingSigs = state.journeys.mapTo(HashSet(state.journeys.size * 2)) {
+                    physicalJourneySignature(it, today)
+                }
+                val newEarlier = earlier.filter { physicalJourneySignature(it, today) !in existingSigs }
+                val merged = applyFinalParetoCleanup(newEarlier + state.journeys)
+                    .distinctBy { physicalJourneySignature(it, today) }
+                    .let {
+                        GeneralizedCostRanker.sortChronologically(
+                            journeys = it,
+                            settings = currentTripSettings,
+                            todayDate = today,
+                            delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) }
+                        )
+                    }
                 val noMore = earlier.isEmpty()
                 persistCache(
                     request = request,
@@ -875,7 +970,29 @@ class RouteResultsViewModel(
 
         laterJob?.cancel()
         laterJob = viewModelScope.launch {
-            val lastDepSec = current.journeys.maxOfOrNull { it.departureTimeSec } ?: current.referenceNowSec
+            val warsawZone = ZoneId.of("Europe/Warsaw")
+            val today = LocalDate.now(warsawZone)
+            val anchor = computeLastShownAnchor(
+                journeys = current.journeys,
+                todayDate = today,
+                fallbackTimeSec = current.referenceNowSec,
+                fallbackDayOffset = loadedDayOffset,
+                zoneId = warsawZone
+            )
+            val lastDepSec = anchor.lastShownDepartureSec
+            val lastTransitDepSec = anchor.lastShownTransitDepartureSec
+            val latestDate = anchor.lastShownDate
+            val effectiveDayOffset = maxOf(
+                loadedDayOffset,
+                ChronoUnit.DAYS.between(today, latestDate).toInt().coerceAtLeast(0)
+            )
+            val activeGraphForOffset = if (effectiveDayOffset == loadedDayOffset) {
+                currentGraph
+            } else {
+                transitGraphRepository.buildGraphForDate(latestDate) ?: currentGraph
+            }
+            loadedDayOffset = effectiveDayOffset
+            activeDayGraph = activeGraphForOffset
 
             val originStopId = (request.from as? RouteEndpoint.Stop)?.group?.primaryStopId
             val originName = request.from?.displayName ?: "GPS"
@@ -885,16 +1002,16 @@ class RouteResultsViewModel(
             val targetDisplayName = request.to.displayName
             val viaEndpoint = request.via
 
-            val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
-            val currentDayDate = today.plusDays(loadedDayOffset.toLong())
-            val dayShiftSec = loadedDayOffset * 86_400
+            val currentDayDate = today.plusDays(effectiveDayOffset.toLong())
+            val dayShiftSec = effectiveDayOffset * 86_400
+            // Запускаем дозагрузку строго с lastShownDepartureMillis + 1 мин (в секундах текущего дня)
             val localStartSec = (lastDepSec - dayShiftSec + 60).coerceAtLeast(0)
-            val delaysForDay = if (loadedDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
-            val existingLocalIds = unshiftedIdsForDay(current.journeys, loadedDayOffset)
+            val delaysForDay = if (effectiveDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
+            val existingLocalIds = unshiftedIdsForDay(current.journeys, effectiveDayOffset)
 
             var later = withContext(Dispatchers.Default) {
                 searchUpcomingAcrossDay(
-                    data = currentGraph,
+                    data = activeGraphForOffset,
                     originStopId = originStopId,
                     originLat = cachedOriginLat,
                     originLon = cachedOriginLon,
@@ -902,7 +1019,7 @@ class RouteResultsViewModel(
                     initialDepartureTimeSec = localStartSec,
                     tripDelays = delaysForDay,
                     tripSettings = currentTripSettings,
-                    limit = 5,
+                    limit = LATER_RESULTS_LIMIT,
                     excludeIds = existingLocalIds,
                     originName = originName,
                     targetLat = targetLat,
@@ -910,16 +1027,16 @@ class RouteResultsViewModel(
                     targetName = targetDisplayName,
                     via = viaEndpoint,
                     viaPauseSec = request.viaPauseSec
-                ).map { shiftJourneyByDays(it, loadedDayOffset, currentDayDate) }
+                ).map { shiftJourneyByDays(it, effectiveDayOffset, currentDayDate) }
             }
 
             // Если рейсы на текущий день действительно закончились — переходим к следующему дню,
             // начиная после последнего уже показанного рейса (не дублируя ночные 24:00+ и не перескакивая через сутки).
             var nextDayGraphUnavailable = false
-            if (later.isEmpty() && loadedDayOffset < maxDayOffset) {
-                val nextOffset = loadedDayOffset + 1
+            if (later.isEmpty() && effectiveDayOffset < maxDayOffset) {
+                val nextOffset = effectiveDayOffset + 1
                 val nextDate = today.plusDays(nextOffset.toLong())
-                val nextGraph = transitGraphRepository.buildGraphForDate(nextDate)
+                val nextGraph = transitGraphRepository.buildGraphForDate(nextDate, timeOfDaySec = 0)
                 if (nextGraph != null) {
                     val nextLocalStartSec = (lastDepSec - nextOffset * 86_400 + 60).coerceAtLeast(0)
                     val nextExistingIds = unshiftedIdsForDay(current.journeys, nextOffset)
@@ -933,7 +1050,7 @@ class RouteResultsViewModel(
                             initialDepartureTimeSec = nextLocalStartSec,
                             tripDelays = emptyMap(),
                             tripSettings = currentTripSettings,
-                            limit = 5,
+                            limit = LATER_RESULTS_LIMIT,
                             excludeIds = nextExistingIds,
                             originName = originName,
                             targetLat = targetLat,
@@ -951,11 +1068,30 @@ class RouteResultsViewModel(
                 }
             }
 
+            later = later.filter { j ->
+                val jDate = j.resolveDepartureDate(today)
+                jDate.isAfter(latestDate) ||
+                    (jDate == latestDate &&
+                        j.transitDepartureTimeSec >= lastTransitDepSec &&
+                        (j.transitDepartureTimeSec > lastTransitDepSec || j.departureTimeSec > lastDepSec))
+            }
             later = reconcileJourneysWithPedestrianRouter(later, currentTripSettings, current.referenceNowSec)
 
             _uiState.update { state ->
-                val merged = applyFinalParetoCleanup(state.journeys + later)
-                val noMore = later.isEmpty() && (loadedDayOffset >= maxDayOffset || nextDayGraphUnavailable)
+                // Append-only: чистим и сортируем ТОЛЬКО новую порцию рейсов,
+                // сохраняя все ранее отрендеренные карточки пользователя нетронутыми на своих местах.
+                val delayLookup: (String, String) -> Int? = { tripId, stopId ->
+                    realtimeRepository.getDelayForStop(tripId, stopId)
+                }
+                val merged = appendLaterJourneys(
+                    existingJourneys = state.journeys,
+                    incomingLater = later,
+                    settings = currentTripSettings,
+                    todayDate = today,
+                    delayLookup = delayLookup
+                )
+                val addedAny = merged.size > state.journeys.size
+                val noMore = !addedAny && (loadedDayOffset >= maxDayOffset || nextDayGraphUnavailable)
                 persistCache(
                     request = request,
                     settings = currentTripSettings,
@@ -1314,7 +1450,98 @@ class RouteResultsViewModel(
     }
 
     companion object {
-        private const val INITIAL_RESULTS_LIMIT = 8
+        private const val INITIAL_RESULTS_LIMIT = RoutingConfig.MAX_RESULTS_COUNT
+        private const val LATER_RESULTS_LIMIT = 6
         private const val WALK_ONLY_THRESHOLD_METERS = 700.0
+
+        internal data class LastShownDepartureAnchor(
+            val lastShownDate: LocalDate,
+            val lastShownDepartureSec: Int,
+            val lastShownTransitDepartureSec: Int,
+            val lastShownDepartureMillis: Long
+        )
+
+        internal fun computeLastShownAnchor(
+            journeys: List<TransitJourney>,
+            todayDate: LocalDate,
+            fallbackTimeSec: Int,
+            fallbackDayOffset: Int = 0,
+            zoneId: ZoneId = ZoneId.of("Europe/Warsaw")
+        ): LastShownDepartureAnchor {
+            val lastCard = journeys.lastOrNull()
+            val latest = lastCard ?: journeys.maxWithOrNull(
+                compareBy<TransitJourney>(
+                    { it.resolveDepartureDate(todayDate) },
+                    { it.transitDepartureTimeSec },
+                    { it.departureTimeSec }
+                )
+            )
+            val date = latest?.resolveDepartureDate(todayDate) ?: todayDate.plusDays(fallbackDayOffset.toLong())
+            val depSec = latest?.departureTimeSec ?: fallbackTimeSec
+            val transitDepSec = latest?.transitDepartureTimeSec ?: depSec
+            val modSec = ((depSec % 86_400) + 86_400) % 86_400
+            val millis = date.atStartOfDay(zoneId).toInstant().toEpochMilli() + modSec * 1_000L
+            return LastShownDepartureAnchor(
+                lastShownDate = date,
+                lastShownDepartureSec = depSec,
+                lastShownTransitDepartureSec = transitDepSec,
+                lastShownDepartureMillis = millis
+            )
+        }
+
+        internal fun journeyPhysicalSignature(journey: TransitJourney, todayDate: LocalDate): String {
+            val date = journey.resolveDepartureDate(todayDate)
+            val chain = journey.transitLegs.joinToString(">") { leg ->
+                "${leg.routeShortName}@${leg.boardingStop.stopId}:${leg.startTimeSec}->${leg.alightingStop.stopId}:${leg.endTimeSec}"
+            }
+            return "$date|${journey.transitDepartureTimeSec}|$chain"
+        }
+
+        /**
+         * Append-only слияние для «Pokaż późniejsze»:
+         * - сохраняет ВСЕ ранее показанные карточки [existingJourneys] нетронутыми и в исходном порядке;
+         * - очищает и хронологически сортирует ТОЛЬКО новую порцию [incomingLater];
+         * - отбрасывает дубликаты уже показанных карточек (по `id`, физической сигнатуре и цепочке `tripId`);
+         * - добавляет уникальные более поздние связки строго в конец списка.
+         */
+        internal fun appendLaterJourneys(
+            existingJourneys: List<TransitJourney>,
+            incomingLater: List<TransitJourney>,
+            settings: TripSettings,
+            todayDate: LocalDate,
+            delayLookup: ((tripId: String, stopId: String) -> Int?)? = null
+        ): List<TransitJourney> {
+            if (incomingLater.isEmpty()) return existingJourneys
+            val existingIds = existingJourneys.mapTo(HashSet(existingJourneys.size * 2)) { it.id }
+            val existingSigs = existingJourneys.mapTo(HashSet(existingJourneys.size * 2)) {
+                journeyPhysicalSignature(it, todayDate)
+            }
+            val existingTripSigs = existingJourneys.mapNotNullTo(HashSet(existingJourneys.size * 2)) { j ->
+                val chain = GeneralizedCostRanker.tripChainSignature(j)
+                if (chain.isEmpty()) null else "${j.resolveDepartureDate(todayDate)}|$chain"
+            }
+
+            val dedupedIncoming = incomingLater.filter { cand ->
+                if (cand.id in existingIds) return@filter false
+                if (journeyPhysicalSignature(cand, todayDate) in existingSigs) return@filter false
+                val tripChain = GeneralizedCostRanker.tripChainSignature(cand)
+                if (tripChain.isNotEmpty() && "${cand.resolveDepartureDate(todayDate)}|$tripChain" in existingTripSigs) {
+                    return@filter false
+                }
+                true
+            }
+            if (dedupedIncoming.isEmpty()) return existingJourneys
+
+            val walkAheadPruned = GeneralizedCostRanker.pruneWalkAheadSameTrip(dedupedIncoming.distinctBy { it.id })
+            val temporalClean = GeneralizedCostRanker.pruneStrictTemporalDominance(walkAheadPruned)
+            val perTripLimited = GeneralizedCostRanker.limitVariantsPerFirstTrip(temporalClean, settings)
+            val cleanedIncoming = GeneralizedCostRanker.sortChronologically(
+                journeys = perTripLimited.distinctBy { journeyPhysicalSignature(it, todayDate) },
+                settings = settings,
+                todayDate = todayDate,
+                delayLookup = delayLookup
+            )
+            return existingJourneys + cleanedIncoming
+        }
     }
 }

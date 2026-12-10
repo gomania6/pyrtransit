@@ -11,6 +11,7 @@ import org.koin.core.context.startKoin
 import org.maplibre.android.MapLibre
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
+import pl.poznan.pyrtransit.data.local.navigation.WalkShortcutRepository
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
 import pl.poznan.pyrtransit.di.appModule
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
@@ -36,6 +37,7 @@ class OffDojadeApp : Application() {
         val graphRepo: TransitGraphRepository = get()
         val preferencesRepository: PreferencesRepository = get()
         appScope.launch {
+            runCatching { get<WalkShortcutRepository>().preloadAllLearnedToCache() }
             runCatching {
                 databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false, includeTmpFiles = true)
                 val status = graphRepo.verifyLocalScheduleStatus()

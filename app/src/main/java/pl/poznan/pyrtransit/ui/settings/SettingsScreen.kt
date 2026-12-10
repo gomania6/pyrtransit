@@ -40,6 +40,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Accessible
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
@@ -83,6 +84,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,16 +98,21 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
 import pl.poznan.pyrtransit.BuildConfig
 import pl.poznan.pyrtransit.R
+import pl.poznan.pyrtransit.data.notifications.BatteryOptimizationHelper
 import pl.poznan.pyrtransit.domain.model.AppLanguage
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.AppVisualStyle
@@ -121,6 +128,9 @@ import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.navBatteryRestrictedDesc
+import pl.poznan.pyrtransit.ui.localization.navBatterySettingsTitle
+import pl.poznan.pyrtransit.ui.localization.navBatteryUnrestrictedLabel
 import pl.poznan.pyrtransit.ui.localization.navPowerModeSettingsDesc
 import pl.poznan.pyrtransit.ui.localization.navPowerModeSettingsTitle
 import pl.poznan.pyrtransit.ui.localization.navPowerModeShort
@@ -492,11 +502,11 @@ private fun SettingsRootContent(
                     Slider(
                         value = trip.maxOriginWalkMeters.toFloat(),
                         onValueChange = {
-                            val snapped = ((it / 100f).roundToInt() * 100).coerceIn(300, 1000)
+                            val snapped = ((it / 100f).roundToInt() * 100).coerceIn(300, 1200)
                             viewModel.setMaxOriginWalkMeters(snapped)
                         },
-                        valueRange = 300f..1000f,
-                        steps = 6
+                        valueRange = 300f..1200f,
+                        steps = 8
                     )
 
                     HorizontalDivider()
@@ -1462,6 +1472,21 @@ private fun MapAndLocationSubpage(
                     HorizontalDivider()
 
                     // Профиль энергопотребления режима «Еду» (Виртуальный пассажир)
+                    val context = LocalContext.current
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    var ignoringBatteryOpt by remember {
+                        mutableStateOf(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
+                    }
+                    DisposableEffect(lifecycleOwner, context) {
+                        val observer = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                ignoringBatteryOpt = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
+                            }
+                        }
+                        lifecycleOwner.lifecycle.addObserver(observer)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+                    }
+
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
                             text = s.navPowerModeSettingsTitle,
@@ -1473,9 +1498,10 @@ private fun MapAndLocationSubpage(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Row(
+                        FlowRow(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             FilterChip(
                                 selected = settings.powerTrackingMode == PowerTrackingMode.ECO,
@@ -1491,6 +1517,45 @@ private fun MapAndLocationSubpage(
                                 selected = settings.powerTrackingMode == PowerTrackingMode.PRECISE,
                                 onClick = { viewModel.setPowerTrackingMode(PowerTrackingMode.PRECISE) },
                                 label = { Text(s.navPowerModeShort(PowerTrackingMode.PRECISE)) }
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    BatteryOptimizationHelper.openBatteryOptimizationSettings(context)
+                                }
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.BatteryChargingFull,
+                                contentDescription = null,
+                                tint = if (ignoringBatteryOpt) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = s.navBatterySettingsTitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                                Text(
+                                    text = if (ignoringBatteryOpt) {
+                                        s.navBatteryUnrestrictedLabel
+                                    } else {
+                                        s.navBatteryRestrictedDesc(BatteryOptimizationHelper.firmwareHintName())
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
