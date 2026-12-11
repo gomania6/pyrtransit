@@ -12,6 +12,7 @@ import org.maplibre.android.MapLibre
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.local.navigation.WalkShortcutRepository
+import pl.poznan.pyrtransit.data.realtime.VehicleDictionaryRepository
 import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
 import pl.poznan.pyrtransit.di.appModule
@@ -41,6 +42,7 @@ class OffDojadeApp : Application() {
             GtfsSyncWorker.scheduleBackgroundSync(this@OffDojadeApp, wifiOnly = wifiOnly)
             runCatching { get<WalkShortcutRepository>().preloadAllLearnedToCache() }
             runCatching { get<SalesPointsRepository>().loadFromDiskCache() }
+            runCatching { get<VehicleDictionaryRepository>().loadFromDiskCache() }
             runCatching {
                 databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false, includeTmpFiles = true)
                 val status = graphRepo.verifyLocalScheduleStatus()

@@ -109,7 +109,9 @@ import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.domain.routing.StaticVariantKind
 import pl.poznan.pyrtransit.domain.routing.TimetableDayType
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer
+import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
 import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LineBadge
@@ -611,11 +613,24 @@ private fun RouteStopsView(
                         selectedContentColor = MaterialTheme.colorScheme.primary,
                         unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         text = {
-                            Text(
-                                text = "→ ${dir.headsign}",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                DirectionArrowIcon(
+                                    tint = if (state.selectedDirectionIdx == index) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    size = 15.dp
+                                )
+                                Text(
+                                    text = dir.headsign,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     )
                 }
@@ -633,23 +648,50 @@ private fun RouteStopsView(
                         selectedContentColor = MaterialTheme.colorScheme.primary,
                         unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         text = {
-                            Text(
-                                text = "→ ${dir.headsign}",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                DirectionArrowIcon(
+                                    tint = if (state.selectedDirectionIdx == index) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    size = 15.dp
+                                )
+                                Text(
+                                    text = dir.headsign,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     )
                 }
             }
         } else {
-            Text(
-                text = "${s.directionLabel}: → ${state.directions.first().headsign}",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-            )
+            ) {
+                Text(
+                    text = "${s.directionLabel}:",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                DirectionArrowIcon(size = 16.dp)
+                Text(
+                    text = state.directions.first().headsign,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
 
         // Переключатель «Список | Карта»

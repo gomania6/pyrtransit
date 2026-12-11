@@ -20,6 +20,7 @@ import pl.poznan.pyrtransit.data.location.WalkingRouteProvider
 import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.GtfsRtClient
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.data.realtime.VehicleDictionaryRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
 import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.domain.navigation.LiveRerouteEngine
@@ -67,7 +68,8 @@ val appModule = module {
     }
     single { GtfsImporter(get(), get(), get()) }
     single { GtfsRtClient(get()) }
-    single { RealtimeRepository(get<GtfsRtClient>()) }
+    single { VehicleDictionaryRepository(androidContext(), get()) }
+    single { RealtimeRepository(get<GtfsRtClient>(), get()) }
     single { ZtmAlertsRepository(androidContext(), get(), get()) }
     single { SalesPointsRepository(androidContext(), get()) }
     single { UserNavigationDatabase.create(androidContext()) }

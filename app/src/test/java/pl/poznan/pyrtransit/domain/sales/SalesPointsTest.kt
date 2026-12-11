@@ -324,6 +324,18 @@ class SalesPointsTest {
         val tooFarTransfer = samplePoint(id = 30, type = SalesPointType.B, lat = 52.4124, lon = 16.9200)
         val hint3 = SalesPointFinder.findBestForJourney(listOf(tooFarTransfer), journey, today, now)
         assertNull(hint3)
+
+        // Stop-level map for timeline badges
+        val byStop = SalesPointFinder.findByStopsForJourney(
+            points = listOf(boardBiletomat, transferBiletomat),
+            journey = journey,
+            todayDate = today,
+            nowTime = now
+        )
+        assertEquals(2, byStop.size)
+        assertEquals(10, byStop["s1"]?.point?.id)
+        assertEquals(20, byStop["s2"]?.point?.id)
+        assertNull(byStop["s3"])
     }
 
     @Test

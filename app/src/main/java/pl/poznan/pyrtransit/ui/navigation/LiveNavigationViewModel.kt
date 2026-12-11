@@ -20,6 +20,7 @@ import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
+import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
 import pl.poznan.pyrtransit.domain.navigation.CorridorLinesFinder
 import pl.poznan.pyrtransit.domain.navigation.LiveRerouteEngine
 import pl.poznan.pyrtransit.domain.navigation.NavigationState
@@ -75,6 +76,12 @@ class LiveNavigationViewModel(
 
     val liveVehicles: StateFlow<List<LiveVehicle>> = realtimeRepository.vehicles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val vehicleDictionaryVersion: StateFlow<Int> = realtimeRepository.vehicleDictionaryVersion
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
+    fun resolveLegVehicleTelemetry(leg: JourneyLeg.TransitLeg): VehicleTelemetry? =
+        realtimeRepository.getVehicleTelemetryForTrip(tripId = leg.tripId, isTram = leg.isTram)
 
     val appSettings: StateFlow<AppSettings> = preferencesRepository.appSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())

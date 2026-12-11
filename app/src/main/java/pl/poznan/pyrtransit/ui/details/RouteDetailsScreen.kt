@@ -62,17 +62,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DirectionsBus
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Tram
 import androidx.compose.material.icons.rounded.ZoomOutMap
@@ -153,6 +153,8 @@ import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
+import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
+import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.domain.navigation.VehicleTelemetryEngine
 import pl.poznan.pyrtransit.domain.navigation.VirtualRiderTracker
@@ -165,6 +167,7 @@ import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
 import pl.poznan.pyrtransit.domain.traffic.TrafficWarningSource
 import pl.poznan.pyrtransit.ui.components.AnimatedLiveSignal
+import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
@@ -175,6 +178,9 @@ import pl.poznan.pyrtransit.ui.components.SalesPointBottomCard
 import pl.poznan.pyrtransit.ui.components.SalesPointsMapLayerHelper
 import pl.poznan.pyrtransit.ui.components.TicketRecommendationCard
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
+import pl.poznan.pyrtransit.ui.components.VehicleCompactEquipmentRow
+import pl.poznan.pyrtransit.ui.components.VehicleEquipmentChipsRow
+import pl.poznan.pyrtransit.ui.components.VehicleFleetNumberPill
 import pl.poznan.pyrtransit.ui.components.drawTransitVectorIconOnCanvas
 import pl.poznan.pyrtransit.ui.components.transitVehicleVectorIcon
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
@@ -198,7 +204,9 @@ private data class SelectedVehiclePopup(
     val isTram: Boolean,
     val delaySeconds: Int,
     val lastUpdatedEpochMs: Long,
-    val colorHex: String
+    val colorHex: String,
+    val vehicleNumber: Int? = null,
+    val equipmentMask: Short = VehicleEquipmentMask.UNKNOWN
 )
 
 private data class SelectedStopPopup(
@@ -392,6 +400,7 @@ fun RouteDetailsScreen(
     val liveVehicles by viewModel.liveVehicles.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
     val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
+    val vehicleDictionaryVersion by viewModel.vehicleDictionaryVersion.collectAsStateWithLifecycle()
     val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
     val considerRushHourTraffic by viewModel.considerRushHourTraffic.collectAsStateWithLifecycle()
     val trackedJourneyId by TripTrackingService.trackedJourneyId.collectAsStateWithLifecycle()
@@ -524,7 +533,7 @@ fun RouteDetailsScreen(
                             }
                             IconButton(onClick = { isPanelExpanded = !isPanelExpanded }) {
                                 Icon(
-                                    imageVector = if (isPanelExpanded) Icons.Default.ChevronRight else Icons.Default.ChevronLeft,
+                                    imageVector = if (isPanelExpanded) Icons.Rounded.ChevronRight else Icons.Rounded.ChevronLeft,
                                     contentDescription = if (isPanelExpanded) s.close else s.mapAndDetailsTitle
                                 )
                             }
@@ -701,6 +710,11 @@ fun RouteDetailsScreen(
                 liveVehicles = liveVehicles,
                 fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
                 getTripDelaySec = { tripId, stopId -> viewModel.getTripDelaySeconds(tripId, stopId) },
+                resolveVehicleTelemetry = { v, isTram ->
+                    @Suppress("UNUSED_EXPRESSION")
+                    vehicleDictionaryVersion
+                    viewModel.resolveTelemetryForVehicle(v, isTram)
+                },
                 cameraCommand = cameraCommand,
                 onUserCameraGesture = { isMapFocusedOnPart = true },
                 onVehicleClicked = { popup ->
@@ -899,11 +913,38 @@ fun RouteDetailsScreen(
                                     alpha = ((expandFraction - 0.12f) / 0.88f).coerceIn(0f, 1f)
                                 }
                         ) {
+                            val firstLegTelemetry = remember(
+                                journey.id,
+                                liveVehicles,
+                                lastUpdatedTimestamp,
+                                vehicleDictionaryVersion
+                            ) {
+                                if (journey.isFutureDay) {
+                                    null
+                                } else {
+                                    journey.transitLegs.firstOrNull()?.let { viewModel.getVehicleTelemetryForLeg(it) }
+                                }
+                            }
+                            val onboardTicketMachineNumber = firstLegTelemetry
+                                ?.takeIf { it.hasTicketMachine }
+                                ?.vehicleNumber
+
                             ExpandedTimelinePanel(
                                 journey = journey,
                                 items = timelineItems,
                                 legInsights = state.legInsights,
                                 nearbySalesPoint = state.nearbySalesPoint,
+                                salesPointsByStopId = state.salesPointsByStopId,
+                                onboardTicketMachineVehicleNumber = onboardTicketMachineNumber,
+                                resolveLegTelemetry = { leg ->
+                                    @Suppress("UNUSED_EXPRESSION")
+                                    liveVehicles
+                                    @Suppress("UNUSED_EXPRESSION")
+                                    lastUpdatedTimestamp
+                                    @Suppress("UNUSED_EXPRESSION")
+                                    vehicleDictionaryVersion
+                                    if (journey.isFutureDay) null else viewModel.getVehicleTelemetryForLeg(leg)
+                                },
                                 onNearbySalesPointClick = ::focusSalesPointOnMap,
                                 onFocusTransfer = ::focusTransferOnMap,
                                 onFocusTransitLeg = ::focusTransitLegOnMap
@@ -983,7 +1024,7 @@ private fun VehicleInfoPopupCard(
 
     GlassSurface(
         modifier = modifier,
-        originalShape = RoundedCornerShape(14.dp),
+        originalShape = RoundedCornerShape(16.dp),
         glassShape = RoundedCornerShape(22.dp),
         originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
         originalShadowElevation = 8.dp,
@@ -991,51 +1032,73 @@ private fun VehicleInfoPopupCard(
         variant = GlassSurfaceVariant.ELEVATED,
         glassAccentColor = accent
     ) {
-        Row(
+        Column(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(accent),
-                contentAlignment = Alignment.Center
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = transitVehicleVectorIcon(isTram = popup.isTram, isRail = false),
-                    contentDescription = null,
-                    tint = if (accent.luminance() > 0.28f) Color(0xFF0B1215) else Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = transitVehicleVectorIcon(isTram = popup.isTram, isRail = false),
+                        contentDescription = null,
+                        tint = if (accent.luminance() > 0.28f) Color(0xFF0B1215) else Color.White,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${if (popup.isTram) s.modeTram else s.modeBus} ${popup.label}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (popup.vehicleNumber != null) {
+                            VehicleFleetNumberPill(vehicleNumber = popup.vehicleNumber)
+                        }
+                    }
+                    Text(
+                        text = scheduleStatusText,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor
+                    )
+                    Text(
+                        text = updatedAgoText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = s.close,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${if (popup.isTram) s.modeTram else s.modeBus} ${popup.label}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = scheduleStatusText,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = statusColor
-                )
-                Text(
-                    text = updatedAgoText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = s.close,
-                    modifier = Modifier.size(16.dp)
+            if (VehicleEquipmentMask.isKnown(popup.equipmentMask)) {
+                VehicleEquipmentChipsRow(
+                    equipmentMask = popup.equipmentMask,
+                    isTram = popup.isTram,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
@@ -1400,6 +1463,9 @@ private fun ExpandedTimelinePanel(
     items: List<TimelineDisplayItem>,
     legInsights: Map<String, TransitLegInsight>,
     nearbySalesPoint: JourneySalesPointHint?,
+    salesPointsByStopId: Map<String, JourneySalesPointHint>,
+    onboardTicketMachineVehicleNumber: Int?,
+    resolveLegTelemetry: (JourneyLeg.TransitLeg) -> VehicleTelemetry?,
     onNearbySalesPointClick: (JourneySalesPointHint) -> Unit,
     onFocusTransfer: (Double, Double) -> Unit,
     onFocusTransitLeg: (Int) -> Unit
@@ -1444,6 +1510,9 @@ private fun ExpandedTimelinePanel(
                     accent = item.accentColor,
                     insight = legInsights[item.leg.tripId],
                     trafficWarning = item.trafficWarning,
+                    vehicleTelemetry = resolveLegTelemetry(item.leg),
+                    salesPointsByStopId = salesPointsByStopId,
+                    onFocusSalesPoint = onNearbySalesPointClick,
                     expanded = expandedLegs[index] == true,
                     onToggleExpand = { expandedLegs[index] = !(expandedLegs[index] == true) },
                     onFocusLeg = { onFocusTransitLeg(item.legIndex) },
@@ -1461,7 +1530,8 @@ private fun ExpandedTimelinePanel(
                 TicketRecommendationCard(
                     ticket = journey.ticketRecommendation,
                     nearbySalesPoint = nearbySalesPoint,
-                    onNearbySalesPointClick = onNearbySalesPointClick
+                    onNearbySalesPointClick = onNearbySalesPointClick,
+                    onboardTicketMachineVehicleNumber = onboardTicketMachineVehicleNumber
                 )
             }
         }
@@ -1559,7 +1629,7 @@ private fun CollapsedTimelineRail(
                 modifier = Modifier.padding(bottom = 4.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.ChevronLeft,
+                    imageVector = Icons.Rounded.ChevronLeft,
                     contentDescription = s.mapAndDetailsTitle,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -2077,6 +2147,9 @@ private fun JakdojadeTransitLegBlock(
     accent: Color,
     insight: TransitLegInsight?,
     trafficWarning: TrafficDelayWarning? = null,
+    vehicleTelemetry: VehicleTelemetry? = null,
+    salesPointsByStopId: Map<String, JourneySalesPointHint> = emptyMap(),
+    onFocusSalesPoint: (JourneySalesPointHint) -> Unit = {},
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onFocusLeg: () -> Unit = {},
@@ -2174,6 +2247,9 @@ private fun JakdojadeTransitLegBlock(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    salesPointsByStopId[leg.boardingStop.stopId]?.let { stopSalesHint ->
+                        StopTicketIconBadge(onClick = { onFocusSalesPoint(stopSalesHint) })
+                    }
                 }
                 Text(
                     text = depStatusText,
@@ -2258,13 +2334,18 @@ private fun JakdojadeTransitLegBlock(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
+                        DirectionArrowIcon(
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            size = 17.dp
+                        )
                         Text(
-                            text = "→ ${leg.headsign.ifBlank { s.onRoute }}",
+                            text = leg.headsign.ifBlank { s.onRoute },
                             fontSize = 13.sp,
                             lineHeight = 16.sp,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                     }
                     Spacer(Modifier.width(6.dp))
@@ -2275,6 +2356,14 @@ private fun JakdojadeTransitLegBlock(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false
+                    )
+                }
+
+                // Компактный ряд до 3 ключевых значков оснащения борта (низкий пол, кондиционер, билетомат)
+                if (vehicleTelemetry != null && vehicleTelemetry.hasKnownEquipment) {
+                    VehicleCompactEquipmentRow(
+                        equipmentMask = vehicleTelemetry.equipmentMask,
+                        isTram = leg.isTram
                     )
                 }
 
@@ -2367,11 +2456,11 @@ private fun JakdojadeTransitLegBlock(
                     )
                     if (leg.stops.size > 2) {
                         Icon(
-                            imageVector = Icons.Default.ExpandMore,
+                            imageVector = Icons.Rounded.KeyboardArrowDown,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
-                                .size(18.dp)
+                                .size(20.dp)
                                 .rotate(chevronRotation)
                         )
                     }
@@ -2455,6 +2544,9 @@ private fun JakdojadeTransitLegBlock(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            salesPointsByStopId[midStop.stopId]?.let { stopSalesHint ->
+                                StopTicketIconBadge(onClick = { onFocusSalesPoint(stopSalesHint) })
+                            }
                         }
                     }
                 }
@@ -2561,6 +2653,9 @@ private fun JakdojadeTransitLegBlock(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
+                    salesPointsByStopId[leg.alightingStop.stopId]?.let { stopSalesHint ->
+                        StopTicketIconBadge(onClick = { onFocusSalesPoint(stopSalesHint) })
+                    }
                 }
                 val meta = buildList {
                     if (leg.alightingStop.platformCode.isNotBlank()) add("${s.platformPrefix} ${leg.alightingStop.platformCode}")
@@ -2574,6 +2669,35 @@ private fun JakdojadeTransitLegBlock(
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StopTicketIconBadge(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tint = if (isDark) LiveGreen else Color(0xFF15803D)
+    Surface(
+        modifier = modifier
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(6.dp),
+        color = tint.copy(alpha = if (isDark) 0.16f else 0.11f),
+        border = BorderStroke(0.6.dp, tint.copy(alpha = 0.40f))
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.ConfirmationNumber,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(13.dp)
+            )
         }
     }
 }
@@ -2758,6 +2882,7 @@ private fun OfflineRouteMapView(
     liveVehicles: List<LiveVehicle>,
     fallbackFeedUpdatedMs: Long,
     getTripDelaySec: (String?, String?) -> Int?,
+    resolveVehicleTelemetry: (LiveVehicle, Boolean) -> VehicleTelemetry,
     cameraCommand: MapCameraCommand?,
     onUserCameraGesture: () -> Unit,
     onVehicleClicked: (SelectedVehiclePopup?) -> Unit,
@@ -2904,6 +3029,7 @@ private fun OfflineRouteMapView(
     val latestRelevantTripIds by rememberUpdatedState(relevantTripIds)
     val latestFallbackFeedUpdatedMs by rememberUpdatedState(fallbackFeedUpdatedMs)
     val latestGetTripDelaySec by rememberUpdatedState(getTripDelaySec)
+    val latestResolveVehicleTelemetry by rememberUpdatedState(resolveVehicleTelemetry)
     val latestShowLandmarks by rememberUpdatedState(showLandmarks)
     val latestIsDarkTheme by rememberUpdatedState(isDarkTheme)
 
@@ -2942,13 +3068,19 @@ private fun OfflineRouteMapView(
                             val updatedMs = vehicleHit.getNumberProperty("updatedMs")?.toLong()
                                 ?: System.currentTimeMillis()
                             val colorHex = vehicleHit.getStringProperty("colorHex") ?: "#1B5E3C"
+                            val rawVehNum = vehicleHit.getNumberProperty("vehicleNumber")?.toInt()
+                            val vehicleNumber = rawVehNum?.takeIf { it >= 0 }
+                            val equipmentMask = vehicleHit.getNumberProperty("equipmentMask")?.toInt()?.toShort()
+                                ?: VehicleEquipmentMask.UNKNOWN
                             latestOnVehicleClicked(
                                 SelectedVehiclePopup(
                                     label = label,
                                     isTram = isTram,
                                     delaySeconds = delaySec,
                                     lastUpdatedEpochMs = updatedMs,
-                                    colorHex = colorHex
+                                    colorHex = colorHex,
+                                    vehicleNumber = vehicleNumber,
+                                    equipmentMask = equipmentMask
                                 )
                             )
                             return@addOnMapClickListener true
@@ -3012,6 +3144,7 @@ private fun OfflineRouteMapView(
                             relevantTripIds = latestRelevantTripIds,
                             fallbackFeedUpdatedMs = latestFallbackFeedUpdatedMs,
                             getTripDelaySec = latestGetTripDelaySec,
+                            resolveVehicleTelemetry = latestResolveVehicleTelemetry,
                             density = density.density
                         )
                         fitCameraToJourney(
@@ -3039,6 +3172,7 @@ private fun OfflineRouteMapView(
                         relevantTripIds = relevantTripIds,
                         fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
                         getTripDelaySec = getTripDelaySec,
+                        resolveVehicleTelemetry = resolveVehicleTelemetry,
                         density = density.density
                     )
                 }
@@ -3062,6 +3196,7 @@ private fun renderRouteOverlay(
     relevantTripIds: Set<String>,
     fallbackFeedUpdatedMs: Long,
     getTripDelaySec: (String?, String?) -> Int?,
+    resolveVehicleTelemetry: (LiveVehicle, Boolean) -> VehicleTelemetry,
     density: Float = 2.5f
 ) {
     // 1. Полупрозрачные «хвосты» трассы вне активного участка (до посадки и после высадки)
@@ -3321,6 +3456,7 @@ private fun renderRouteOverlay(
                 )
             )
         }
+        val telemetry = resolveVehicleTelemetry(v, isTram)
         Feature.fromGeometry(Point.fromLngLat(snappedLon, snappedLat)).apply {
             addStringProperty("icon", iconId)
             addStringProperty("label", label)
@@ -3329,6 +3465,8 @@ private fun renderRouteOverlay(
             addNumberProperty("updatedMs", updatedMs)
             addStringProperty("colorHex", colorHex)
             addNumberProperty("alpha", alpha)
+            addNumberProperty("vehicleNumber", telemetry.vehicleNumber ?: -1)
+            addNumberProperty("equipmentMask", telemetry.equipmentMask.toInt())
         }
     }
     val vehicleCollection = FeatureCollection.fromFeatures(vehicleFeatures)

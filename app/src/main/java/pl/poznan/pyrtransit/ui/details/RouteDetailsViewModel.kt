@@ -30,6 +30,7 @@ import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
+import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.ShapeSlicer
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
@@ -106,6 +107,8 @@ data class RouteDetailsUiState(
     val salesPoints: List<SalesPoint> = emptyList(),
     /** Ближайший активный билетомат/пункт продаж у посадки (<=300 м) или пересадки (<=200 м) */
     val nearbySalesPoint: JourneySalesPointHint? = null,
+    /** Ближайшая открытая точка продаж для каждой остановки по пути маршрута (`stopId -> hint`) */
+    val salesPointsByStopId: Map<String, JourneySalesPointHint> = emptyMap(),
     /** Выбранный на карте или из карточки тарифа билетомат/пункт продаж */
     val selectedSalesPoint: SalesPoint? = null,
     /** Короткий пешеходный пунктир от остановки до выбранного билетомата */
@@ -135,6 +138,9 @@ class RouteDetailsViewModel(
     val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
+    val vehicleDictionaryVersion: StateFlow<Int> = realtimeRepository.vehicleDictionaryVersion
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> =
         realtimeRepository.corridorTrafficSnapshot
 
@@ -145,6 +151,12 @@ class RouteDetailsViewModel(
 
     fun getTripDelaySeconds(tripId: String?, stopId: String? = null): Int? =
         realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId)
+
+    fun getVehicleTelemetryForLeg(leg: JourneyLeg.TransitLeg): VehicleTelemetry? =
+        realtimeRepository.getVehicleTelemetryForTrip(tripId = leg.tripId, isTram = leg.isTram)
+
+    fun resolveTelemetryForVehicle(vehicle: LiveVehicle, isTram: Boolean): VehicleTelemetry =
+        realtimeRepository.resolveTelemetryForVehicle(vehicle = vehicle, isTramHint = isTram)
 
     init {
         loadSelectedJourney()
@@ -166,17 +178,19 @@ class RouteDetailsViewModel(
         viewModelScope.launch {
             salesPointsRepository.salesPoints.collect { points ->
                 val currentJourney = _uiState.value.journey
-                val hint = if (currentJourney != null && points.isNotEmpty()) {
+                val (hint, byStop) = if (currentJourney != null && points.isNotEmpty()) {
                     withContext(Dispatchers.Default) {
-                        SalesPointFinder.findBestForJourney(points = points, journey = currentJourney)
+                        SalesPointFinder.findBestForJourney(points = points, journey = currentJourney) to
+                            SalesPointFinder.findByStopsForJourney(points = points, journey = currentJourney)
                     }
                 } else {
-                    null
+                    null to emptyMap()
                 }
                 _uiState.update { state ->
                     state.copy(
                         salesPoints = points,
-                        nearbySalesPoint = hint
+                        nearbySalesPoint = hint,
+                        salesPointsByStopId = byStop
                     )
                 }
             }
@@ -416,12 +430,13 @@ class RouteDetailsViewModel(
             }
 
             val currentPoints = salesPointsRepository.salesPoints.value
-            val initialHint = if (journey != null && currentPoints.isNotEmpty()) {
+            val (initialHint, initialByStop) = if (journey != null && currentPoints.isNotEmpty()) {
                 withContext(Dispatchers.Default) {
-                    SalesPointFinder.findBestForJourney(points = currentPoints, journey = journey)
+                    SalesPointFinder.findBestForJourney(points = currentPoints, journey = journey) to
+                        SalesPointFinder.findByStopsForJourney(points = currentPoints, journey = journey)
                 }
             } else {
-                null
+                null to emptyMap()
             }
             _uiState.update {
                 it.copy(
@@ -432,7 +447,8 @@ class RouteDetailsViewModel(
                     legInsights = insights,
                     localMapFile = mapFile,
                     salesPoints = currentPoints,
-                    nearbySalesPoint = initialHint
+                    nearbySalesPoint = initialHint,
+                    salesPointsByStopId = initialByStop
                 )
             }
 

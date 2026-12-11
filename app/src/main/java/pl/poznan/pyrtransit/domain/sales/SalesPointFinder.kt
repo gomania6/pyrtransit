@@ -296,6 +296,54 @@ object SalesPointFinder {
         return bestTransferHint
     }
 
+    /**
+     * Находит ближайшую открытую точку продажи для каждой остановки вдоль маршрута
+     * (посадочных, промежуточных и пересадочных) в радиусе [maxRadiusMeters] (по умолчанию 250 м),
+     * чтобы в таймлайне можно было показать компактный значок билета напротив остановки.
+     */
+    fun findByStopsForJourney(
+        points: List<SalesPoint>,
+        journey: TransitJourney,
+        todayDate: LocalDate = LocalDate.now(WARSAW_ZONE),
+        nowTime: LocalTime = LocalTime.now(WARSAW_ZONE),
+        maxRadiusMeters: Double = 250.0
+    ): Map<String, JourneySalesPointHint> {
+        if (points.isEmpty()) return emptyMap()
+        val transitLegs = journey.transitLegs
+        if (transitLegs.isEmpty()) return emptyMap()
+
+        val travelDate = journey.resolveDepartureDate(todayDate)
+        val result = HashMap<String, JourneySalesPointHint>()
+        val seenStops = HashSet<String>()
+
+        transitLegs.forEachIndexed { legIdx, leg ->
+            val stopLastIdx = leg.stops.lastIndex
+            leg.stops.forEachIndexed { sIdx, stop ->
+                if (!seenStops.add(stop.stopId)) return@forEachIndexed
+                val atMoment = resolveMoment(travelDate, stop.effectiveTimeSec, journey.isFutureDay, nowTime)
+                val radius = if (legIdx == 0 && sIdx == 0) BOARDING_STOP_RADIUS_METERS else maxRadiusMeters
+                val nearby = findNearest(
+                    points = points,
+                    lat = stop.latitude,
+                    lon = stop.longitude,
+                    at = atMoment,
+                    maxRadiusMeters = radius
+                ) ?: return@forEachIndexed
+                val isTransfer = (legIdx > 0 && sIdx == 0) || (legIdx < transitLegs.lastIndex && sIdx == stopLastIdx)
+                result[stop.stopId] = JourneySalesPointHint(
+                    point = nearby.point,
+                    distanceMeters = nearby.distanceMeters,
+                    openStatus = nearby.openStatus,
+                    stopLat = stop.latitude,
+                    stopLon = stop.longitude,
+                    stopName = stop.stopName,
+                    isTransferStop = isTransfer
+                )
+            }
+        }
+        return result
+    }
+
     private fun resolveMoment(
         travelDate: LocalDate,
         secOfDay: Int,

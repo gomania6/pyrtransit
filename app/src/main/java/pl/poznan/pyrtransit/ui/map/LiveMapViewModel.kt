@@ -23,6 +23,7 @@ import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.TransportMode
+import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
 import pl.poznan.pyrtransit.domain.routing.LiveRouteStopPoint
 import pl.poznan.pyrtransit.domain.routing.MapStopCluster
 import pl.poznan.pyrtransit.domain.routing.StopVirtualBoard
@@ -51,7 +52,9 @@ data class EnrichedMapVehicle(
     val delaySeconds: Int,
     val timestampEpochSec: Long?,
     val currentStopId: String?,
-    val colorHex: String
+    val colorHex: String,
+    val vehicleNumber: Int? = null,
+    val equipmentMask: Short = VehicleEquipmentMask.UNKNOWN
 )
 
 @Immutable
@@ -162,8 +165,9 @@ class LiveMapViewModel(
             combine(
                 realtimeRepository.vehicles,
                 realtimeRepository.lastUpdatedTimestamp,
-                transitGraphRepository.graph
-            ) { rawVehicles, lastSyncMs, _ ->
+                transitGraphRepository.graph,
+                realtimeRepository.vehicleDictionaryVersion
+            ) { rawVehicles, lastSyncMs, _, _ ->
                 rawVehicles to lastSyncMs
             }.collect { (rawVehicles, lastSyncMs) ->
                 val enriched = withContext(Dispatchers.Default) {
@@ -455,6 +459,7 @@ class LiveMapViewModel(
         )
         val isNight = TransportMode.isNightLine(line)
         val delaySec = resolveDelay(v.tripId)
+        val telemetry = realtimeRepository.resolveTelemetryForVehicle(v, isTramHint = isTram)
         val colorHex = when {
             isNight -> "#EAEFF5"
             isTram -> "#34D399"
@@ -474,7 +479,9 @@ class LiveMapViewModel(
             delaySeconds = delaySec,
             timestampEpochSec = v.timestampEpochSec,
             currentStopId = v.currentStopId,
-            colorHex = colorHex
+            colorHex = colorHex,
+            vehicleNumber = telemetry.vehicleNumber,
+            equipmentMask = telemetry.equipmentMask
         )
     }
 

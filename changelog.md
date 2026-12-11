@@ -9,6 +9,32 @@
 
 ---
 
+## [1.0.8.111226] (`versionCode = 9`) — 2026-12-11
+
+### Словарь транспортных средств ZTM Poznań (Vehicle Dictionary) и значки оснащения борта
+- **Офлайн-кэш и Zero-Allocation битовая маска (`VehicleEquipmentMask.kt`, `VehicleDictionaryRepository.kt`, `AppConfig.kt`, `DatabaseHolder.kt`, `GtfsSyncWorker.kt`, `MainActivity.kt`, `OffDojadeApp.kt`):**
+  - Добавлена фоновая загрузка `vehicle_dictionary.csv` ZTM Poznań раз в **5 дней** с атомарной заменой в `filesDir/ztm_vehicle_dictionary.csv` и офлайн-кэшем.
+  - Хранение характеристик бортов `0–9999` в плоском `ShortArray(10_000)` (~20 КБ RAM, O(1) без аллокаций) с битами `0..8` (`hf_lf_le == 1/2`, `ramp`, `air_conditioner`, `place_for_transp_bicycles`, `ticket_machine`, `ticket_sales_by_the_driver`, `usb_charger`, `voice_announcement_sys`) и различением неизвестных бортов (`0`).
+- **Связка с GTFS-RT (`RealtimeRepository.kt`, `NavigationModels.kt`, `TripNavigationStateMachine.kt`):**
+  - При обработке `vehicle_positions.pb` и `trip_updates.pb` извлекается числовой бортовой номер (`0..9999`), вычисляется битовая маска за O(1) и прикрепляется к `LiveVehicle`, `TripRealtimeUpdate`, `VehicleTelemetry` и `NavigationState`.
+- **Контекстные значки оснащения и BottomSheet (`VehicleEquipmentComponents.kt`, `VehicleEquipmentStrings.kt`, `TransitComponents.kt`, `RouteDetailsScreen.kt`, `LiveNavigationScreen.kt`, `LiveMapScreen.kt`):**
+  - В деталях поездки (`Szczegóły trasy`) и в режиме ведения («Еду» / `Jadę`) выводится компактный ряд максимум из 3 ключевых иконок (низкий пол/рампа или мягкая пометка «Высокий пол» для трамвая, кондиционер, билетомат в салоне) без перегруза карточек общего списка маршрутов.
+  - В калькуляторе «Bejmy • Rekomendacja biletu» при отсутствии стационарного билетомата у стартовой остановки, но наличии `ticket_machine == 1` на борту, отображается подсказка `Biletomat w pojeździe (nr taborowy XXXX)`.
+  - При тапе на движущийся транспорт на карте открывается компактный BottomSheet с бортовым номером (`#XXXX`) и полным списком удобств в виде аккуратных чипов (локализация на 5 языков: `PL / EN / RU / UK / DE`).
+
+### Билетоматы на остановках по пути и обновлённые стрелки UI
+- **Значок билетомата напротив остановок по маршруту (`SalesPointFinder.kt`, `RouteDetailsViewModel.kt`, `RouteDetailsScreen.kt`):**
+  - Напротив остановок вдоль маршрута (посадка, промежуточные, пересадки, высадка), рядом с которыми есть активный билетомат или открытый пункт продаж, отображается компактный кликабельный зелёный значок билета — нажатие сразу фокусирует карту на этом билетомате и рисует пешеходный пунктир от данной остановки.
+- **Обновлённые векторные стрелки (`VehicleEquipmentComponents.kt`, `RouteDetailsScreen.kt`, `RouteResultsScreen.kt`, `LiveMapScreen.kt`, `TimetablesScreen.kt`, `LiveNavigationScreen.kt`, `AppStrings.kt`):**
+  - Текстовые стрелки `→` перед направлениями заменены на аккуратную скруглённую векторную иконку `DirectionArrowIcon` (`Icons.AutoMirrored.Rounded.TrendingFlat`).
+  - В кнопках «Показать ранее» / «Показать позже» (`RouteResultsScreen`) и раскрытия списков заменены текстовые `↑`/`↓` и угловатые иконки на `Icons.Rounded.KeyboardDoubleArrowUp` / `KeyboardDoubleArrowDown` / `KeyboardArrowDown` / `KeyboardArrowUp`.
+
+### Тесты и сборка
+- Добавлен набор тестов `VehicleDictionaryTest.kt` (4 теста) и расширен `SalesPointsTest.kt` (проверка `findByStopsForJourney`).
+- Проверено: `testDebugUnitTest` — **196/196 passed** (28 классов), подписанный `assembleRelease` (`app/build/outputs/apk/release/app-release.apk`).
+
+---
+
 ## [1.0.7.111226] (`versionCode = 8`) — 2026-12-11
 
 ### Офлайн-база пунктов продаж билетов и билетоматов ZTM Poznań

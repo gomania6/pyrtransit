@@ -27,12 +27,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Tram
@@ -76,6 +76,7 @@ import pl.poznan.pyrtransit.domain.sales.JourneySalesPointHint
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.ui.localization.AppStrings
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.onboardTicketMachineHint
 import pl.poznan.pyrtransit.ui.localization.salesPointCompactTicketLine
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
@@ -483,6 +484,7 @@ fun TicketRecommendationCard(
     ticket: TicketRecommendation,
     nearbySalesPoint: JourneySalesPointHint? = null,
     onNearbySalesPointClick: ((JourneySalesPointHint) -> Unit)? = null,
+    onboardTicketMachineVehicleNumber: Int? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
@@ -719,7 +721,12 @@ fun TicketRecommendationCard(
                 }
             }
 
-            if (nearbySalesPoint != null) {
+            val showStationaryBoarding = nearbySalesPoint != null && !nearbySalesPoint.isTransferStop
+            val showOnboardMachine = !showStationaryBoarding && onboardTicketMachineVehicleNumber != null
+            val showStationaryTransfer = !showStationaryBoarding && !showOnboardMachine && nearbySalesPoint != null
+
+            if (showStationaryBoarding || showStationaryTransfer) {
+                val hint = nearbySalesPoint!!
                 val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
                 val ticketAccent = if (isDarkCard) LiveGreen else MaterialTheme.colorScheme.primary
                 Spacer(Modifier.height(8.dp))
@@ -731,7 +738,7 @@ fun TicketRecommendationCard(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(enabled = onNearbySalesPointClick != null) {
-                            onNearbySalesPointClick?.invoke(nearbySalesPoint)
+                            onNearbySalesPointClick?.invoke(hint)
                         }
                 ) {
                     Row(
@@ -746,7 +753,48 @@ fun TicketRecommendationCard(
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = s.salesPointCompactTicketLine(nearbySalesPoint),
+                            text = s.salesPointCompactTicketLine(hint),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onNearbySalesPointClick != null) {
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                tint = ticketAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+            } else if (showOnboardMachine) {
+                val fleetNum = onboardTicketMachineVehicleNumber!!
+                val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val ticketAccent = if (isDarkCard) LiveGreen else MaterialTheme.colorScheme.primary
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ticketAccent.copy(alpha = if (isDarkCard) 0.14f else 0.10f),
+                    border = BorderStroke(0.75.dp, ticketAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ConfirmationNumber,
+                            contentDescription = null,
+                            tint = ticketAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = s.onboardTicketMachineHint(fleetNum),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -754,14 +802,6 @@ fun TicketRecommendationCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
-                        if (onNearbySalesPointClick != null) {
-                            Icon(
-                                imageVector = Icons.Default.ChevronRight,
-                                contentDescription = null,
-                                tint = ticketAccent,
-                                modifier = Modifier.size(15.dp)
-                            )
-                        }
                     }
                 }
             }

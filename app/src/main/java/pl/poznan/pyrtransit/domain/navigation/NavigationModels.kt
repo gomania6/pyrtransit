@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.domain.navigation
 
 import androidx.compose.runtime.Immutable
 import pl.poznan.pyrtransit.domain.model.TransitJourney
+import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
 
 /**
  * Состояния конечного автомата активной поездки («Еду»).
@@ -230,6 +231,10 @@ data class NavigationState(
     val estimatedPosition: GeoPoint? = null,
     val bearingDeg: Float? = null,
     val trackedVehicleId: String? = null,
+    /** Числовой бортовой номер отслеживаемого транспорта (`0..9999`) */
+    val trackedVehicleNumber: Int? = null,
+    /** Битовая маска оснащения отслеживаемого борта из словаря ZTM (`0` = неизвестно) */
+    val trackedVehicleEquipmentMask: Short = VehicleEquipmentMask.UNKNOWN,
     /** Расстояние до целевой точки текущего этапа (остановка посадки / высадки / финиш). */
     val distanceToTargetMeters: Double? = null,
     /** Расстояние до приближающегося транспорта в состоянии WAITING_AT_STOP. */

@@ -14,6 +14,7 @@ import androidx.compose.animation.animateColor
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -66,6 +67,8 @@ import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Tram
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.rounded.KeyboardDoubleArrowDown
+import androidx.compose.material.icons.rounded.KeyboardDoubleArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -646,115 +649,141 @@ fun RouteResultsScreen(
                     )
                     val haptic = LocalHapticFeedback.current
                     val density = LocalDensity.current
-                    val overscrollThresholdPx = remember(density) { with(density) { 76.dp.toPx() } }
+                    val triggerThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
+                    val maxPullPx = remember(density) { with(density) { 84.dp.toPx() } }
+                    val pullDamping = 0.55f
                     var topOverscrollPx by remember { mutableFloatStateOf(0f) }
                     var bottomOverscrollPx by remember { mutableFloatStateOf(0f) }
+                    var topThresholdCrossed by remember { mutableStateOf(false) }
+                    var bottomThresholdCrossed by remember { mutableStateOf(false) }
                     var gestureTriggered by remember { mutableStateOf(false) }
-                    var dragActive by remember { mutableStateOf(false) }
-                    var startedAtTopEdge by remember { mutableStateOf(false) }
-                    var startedAtBottomEdge by remember { mutableStateOf(false) }
-                    var scrolledDuringDrag by remember { mutableStateOf(false) }
                     var lastTriggerMs by remember { mutableLongStateOf(0L) }
 
-                    LaunchedEffect(listState.isScrollInProgress) {
-                        if (!listState.isScrollInProgress) {
-                            dragActive = false
-                            scrolledDuringDrag = false
-                            topOverscrollPx = 0f
-                            bottomOverscrollPx = 0f
-                            gestureTriggered = false
-                        }
-                    }
+                    val animatedTopPull by animateFloatAsState(
+                        targetValue = topOverscrollPx,
+                        animationSpec = tween(durationMillis = if (topOverscrollPx == 0f) 180 else 0),
+                        label = "topPullRubberBand"
+                    )
+                    val animatedBottomPull by animateFloatAsState(
+                        targetValue = bottomOverscrollPx,
+                        animationSpec = tween(durationMillis = if (bottomOverscrollPx == 0f) 180 else 0),
+                        label = "bottomPullRubberBand"
+                    )
 
                     LaunchedEffect(state.isLoadingEarlier, state.isLoadingLater) {
                         if (!state.isLoadingEarlier && !state.isLoadingLater) {
                             gestureTriggered = false
                             topOverscrollPx = 0f
                             bottomOverscrollPx = 0f
+                            topThresholdCrossed = false
+                            bottomThresholdCrossed = false
                         }
                     }
 
-                    val swipePaginationNestedScroll = remember(listState, overscrollThresholdPx, haptic) {
+                    val swipePaginationNestedScroll = remember(listState, triggerThresholdPx, maxPullPx, haptic) {
                         object : NestedScrollConnection {
                             override fun onPreScroll(
                                 available: Offset,
                                 source: NestedScrollSource
                             ): Offset {
-                                if (source == NestedScrollSource.UserInput) {
-                                    if (!dragActive) {
-                                        dragActive = true
-                                        startedAtTopEdge = listState.firstVisibleItemIndex == 0 &&
-                                            listState.firstVisibleItemScrollOffset == 0
-                                        startedAtBottomEdge = !listState.canScrollForward
-                                        scrolledDuringDrag = false
-                                    }
-                                    if (topOverscrollPx > 0f && available.y < 0f) {
-                                        topOverscrollPx = (topOverscrollPx + available.y).coerceAtLeast(0f)
-                                    }
-                                    if (bottomOverscrollPx > 0f && available.y > 0f) {
-                                        bottomOverscrollPx = (bottomOverscrollPx - available.y).coerceAtLeast(0f)
-                                    }
-                                }
-                                return Offset.Zero
-                            }
-
-                            override fun onPostScroll(
-                                consumed: Offset,
-                                available: Offset,
-                                source: NestedScrollSource
-                            ): Offset {
-                                // Инерция (Fling) никогда не должна запускать подгрузку рейсов
+                                // Инерция (Fling) никогда не запускает подгрузку рейсов
                                 if (source != NestedScrollSource.UserInput) {
                                     return Offset.Zero
                                 }
-                                if (kotlin.math.abs(consumed.y) > 1f) {
-                                    scrolledDuringDrag = true
-                                    topOverscrollPx = 0f
-                                    bottomOverscrollPx = 0f
+                                // 1. Плавный откат уже вытянутого верхнего свайпа при движении пальца обратно вверх
+                                if (topOverscrollPx > 0f && available.y < 0f) {
+                                    val consumedY = maxOf(available.y, -topOverscrollPx / pullDamping)
+                                    topOverscrollPx = (topOverscrollPx + consumedY * pullDamping).coerceAtLeast(0f)
+                                    if (topOverscrollPx < triggerThresholdPx) topThresholdCrossed = false
+                                    return Offset(0f, consumedY)
+                                }
+                                // 2. Плавный откат уже вытянутого нижнего свайпа при движении пальца обратно вниз
+                                if (bottomOverscrollPx > 0f && available.y > 0f) {
+                                    val consumedY = minOf(available.y, bottomOverscrollPx / pullDamping)
+                                    bottomOverscrollPx = (bottomOverscrollPx - consumedY * pullDamping).coerceAtLeast(0f)
+                                    if (bottomOverscrollPx < triggerThresholdPx) bottomThresholdCrossed = false
+                                    return Offset(0f, consumedY)
+                                }
+
+                                if (gestureTriggered) {
                                     return Offset.Zero
                                 }
-                                if (scrolledDuringDrag || gestureTriggered) {
-                                    return Offset.Zero
-                                }
+
                                 val nowMs = System.currentTimeMillis()
                                 val cooldownOk = (nowMs - lastTriggerMs) >= 600L
-                                when {
-                                    startedAtTopEdge && available.y > 0f && latestCanLoadEarlier -> {
-                                        bottomOverscrollPx = 0f
-                                        topOverscrollPx = (topOverscrollPx + available.y)
-                                            .coerceAtMost(overscrollThresholdPx * 1.15f)
-                                        if (cooldownOk && topOverscrollPx >= overscrollThresholdPx) {
-                                            gestureTriggered = true
-                                            lastTriggerMs = nowMs
-                                            topOverscrollPx = 0f
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            viewModel.loadEarlierJourneys()
-                                        }
+
+                                // 3. Свайп вниз у верхнего края списка -> подгрузка более ранних рейсов
+                                if (!listState.canScrollBackward && available.y > 0f && latestCanLoadEarlier) {
+                                    bottomOverscrollPx = 0f
+                                    bottomThresholdCrossed = false
+                                    val next = (topOverscrollPx + available.y * pullDamping).coerceAtMost(maxPullPx)
+                                    topOverscrollPx = next
+                                    if (!topThresholdCrossed && next >= triggerThresholdPx) {
+                                        topThresholdCrossed = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     }
-                                    startedAtBottomEdge && available.y < 0f && latestCanLoadLater -> {
+                                    if (cooldownOk && next >= maxPullPx * 0.96f) {
+                                        gestureTriggered = true
+                                        lastTriggerMs = nowMs
                                         topOverscrollPx = 0f
-                                        bottomOverscrollPx = (bottomOverscrollPx + (-available.y))
-                                            .coerceAtMost(overscrollThresholdPx * 1.15f)
-                                        if (cooldownOk && bottomOverscrollPx >= overscrollThresholdPx) {
-                                            gestureTriggered = true
-                                            lastTriggerMs = nowMs
-                                            bottomOverscrollPx = 0f
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            viewModel.loadLaterJourneys()
-                                        }
+                                        topThresholdCrossed = false
+                                        viewModel.loadEarlierJourneys()
                                     }
+                                    // Перехватываем дельту до системного stretch-overscroll Android 12+
+                                    return Offset(0f, available.y)
                                 }
+
+                                // 4. Свайп вверх у нижнего края списка -> подгрузка более поздних рейсов
+                                if (!listState.canScrollForward && available.y < 0f && latestCanLoadLater) {
+                                    topOverscrollPx = 0f
+                                    topThresholdCrossed = false
+                                    val next = (bottomOverscrollPx + (-available.y) * pullDamping).coerceAtMost(maxPullPx)
+                                    bottomOverscrollPx = next
+                                    if (!bottomThresholdCrossed && next >= triggerThresholdPx) {
+                                        bottomThresholdCrossed = true
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    if (cooldownOk && next >= maxPullPx * 0.96f) {
+                                        gestureTriggered = true
+                                        lastTriggerMs = nowMs
+                                        bottomOverscrollPx = 0f
+                                        bottomThresholdCrossed = false
+                                        viewModel.loadLaterJourneys()
+                                    }
+                                    return Offset(0f, available.y)
+                                }
+
                                 return Offset.Zero
                             }
 
                             override suspend fun onPreFling(available: Velocity): Velocity {
+                                val pulledTop = topOverscrollPx
+                                val pulledBottom = bottomOverscrollPx
+                                val wasPulling = pulledTop > 0f || pulledBottom > 0f
                                 topOverscrollPx = 0f
                                 bottomOverscrollPx = 0f
-                                // Поглощаем остаточную инерцию на границе списка без триггера подгрузки
-                                val atTop = listState.firstVisibleItemIndex == 0 &&
-                                    listState.firstVisibleItemScrollOffset == 0
-                                val atBottom = !listState.canScrollForward
-                                if ((atTop && available.y > 0f) || (atBottom && available.y < 0f)) {
+                                topThresholdCrossed = false
+                                bottomThresholdCrossed = false
+
+                                val nowMs = System.currentTimeMillis()
+                                val cooldownOk = (nowMs - lastTriggerMs) >= 600L
+
+                                if (!gestureTriggered && cooldownOk) {
+                                    if (pulledTop >= triggerThresholdPx && latestCanLoadEarlier) {
+                                        gestureTriggered = true
+                                        lastTriggerMs = nowMs
+                                        viewModel.loadEarlierJourneys()
+                                    } else if (pulledBottom >= triggerThresholdPx && latestCanLoadLater) {
+                                        gestureTriggered = true
+                                        lastTriggerMs = nowMs
+                                        viewModel.loadLaterJourneys()
+                                    }
+                                }
+
+                                if (wasPulling ||
+                                    (!listState.canScrollBackward && available.y > 0f) ||
+                                    (!listState.canScrollForward && available.y < 0f)
+                                ) {
                                     return available
                                 }
                                 return Velocity.Zero
@@ -763,10 +792,9 @@ fun RouteResultsScreen(
                             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
                                 topOverscrollPx = 0f
                                 bottomOverscrollPx = 0f
-                                dragActive = false
-                                scrolledDuringDrag = false
+                                topThresholdCrossed = false
+                                bottomThresholdCrossed = false
                                 gestureTriggered = false
-                                // Полностью поглощаем остаток инерции у края списка
                                 return available
                             }
                         }
@@ -812,6 +840,9 @@ fun RouteResultsScreen(
                             state = listState,
                             modifier = Modifier
                                 .fillMaxSize()
+                                .graphicsLayer {
+                                    translationY = (animatedTopPull - animatedBottomPull) * 0.5f
+                                }
                                 .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -837,12 +868,24 @@ fun RouteResultsScreen(
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                     ) {
-                                        Text(
-                                            text = if (state.isLoadingEarlier) s.loadingEarlier else s.loadEarlierDeparted,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (!state.isLoadingEarlier) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardDoubleArrowUp,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (state.isLoadingEarlier) s.loadingEarlier else s.loadEarlierDeparted,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -953,9 +996,76 @@ fun RouteResultsScreen(
                                         shape = RoundedCornerShape(10.dp),
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                                     ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            if (!state.isLoadingLater) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.KeyboardDoubleArrowDown,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (state.isLoadingLater) s.loadingLater else s.loadLaterRoutes,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (animatedTopPull > 4f) {
+                            val progress = (animatedTopPull / triggerThresholdPx).coerceIn(0f, 1f)
+                            val ready = animatedTopPull >= triggerThresholdPx
+                            Column(
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = Color.Transparent
+                                )
+                                Surface(
+                                    modifier = Modifier.padding(top = 8.dp),
+                                    shape = RoundedCornerShape(50),
+                                    color = if (ready) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                                    },
+                                    shadowElevation = 6.dp,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardDoubleArrowUp,
+                                            contentDescription = null,
+                                            tint = if (ready) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                         Text(
-                                            text = if (state.isLoadingLater) s.loadingLater else s.loadLaterRoutes,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            text = s.loadEarlierDeparted,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (ready) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -963,28 +1073,60 @@ fun RouteResultsScreen(
                                 }
                             }
                         }
-
-                        if (topOverscrollPx > 8f) {
-                            LinearProgressIndicator(
-                                progress = { (topOverscrollPx / overscrollThresholdPx).coerceIn(0f, 1f) },
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .fillMaxWidth()
-                                    .height(3.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = Color.Transparent
-                            )
-                        }
-                        if (bottomOverscrollPx > 8f) {
-                            LinearProgressIndicator(
-                                progress = { (bottomOverscrollPx / overscrollThresholdPx).coerceIn(0f, 1f) },
+                        if (animatedBottomPull > 4f) {
+                            val progress = (animatedBottomPull / triggerThresholdPx).coerceIn(0f, 1f)
+                            val ready = animatedBottomPull >= triggerThresholdPx
+                            Column(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .fillMaxWidth()
-                                    .height(3.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                trackColor = Color.Transparent
-                            )
+                                    .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Surface(
+                                    modifier = Modifier.padding(bottom = 8.dp),
+                                    shape = RoundedCornerShape(50),
+                                    color = if (ready) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.surface.copy(alpha = 0.95f)
+                                    },
+                                    shadowElevation = 6.dp,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    )
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.KeyboardDoubleArrowDown,
+                                            contentDescription = null,
+                                            tint = if (ready) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = s.loadLaterRoutes,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (ready) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { progress },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(3.dp),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    trackColor = Color.Transparent
+                                )
+                            }
                         }
                     }
                 }

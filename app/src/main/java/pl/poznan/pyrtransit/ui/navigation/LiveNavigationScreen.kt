@@ -43,7 +43,7 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
-import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Warning
@@ -115,6 +115,8 @@ import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransitJourney
+import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
+import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
 import pl.poznan.pyrtransit.domain.navigation.EarlyInterceptProposal
 import pl.poznan.pyrtransit.domain.navigation.NavigationState
 import pl.poznan.pyrtransit.domain.navigation.PositionSource
@@ -131,9 +133,11 @@ import pl.poznan.pyrtransit.domain.navigation.WalkPaceStatus
 import pl.poznan.pyrtransit.domain.routing.RouteLineOffsetCalculator
 import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
+import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
 import pl.poznan.pyrtransit.ui.components.TicketRecommendationCard
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
+import pl.poznan.pyrtransit.ui.components.VehicleCompactEquipmentRow
 import pl.poznan.pyrtransit.ui.components.drawTransitVectorIconOnCanvas
 import pl.poznan.pyrtransit.ui.details.RouteLegColors
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
@@ -223,6 +227,7 @@ fun LiveNavigationScreen(
     val mapData by viewModel.mapData.collectAsStateWithLifecycle()
     val showCorridorLines by viewModel.showCorridorLines.collectAsStateWithLifecycle()
     val liveVehicles by viewModel.liveVehicles.collectAsStateWithLifecycle()
+    val vehicleDictionaryVersion by viewModel.vehicleDictionaryVersion.collectAsStateWithLifecycle()
     val rerouteSheet by viewModel.rerouteSheet.collectAsStateWithLifecycle()
     val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
     val isSettingsLoaded by viewModel.isSettingsLoaded.collectAsStateWithLifecycle()
@@ -381,8 +386,28 @@ fun LiveNavigationScreen(
         }
 
         // 3. Нижняя карточка сопровождения поездки
+        val currentTransitLeg = navState.journey?.transitLegs?.getOrNull(navState.currentTransitLegIndex)
+        val activeLegTelemetry = remember(
+            navState.trackedVehicleNumber,
+            navState.trackedVehicleEquipmentMask,
+            currentTransitLeg?.tripId,
+            liveVehicles,
+            vehicleDictionaryVersion
+        ) {
+            val fromLeg = currentTransitLeg?.let { viewModel.resolveLegVehicleTelemetry(it) }
+            when {
+                fromLeg != null && fromLeg.hasKnownEquipment -> fromLeg
+                VehicleEquipmentMask.isKnown(navState.trackedVehicleEquipmentMask) -> VehicleTelemetry(
+                    vehicleNumber = navState.trackedVehicleNumber,
+                    equipmentMask = navState.trackedVehicleEquipmentMask,
+                    isTram = currentTransitLeg?.isTram ?: false
+                )
+                else -> fromLeg
+            }
+        }
         LiveNavigationBottomPanel(
             navState = navState,
+            activeVehicleTelemetry = activeLegTelemetry,
             corridorLineNames = mapData.corridorLineNames,
             showCorridorLines = showCorridorLines,
             onToggleCorridorLines = viewModel::toggleCorridorLines,
@@ -416,6 +441,13 @@ fun LiveNavigationScreen(
             FullRouteSheetContent(
                 journey = navState.journey!!,
                 navState = navState,
+                resolveLegTelemetry = { leg ->
+                    @Suppress("UNUSED_EXPRESSION")
+                    liveVehicles
+                    @Suppress("UNUSED_EXPRESSION")
+                    vehicleDictionaryVersion
+                    viewModel.resolveLegVehicleTelemetry(leg)
+                },
                 onClose = { showFullRouteSheet = false }
             )
         }
@@ -756,6 +788,7 @@ private fun RerouteAlertBanner(
 @Composable
 private fun LiveNavigationBottomPanel(
     navState: NavigationState,
+    activeVehicleTelemetry: VehicleTelemetry?,
     corridorLineNames: List<String>,
     showCorridorLines: Boolean,
     onToggleCorridorLines: () -> Unit,
@@ -833,12 +866,23 @@ private fun LiveNavigationBottomPanel(
                             )
                             if (journey != null) {
                                 Icon(
-                                    imageVector = Icons.Default.ExpandLess,
+                                    imageVector = Icons.Rounded.KeyboardArrowUp,
                                     contentDescription = s.navTapForFullRouteHint,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
+                        }
+                        if (activeVehicleTelemetry != null &&
+                            activeVehicleTelemetry.hasKnownEquipment &&
+                            currentLeg != null &&
+                            navState.phase != TripPhase.FINAL_WALK &&
+                            navState.phase != TripPhase.COMPLETED
+                        ) {
+                            VehicleCompactEquipmentRow(
+                                equipmentMask = activeVehicleTelemetry.equipmentMask,
+                                isTram = currentLeg.isTram
+                            )
                         }
                         val detail = when (navState.phase) {
                             TripPhase.WALKING_TO_STOP, TripPhase.TRANSFER_WALK, TripPhase.FINAL_WALK -> {
@@ -965,6 +1009,7 @@ private fun LiveNavigationBottomPanel(
 private fun FullRouteSheetContent(
     journey: TransitJourney,
     navState: NavigationState,
+    resolveLegTelemetry: (JourneyLeg.TransitLeg) -> VehicleTelemetry?,
     onClose: () -> Unit
 ) {
     val s = LocalStrings.current
@@ -1000,7 +1045,14 @@ private fun FullRouteSheetContent(
             }
         }
 
-        TicketRecommendationCard(ticket = journey.ticketRecommendation)
+        val firstLegOnboardTicketMachine = journey.transitLegs.firstOrNull()
+            ?.let(resolveLegTelemetry)
+            ?.takeIf { it.hasTicketMachine }
+            ?.vehicleNumber
+        TicketRecommendationCard(
+            ticket = journey.ticketRecommendation,
+            onboardTicketMachineVehicleNumber = firstLegOnboardTicketMachine
+        )
 
         HorizontalDivider()
 
@@ -1094,6 +1146,10 @@ private fun FullRouteSheetContent(
                                             color = MaterialTheme.colorScheme.onPrimary
                                         )
                                     }
+                                    DirectionArrowIcon(
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        size = 16.dp
+                                    )
                                     Text(
                                         text = leg.headsign,
                                         style = MaterialTheme.typography.titleSmall,
@@ -1110,6 +1166,14 @@ private fun FullRouteSheetContent(
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
+                                }
+
+                                val legTelemetry = resolveLegTelemetry(leg)
+                                if (legTelemetry != null && legTelemetry.hasKnownEquipment) {
+                                    VehicleCompactEquipmentRow(
+                                        equipmentMask = legTelemetry.equipmentMask,
+                                        isTram = leg.isTram
+                                    )
                                 }
 
                                 leg.stops.forEachIndexed { stopIdx, stop ->

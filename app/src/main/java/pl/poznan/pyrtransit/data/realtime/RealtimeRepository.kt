@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
+import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
 import pl.poznan.pyrtransit.domain.routing.MmapRaptorSchedule
 import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import pl.poznan.pyrtransit.domain.routing.TransitGraphBuilder
@@ -48,8 +50,19 @@ data class LiveVehicle(
     /** Внутренний ключ `idx:<tripIdx>` из [RaptorBinaryStore] для строгого сопоставления с mmap-графом */
     val resolvedTripIdxKey: String? = null,
     /** Фактическое отставание (сек), вычисленное по GPS-позиции (`timestamp` - плановое время остановки) */
-    val inferredDelaySeconds: Int? = null
-)
+    val inferredDelaySeconds: Int? = null,
+    /** Числовой бортовой номер ZTM (`0..9999`), извлечённый из GTFS-RT `vehicle.id`/`label` */
+    val vehicleNumber: Int? = null,
+    /** Битовая маска оснащения борта из `vehicle_dictionary.csv` (`0` = неизвестно) */
+    val equipmentMask: Short = VehicleEquipmentMask.UNKNOWN
+) {
+    val telemetry: VehicleTelemetry
+        get() = VehicleTelemetry(
+            vehicleNumber = vehicleNumber,
+            equipmentMask = equipmentMask,
+            isTram = vehicleNumber?.let { VehicleEquipmentMask.isTramFleetNumber(it) } ?: false
+        )
+}
 
 @Immutable
 data class StopTimeDelayEntry(
@@ -63,7 +76,11 @@ data class TripRealtimeUpdate(
     val tripId: String,
     val routeId: String? = null,
     val tripDelaySeconds: Int?,
-    val stopUpdates: List<StopTimeDelayEntry>
+    val stopUpdates: List<StopTimeDelayEntry>,
+    /** Бортовой номер `0..9999`, если указан в `TripUpdate.vehicle` */
+    val vehicleNumber: Int? = null,
+    /** Битовая маска оснащения борта из `VehicleDictionaryRepository` */
+    val equipmentMask: Short = VehicleEquipmentMask.UNKNOWN
 ) {
     /**
      * Точечный поиск задержки для конкретной остановки ([stopId] или [stopSequence]).
@@ -97,7 +114,8 @@ data class TripRealtimeUpdate(
  * и обеспечивает Graceful Fallback в офлайн-режим без ошибок и крашей.
  */
 class RealtimeRepository(
-    private val client: GtfsRtClient
+    private val client: GtfsRtClient,
+    private val vehicleDictionaryRepository: VehicleDictionaryRepository? = null
 ) {
     /** Карта общих задержек `trip_id -> delay_seconds` для быстрого lock-free доступа из RAPTOR и табло */
     val tripDelaysSec: ConcurrentHashMap<String, Int> = ConcurrentHashMap()
@@ -173,6 +191,9 @@ class RealtimeRepository(
      */
     private val _lastUpdatedTimestamp = MutableStateFlow(0L)
     val lastUpdatedTimestamp: StateFlow<Long> = _lastUpdatedTimestamp.asStateFlow()
+
+    val vehicleDictionaryVersion: StateFlow<Int> =
+        vehicleDictionaryRepository?.dictionaryVersion ?: MutableStateFlow(0)
 
     private val _corridorTrafficSnapshot = MutableStateFlow(CorridorTrafficSnapshot())
     /** Краткосрочная память `vehicleId -> (tripId, routeId, lastSeenMs)` для удержания привязки при переходе между остановками */
@@ -266,11 +287,23 @@ class RealtimeRepository(
                         applyDelayHysteresis(prevUpdate?.tripDelaySeconds ?: prevTripDelay, it)
                     }
 
+                    val tuVehicleNum = VehicleEquipmentMask.extractVehicleNumber(
+                        vehicleId = tu.vehicle?.id,
+                        label = tu.vehicle?.label
+                    )
+                    val tuEquipmentMask = if (tuVehicleNum != null) {
+                        vehicleDictionaryRepository?.lookupMask(tuVehicleNum) ?: VehicleEquipmentMask.UNKNOWN
+                    } else {
+                        VehicleEquipmentMask.UNKNOWN
+                    }
+
                     val updateObj = TripRealtimeUpdate(
                         tripId = tripId,
                         routeId = tu.trip.route_id?.takeIf { it.isNotBlank() },
                         tripDelaySeconds = stabilizedTripLevel,
-                        stopUpdates = stopEntries
+                        stopUpdates = stopEntries,
+                        vehicleNumber = tuVehicleNum,
+                        equipmentMask = tuEquipmentMask
                     )
                     updatedDelays[tripId] = stabilizedTripDelay
                     updatedDetail[tripId] = updateObj
@@ -380,9 +413,20 @@ class RealtimeRepository(
                             } else {
                                 null
                             }
+                            val vpVehicleId = vp.vehicle?.id ?: entity.id
+                            val vpVehicleLabel = vp.vehicle?.label ?: vp.trip?.route_id.orEmpty()
+                            val vpVehicleNumber = VehicleEquipmentMask.extractVehicleNumber(
+                                vehicleId = vp.vehicle?.id,
+                                label = vp.vehicle?.label
+                            ) ?: VehicleEquipmentMask.extractVehicleNumber(entity.id)
+                            val vpEquipmentMask = if (vpVehicleNumber != null) {
+                                vehicleDictionaryRepository?.lookupMask(vpVehicleNumber) ?: VehicleEquipmentMask.UNKNOWN
+                            } else {
+                                VehicleEquipmentMask.UNKNOWN
+                            }
                             LiveVehicle(
-                                vehicleId = vp.vehicle?.id ?: entity.id,
-                                label = vp.vehicle?.label ?: vp.trip?.route_id.orEmpty(),
+                                vehicleId = vpVehicleId,
+                                label = vpVehicleLabel,
                                 tripId = rawTripId,
                                 routeId = vp.trip?.route_id,
                                 latitude = pos.latitude.toDouble(),
@@ -394,7 +438,9 @@ class RealtimeRepository(
                                 directionId = vp.trip?.direction_id,
                                 speedMps = pos.speed,
                                 resolvedTripIdxKey = resolvedIdxKey,
-                                inferredDelaySeconds = inferredDelay
+                                inferredDelaySeconds = inferredDelay,
+                                vehicleNumber = vpVehicleNumber,
+                                equipmentMask = vpEquipmentMask
                             )
                         }.also {
                             if (lastVehicleTripBinding.size > 2048) {
@@ -475,6 +521,79 @@ class RealtimeRepository(
     }
 
     fun getDelaySeconds(tripId: String): Int = getDelayForStop(tripId) ?: 0
+
+    /**
+     * Возвращает актуальную телеметрию (бортовой номер + битовую маску оснащения)
+     * для назначенного на рейс [tripId] борта — объединяя `VehiclePositions` и `TripUpdates`
+     * с O(1) дозапросом из [VehicleDictionaryRepository].
+     */
+    fun getVehicleTelemetryForTrip(
+        tripId: String?,
+        isTram: Boolean = false
+    ): VehicleTelemetry? {
+        if (tripId.isNullOrBlank()) return null
+        val lookupId = stripSchedulePrefixes(tripId)
+
+        // 1. Сначала ищем живой борт из VehiclePositions
+        val matchedVehicle = _vehicles.value.firstOrNull { v ->
+            val vTrip = v.tripId?.let(::stripSchedulePrefixes)
+            v.tripId == tripId || vTrip == lookupId || v.resolvedTripIdxKey == tripId
+        }
+        if (matchedVehicle != null) {
+            val num = matchedVehicle.vehicleNumber
+                ?: VehicleEquipmentMask.extractVehicleNumber(matchedVehicle.vehicleId, matchedVehicle.label)
+            val mask = when {
+                num != null -> {
+                    val liveMask = vehicleDictionaryRepository?.lookupMask(num) ?: VehicleEquipmentMask.UNKNOWN
+                    if (VehicleEquipmentMask.isKnown(liveMask)) liveMask else matchedVehicle.equipmentMask
+                }
+                else -> matchedVehicle.equipmentMask
+            }
+            if (num != null || VehicleEquipmentMask.isKnown(mask)) {
+                return VehicleTelemetry(
+                    vehicleNumber = num,
+                    equipmentMask = mask,
+                    isTram = isTram || (num != null && VehicleEquipmentMask.isTramFleetNumber(num))
+                )
+            }
+        }
+
+        // 2. Если позиции нет — проверяем назначенный борт из TripUpdates
+        val update = tripUpdates[tripId] ?: tripUpdates[lookupId] ?: run {
+            val core = lookupId.substringAfter('_', "")
+            if (core.isNotEmpty()) coreTripUpdates[core] else null
+        }
+        val tuNum = update?.vehicleNumber
+        if (tuNum != null) {
+            val freshMask = vehicleDictionaryRepository?.lookupMask(tuNum) ?: VehicleEquipmentMask.UNKNOWN
+            val mask = if (VehicleEquipmentMask.isKnown(freshMask)) freshMask else update.equipmentMask
+            return VehicleTelemetry(
+                vehicleNumber = tuNum,
+                equipmentMask = mask,
+                isTram = isTram || VehicleEquipmentMask.isTramFleetNumber(tuNum)
+            )
+        }
+        return null
+    }
+
+    /**
+     * O(1) определение битовой маски оснащения по [LiveVehicle] (с актуализацией из словаря).
+     */
+    fun resolveTelemetryForVehicle(vehicle: LiveVehicle, isTramHint: Boolean? = null): VehicleTelemetry {
+        val num = vehicle.vehicleNumber
+            ?: VehicleEquipmentMask.extractVehicleNumber(vehicle.vehicleId, vehicle.label)
+        val freshMask = if (num != null) {
+            vehicleDictionaryRepository?.lookupMask(num) ?: VehicleEquipmentMask.UNKNOWN
+        } else {
+            VehicleEquipmentMask.UNKNOWN
+        }
+        val mask = if (VehicleEquipmentMask.isKnown(freshMask)) freshMask else vehicle.equipmentMask
+        return VehicleTelemetry(
+            vehicleNumber = num,
+            equipmentMask = mask,
+            isTram = isTramHint ?: (num != null && VehicleEquipmentMask.isTramFleetNumber(num))
+        )
+    }
 
     fun isTripTracked(tripId: String): Boolean {
         val lookupId = stripSchedulePrefixes(tripId)

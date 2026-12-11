@@ -95,7 +95,9 @@ import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.UserLocation
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.SalesPoint
+import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
 import pl.poznan.pyrtransit.domain.routing.MapStopCluster
+import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
@@ -105,6 +107,8 @@ import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
 import pl.poznan.pyrtransit.ui.components.RealtimeStatusBadge
 import pl.poznan.pyrtransit.ui.components.SalesPointBottomCard
 import pl.poznan.pyrtransit.ui.components.SalesPointsMapLayerHelper
+import pl.poznan.pyrtransit.ui.components.VehicleEquipmentChipsRow
+import pl.poznan.pyrtransit.ui.components.VehicleFleetNumberPill
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.liveMapTapStopOrVehicleHint
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
@@ -503,109 +507,150 @@ private fun SelectedLiveVehicleCard(
 
     GlassSurface(
         modifier = modifier.fillMaxWidth(),
-        originalShape = RoundedCornerShape(16.dp),
+        originalShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
         glassShape = RoundedCornerShape(24.dp),
-        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
+        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
         originalShadowElevation = 10.dp,
-        originalBorder = BorderStroke(1.1.dp, accent.copy(alpha = 0.75f)),
+        originalBorder = BorderStroke(1.1.dp, accent.copy(alpha = 0.72f)),
         variant = GlassSurfaceVariant.ELEVATED,
         glassAccentColor = accent
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(accent),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.CenterHorizontally)
+                    .width(34.dp)
+                    .height(3.5.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(MaterialTheme.colorScheme.outlineVariant)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(
-                        imageVector = if (info.vehicle.isTram) Icons.Rounded.Tram else Icons.Rounded.DirectionsBus,
-                        contentDescription = null,
-                        tint = if (isLightAccent) NightBusOnWhite else Color.White,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = info.vehicle.lineLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isLightAccent) NightBusOnWhite else Color.White,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = if (info.headsign.isNotBlank()) {
-                        "→ ${info.headsign}"
-                    } else {
-                        "${if (info.vehicle.isTram) s.modeTram else s.modeBus} ${info.vehicle.lineLabel}"
-                    },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-
-                val stopLine = when {
-                    !info.currentStopName.isNullOrBlank() && !info.nextStopName.isNullOrBlank() ->
-                        "${s.liveMapCurrentStop(info.currentStopName)} → ${info.nextStopName}"
-                    !info.currentStopName.isNullOrBlank() ->
-                        s.liveMapCurrentStop(info.currentStopName)
-                    !info.nextStopName.isNullOrBlank() ->
-                        s.liveMapCurrentStop(info.nextStopName)
-                    else -> null
-                }
-                if (stopLine != null) {
-                    Text(
-                        text = stopLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = scheduleStatusText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = statusColor,
-                        maxLines = 1
-                    )
-                    Text(
-                        text = "• $updatedAgoText",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = if (info.vehicle.isTram) Icons.Rounded.Tram else Icons.Rounded.DirectionsBus,
+                            contentDescription = null,
+                            tint = if (isLightAccent) NightBusOnWhite else Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = info.vehicle.lineLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (isLightAccent) NightBusOnWhite else Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (info.headsign.isNotBlank()) {
+                            DirectionArrowIcon(
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                size = 16.dp
+                            )
+                            Text(
+                                text = info.headsign,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        } else {
+                            Text(
+                                text = "${if (info.vehicle.isTram) s.modeTram else s.modeBus} ${info.vehicle.lineLabel}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                        }
+                        if (info.vehicle.vehicleNumber != null) {
+                            VehicleFleetNumberPill(vehicleNumber = info.vehicle.vehicleNumber)
+                        }
+                    }
+
+                    val stopLine = when {
+                        !info.currentStopName.isNullOrBlank() && !info.nextStopName.isNullOrBlank() ->
+                            "${s.liveMapCurrentStop(info.currentStopName)} → ${info.nextStopName}"
+                        !info.currentStopName.isNullOrBlank() ->
+                            s.liveMapCurrentStop(info.currentStopName)
+                        !info.nextStopName.isNullOrBlank() ->
+                            s.liveMapCurrentStop(info.nextStopName)
+                        else -> null
+                    }
+                    if (stopLine != null) {
+                        Text(
+                            text = stopLine,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = scheduleStatusText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusColor,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = "• $updatedAgoText",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = s.close,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(30.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = s.close,
-                    modifier = Modifier.size(18.dp)
+            if (VehicleEquipmentMask.isKnown(info.vehicle.equipmentMask)) {
+                VehicleEquipmentChipsRow(
+                    equipmentMask = info.vehicle.equipmentMask,
+                    isTram = info.vehicle.isTram,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }

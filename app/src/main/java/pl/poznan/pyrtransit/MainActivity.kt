@@ -86,6 +86,7 @@ import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.notifications.TripNotificationManager
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.data.realtime.VehicleDictionaryRepository
 import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
 import pl.poznan.pyrtransit.domain.model.AppSettings
@@ -124,6 +125,7 @@ class MainActivity : ComponentActivity() {
     private val prebuiltDbDownloader: PrebuiltDbDownloader by inject()
     private val gtfsImporter: GtfsImporter by inject()
     private val salesPointsRepository: SalesPointsRepository by inject()
+    private val vehicleDictionaryRepository: VehicleDictionaryRepository by inject()
 
     @Volatile
     private var realtimeIntervalMs: Long = AppConfig.GTFS_RT_POLL_INTERVAL_MS
@@ -194,6 +196,9 @@ class MainActivity : ComponentActivity() {
             }
             if (salesPointsRepository.isCacheStale() && GtfsSyncWorker.hasInternetConnection(applicationContext)) {
                 runCatching { salesPointsRepository.syncIfStale(force = false) }
+            }
+            if (vehicleDictionaryRepository.isCacheStale() && GtfsSyncWorker.hasInternetConnection(applicationContext)) {
+                runCatching { vehicleDictionaryRepository.syncIfStale(force = false) }
             }
         }
 

@@ -35,6 +35,13 @@ object AppConfig {
     const val ZTM_GTFS_RT_ALERTS_URL =
         "https://www.ztm.poznan.pl/pl/dla-deweloperow/getGtfsRtFile?file=feeds.pb"
 
+    /** Словарь транспортных средств ZTM Poznań (оснащение бортов по номеру 0–9999) */
+    const val ZTM_VEHICLE_DICTIONARY_URL =
+        "https://www.ztm.poznan.pl/pl/dla-deweloperow/getGtfsRtFile?file=vehicle_dictionary.csv"
+
+    /** Локальный офлайн-кэш словаря транспортных средств ZTM в `context.filesDir` */
+    const val LOCAL_VEHICLE_DICTIONARY_FILENAME = "ztm_vehicle_dictionary.csv"
+
     /** Лента объявлений Komunikaty ZTM Poznań (лёгкий фоллбек с ETag и лимитом трафика) */
     const val ZTM_KOMUNIKATY_RSS_URL = "https://www.ztm.poznan.pl/pl/komunikaty/rss"
     const val ZTM_KOMUNIKATY_HTML_URL = "https://www.ztm.poznan.pl/pl/komunikaty/"
