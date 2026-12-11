@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 7`, `versionName = "1.0.6.111226"`)
+- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 8`, `versionName = "1.0.7.111226"`)
 - **Changelog:** история изменений по версиям и датам ведётся в [changelog.md](changelog.md) — при каждом значимом изменении или обновлении версии ИИ обязан добавлять туда запись и обновлять `versionCode`/`versionName`.
 - **SDK:** `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`
 - **Сборка и среда (ВАЖНО):**
@@ -61,6 +61,7 @@
 - **GTFS-RT и объявления (`data/realtime/`):**
   - `RealtimeRepository.kt` + `GtfsRtClient.kt` + `DepartureStatusResolver.kt` + `RealTimeTransferValidator.kt`: настраиваемый интервал (`15/20/30/60 с` или выкл `0`), привязка к `Lifecycle.State.STARTED`, `ETag`/`Last-Modified` (`304 Not Modified`), `Accept-Encoding: gzip`, биндинг задержек к `RaptorBinaryStore.liveDelaysSec` по FNV-1a хэшу, Spatial/Sequence Lock и живая валидация пересадок.
   - `ZtmAlertsRepository.kt`: `GTFS-RT ServiceAlerts` (`feeds.pb`) -> RSS/HTML лента *Komunikaty ZTM Poznań* (лимит 256 КБ, кэш 15 мин, локальный JSON-кэш `ztm_alerts_cache.json`).
+  - `SalesPointsRepository.kt` + `SalesPointFinder.kt`: офлайн-база активных билетоматов и пунктов продаж ZTM Poznań (`ztm_sales_points.json`, атомарная подмена, синхронизация раз в 7 дней, парсер часов работы, приоритетный поиск `Biletomat 24h -> POK/BOK -> PS`, контекстная строка в «Bejmy • Rekomendacja biletu» и MapLibre-слой `sales-points-layer` с `minZoom = 15.5f`).
 - **Уведомления и сопровождение (`data/notifications/`):**
   - `OffDojadeNotifications.kt`, `TripNotificationManager.kt` + `TripTrackingService.kt` (Foreground-сервис `location|dataSync`, каналы `IMPORTANCE_LOW` + `IMPORTANCE_HIGH` Heads-Up с двойной вибрацией, совместимость со смарт-часами `CATEGORY_NAVIGATION` / `VISIBILITY_PUBLIC`, адаптивный GPS и иконка `ic_stat_pyrtransit.xml`).
 

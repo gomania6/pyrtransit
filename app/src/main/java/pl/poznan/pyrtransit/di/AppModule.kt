@@ -21,6 +21,7 @@ import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.GtfsRtClient
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
+import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.domain.navigation.LiveRerouteEngine
 import pl.poznan.pyrtransit.domain.navigation.TripNavigationStateMachine
 import pl.poznan.pyrtransit.domain.routing.RaptorEngine
@@ -68,6 +69,7 @@ val appModule = module {
     single { GtfsRtClient(get()) }
     single { RealtimeRepository(get<GtfsRtClient>()) }
     single { ZtmAlertsRepository(androidContext(), get(), get()) }
+    single { SalesPointsRepository(androidContext(), get()) }
     single { UserNavigationDatabase.create(androidContext()) }
     single { WalkShortcutRepository(get<UserNavigationDatabase>().walkShortcutDao()) }
     single { RaptorEngine(get(), get()) }
@@ -84,10 +86,10 @@ val appModule = module {
     viewModel { OnboardingViewModel(get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { HomeViewModel(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
     viewModel { RouteResultsViewModel(get(), get(), get(), get(), get(), get(), get()) }
-    viewModel { RouteDetailsViewModel(get(), get(), get(), get(), get()) }
+    viewModel { RouteDetailsViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { LiveNavigationViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { SettingsViewModel(get(), get(), get()) }
     viewModel { FavoriteTransfersViewModel(get(), get(), get(), get(), get()) }
     viewModel { TimetablesViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { LiveMapViewModel(get(), get(), get(), get()) }
+    viewModel { LiveMapViewModel(get(), get(), get(), get(), get()) }
 }

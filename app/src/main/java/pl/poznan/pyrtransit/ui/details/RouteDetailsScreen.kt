@@ -150,6 +150,7 @@ import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
+import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
@@ -158,6 +159,7 @@ import pl.poznan.pyrtransit.domain.navigation.VirtualRiderTracker
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.RouteLineOffsetCalculator
 import pl.poznan.pyrtransit.domain.routing.TransitLegInsight
+import pl.poznan.pyrtransit.domain.sales.JourneySalesPointHint
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
@@ -169,6 +171,8 @@ import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
+import pl.poznan.pyrtransit.ui.components.SalesPointBottomCard
+import pl.poznan.pyrtransit.ui.components.SalesPointsMapLayerHelper
 import pl.poznan.pyrtransit.ui.components.TicketRecommendationCard
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.components.drawTransitVectorIconOnCanvas
@@ -660,8 +664,24 @@ fun RouteDetailsScreen(
                 )
             }
 
+            fun focusSalesPointOnMap(hint: JourneySalesPointHint) {
+                selectedVehicle = null
+                selectedStop = null
+                viewModel.focusSalesPointFromHint(hint)
+                isPanelExpanded = false
+                isMapFocusedOnPart = true
+                cameraCommandNonce += 1L
+                cameraCommand = MapCameraCommand.FocusTransfer(
+                    lat = hint.point.lat,
+                    lon = hint.point.lon,
+                    zoom = 17.2,
+                    nonce = cameraCommandNonce
+                )
+            }
+
             fun fitEntireRouteOnMap() {
                 isMapFocusedOnPart = false
+                viewModel.clearSelectedSalesPoint()
                 cameraCommandNonce += 1L
                 cameraCommand = MapCameraCommand.FitAll(nonce = cameraCommandNonce)
             }
@@ -675,6 +695,9 @@ fun RouteDetailsScreen(
                 polylines = state.polylines,
                 outsidePolylines = state.outsidePolylines,
                 walkPolylines = state.walkPolylines,
+                salesPoints = state.salesPoints,
+                selectedSalesPointId = state.selectedSalesPoint?.id,
+                salesPointWalkPolyline = state.salesPointWalkPolyline,
                 liveVehicles = liveVehicles,
                 fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
                 getTripDelaySec = { tripId, stopId -> viewModel.getTripDelaySeconds(tripId, stopId) },
@@ -682,11 +705,26 @@ fun RouteDetailsScreen(
                 onUserCameraGesture = { isMapFocusedOnPart = true },
                 onVehicleClicked = { popup ->
                     selectedVehicle = popup
-                    if (popup != null) selectedStop = null
+                    if (popup != null) {
+                        selectedStop = null
+                        viewModel.clearSelectedSalesPoint()
+                    }
                 },
                 onStopClicked = { stopPopup ->
                     selectedStop = stopPopup
-                    if (stopPopup != null) selectedVehicle = null
+                    if (stopPopup != null) {
+                        selectedVehicle = null
+                        viewModel.clearSelectedSalesPoint()
+                    }
+                },
+                onSalesPointClicked = { pointId ->
+                    if (pointId != null) {
+                        selectedVehicle = null
+                        selectedStop = null
+                        viewModel.selectSalesPointById(pointId)
+                    } else {
+                        viewModel.clearSelectedSalesPoint()
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -796,6 +834,25 @@ fun RouteDetailsScreen(
                         )
                     }
                 }
+
+                // Компактная карточка билетомата / пункта продаж при нажатии на маркер или строку в тарифе
+                AnimatedVisibility(
+                    visible = state.selectedSalesPoint != null && selectedVehicle == null && selectedStop == null,
+                    enter = slideInVertically(tween(220, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(200)),
+                    exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(160)),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier)
+                        .padding(start = 12.dp, bottom = 14.dp, end = 100.dp)
+                ) {
+                    val salesPoint = state.selectedSalesPoint
+                    if (salesPoint != null) {
+                        SalesPointBottomCard(
+                            point = salesPoint,
+                            onDismiss = { viewModel.clearSelectedSalesPoint() }
+                        )
+                    }
+                }
             }
 
             // 2. Выдвижная правая панель таймлайна (без перелома текста при открытии/закрытии)
@@ -846,6 +903,8 @@ fun RouteDetailsScreen(
                                 journey = journey,
                                 items = timelineItems,
                                 legInsights = state.legInsights,
+                                nearbySalesPoint = state.nearbySalesPoint,
+                                onNearbySalesPointClick = ::focusSalesPointOnMap,
                                 onFocusTransfer = ::focusTransferOnMap,
                                 onFocusTransitLeg = ::focusTransitLegOnMap
                             )
@@ -1340,6 +1399,8 @@ private fun ExpandedTimelinePanel(
     journey: TransitJourney,
     items: List<TimelineDisplayItem>,
     legInsights: Map<String, TransitLegInsight>,
+    nearbySalesPoint: JourneySalesPointHint?,
+    onNearbySalesPointClick: (JourneySalesPointHint) -> Unit,
     onFocusTransfer: (Double, Double) -> Unit,
     onFocusTransitLeg: (Int) -> Unit
 ) {
@@ -1397,7 +1458,11 @@ private fun ExpandedTimelinePanel(
         if (!journey.ticketRecommendation.hasNonZtmPksLeg) {
             item(key = "ticket_card") {
                 Spacer(Modifier.height(14.dp))
-                TicketRecommendationCard(ticket = journey.ticketRecommendation)
+                TicketRecommendationCard(
+                    ticket = journey.ticketRecommendation,
+                    nearbySalesPoint = nearbySalesPoint,
+                    onNearbySalesPointClick = onNearbySalesPointClick
+                )
             }
         }
 
@@ -2687,6 +2752,9 @@ private fun OfflineRouteMapView(
     polylines: List<RouteShapePolyline>,
     outsidePolylines: List<RouteShapePolyline>,
     walkPolylines: List<List<Pair<Double, Double>>>,
+    salesPoints: List<SalesPoint>,
+    selectedSalesPointId: Int?,
+    salesPointWalkPolyline: List<Pair<Double, Double>>,
     liveVehicles: List<LiveVehicle>,
     fallbackFeedUpdatedMs: Long,
     getTripDelaySec: (String?, String?) -> Int?,
@@ -2694,12 +2762,14 @@ private fun OfflineRouteMapView(
     onUserCameraGesture: () -> Unit,
     onVehicleClicked: (SelectedVehiclePopup?) -> Unit,
     onStopClicked: (SelectedStopPopup?) -> Unit,
+    onSalesPointClicked: (Int?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnVehicleClicked by rememberUpdatedState(onVehicleClicked)
     val latestOnStopClicked by rememberUpdatedState(onStopClicked)
+    val latestOnSalesPointClicked by rememberUpdatedState(onSalesPointClicked)
     val latestOnUserCameraGesture by rememberUpdatedState(onUserCameraGesture)
     val latestIsCovered by rememberUpdatedState(isCoveredByPanel)
     val maxMapFps = LocalMapMaxFps.current
@@ -2758,6 +2828,7 @@ private fun OfflineRouteMapView(
     var clickListenerAttached by remember { mutableStateOf(false) }
     var mapInstance by remember { mutableStateOf<org.maplibre.android.maps.MapLibreMap?>(null) }
     var lastHandledCommandNonce by remember { mutableLongStateOf(-1L) }
+    val salesPointsCache = remember(mapView) { SalesPointsMapLayerHelper.OverlayCache() }
 
     val relevantTripIds = remember(journey) {
         journey.transitLegs.map { it.tripId }.toSet()
@@ -2826,6 +2897,9 @@ private fun OfflineRouteMapView(
     val latestPolylines by rememberUpdatedState(polylines)
     val latestOutsidePolylines by rememberUpdatedState(outsidePolylines)
     val latestWalkPolylines by rememberUpdatedState(walkPolylines)
+    val latestSalesPoints by rememberUpdatedState(salesPoints)
+    val latestSelectedSalesPointId by rememberUpdatedState(selectedSalesPointId)
+    val latestSalesPointWalkPolyline by rememberUpdatedState(salesPointWalkPolyline)
     val latestLiveVehicles by rememberUpdatedState(liveVehicles)
     val latestRelevantTripIds by rememberUpdatedState(relevantTripIds)
     val latestFallbackFeedUpdatedMs by rememberUpdatedState(fallbackFeedUpdatedMs)
@@ -2879,7 +2953,19 @@ private fun OfflineRouteMapView(
                             )
                             return@addOnMapClickListener true
                         }
+                        val salesHit = SalesPointsMapLayerHelper.pickNearestSalesPointHit(map, screenPt, hitBox)
                         val stopHit = map.queryRenderedFeatures(hitBox, LAYER_ROUTE_ENDPOINTS, LAYER_ROUTE_STOPS).firstOrNull()
+                        val stopDistSq = (stopHit?.geometry() as? Point)?.let { pt ->
+                            val sp = map.projection.toScreenLocation(LatLng(pt.latitude(), pt.longitude()))
+                            val dx = sp.x - screenPt.x
+                            val dy = sp.y - screenPt.y
+                            dx * dx + dy * dy
+                        } ?: Float.MAX_VALUE
+
+                        if (salesHit != null && (stopHit == null || salesHit.second <= stopDistSq)) {
+                            latestOnSalesPointClicked(salesHit.first)
+                            return@addOnMapClickListener true
+                        }
                         if (stopHit != null) {
                             val stopName = stopHit.getStringProperty("name") ?: ""
                             if (stopName.isNotBlank()) {
@@ -2898,6 +2984,7 @@ private fun OfflineRouteMapView(
                         }
                         latestOnVehicleClicked(null)
                         latestOnStopClicked(null)
+                        latestOnSalesPointClicked(null)
                         false
                     }
                 }
@@ -2905,6 +2992,7 @@ private fun OfflineRouteMapView(
                 val currentStyle = map.style
                 if (appliedStyleJson != styleKey) {
                     appliedStyleJson = styleKey
+                    salesPointsCache.reset()
                     map.setStyle(Style.Builder().fromJson(styleJson)) { loadedStyle ->
                         if (latestShowLandmarks) {
                             OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, latestIsDarkTheme, density.density)
@@ -2916,6 +3004,10 @@ private fun OfflineRouteMapView(
                             polylines = latestPolylines,
                             outsidePolylines = latestOutsidePolylines,
                             walkPolylines = latestWalkPolylines,
+                            salesPoints = latestSalesPoints,
+                            selectedSalesPointId = latestSelectedSalesPointId,
+                            salesPointWalkPolyline = latestSalesPointWalkPolyline,
+                            salesPointsCache = salesPointsCache,
                             liveVehicles = latestLiveVehicles,
                             relevantTripIds = latestRelevantTripIds,
                             fallbackFeedUpdatedMs = latestFallbackFeedUpdatedMs,
@@ -2939,6 +3031,10 @@ private fun OfflineRouteMapView(
                         polylines = polylines,
                         outsidePolylines = outsidePolylines,
                         walkPolylines = walkPolylines,
+                        salesPoints = salesPoints,
+                        selectedSalesPointId = selectedSalesPointId,
+                        salesPointWalkPolyline = salesPointWalkPolyline,
+                        salesPointsCache = salesPointsCache,
                         liveVehicles = liveVehicles,
                         relevantTripIds = relevantTripIds,
                         fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
@@ -2958,6 +3054,10 @@ private fun renderRouteOverlay(
     polylines: List<RouteShapePolyline>,
     outsidePolylines: List<RouteShapePolyline>,
     walkPolylines: List<List<Pair<Double, Double>>>,
+    salesPoints: List<SalesPoint>,
+    selectedSalesPointId: Int?,
+    salesPointWalkPolyline: List<Pair<Double, Double>>,
+    salesPointsCache: SalesPointsMapLayerHelper.OverlayCache,
     liveVehicles: List<LiveVehicle>,
     relevantTripIds: Set<String>,
     fallbackFeedUpdatedMs: Long,
@@ -3052,6 +3152,34 @@ private fun renderRouteOverlay(
                 PropertyFactory.lineColor(walkLineHex),
                 PropertyFactory.lineWidth(4.0f),
                 PropertyFactory.lineDasharray(arrayOf(1.5f, 2.0f)),
+                PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+                PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+            )
+        )
+    }
+
+    // 3b. Короткий пешеходный пунктир от остановки до выбранного билетомата / пункта продаж
+    val spWalkFeatures = if (salesPointWalkPolyline.size >= 2) {
+        val pts = salesPointWalkPolyline.map { (lat, lon) -> Point.fromLngLat(lon, lat) }
+        listOf(Feature.fromGeometry(LineString.fromLngLats(pts)))
+    } else {
+        emptyList()
+    }
+    val spWalkCollection = FeatureCollection.fromFeatures(spWalkFeatures)
+    val spWalkHex = if (isDarkTheme) "#34D399" else "#15803D"
+    val existingSpWalkSource = style.getSourceAs<GeoJsonSource>(SOURCE_SALES_POINT_WALK)
+    if (existingSpWalkSource != null) {
+        existingSpWalkSource.setGeoJson(spWalkCollection)
+        (style.getLayer(LAYER_SALES_POINT_WALK) as? LineLayer)?.setProperties(
+            PropertyFactory.lineColor(spWalkHex)
+        )
+    } else {
+        style.addSource(GeoJsonSource(SOURCE_SALES_POINT_WALK, spWalkCollection))
+        style.addLayer(
+            LineLayer(LAYER_SALES_POINT_WALK, SOURCE_SALES_POINT_WALK).withProperties(
+                PropertyFactory.lineColor(spWalkHex),
+                PropertyFactory.lineWidth(3.8f),
+                PropertyFactory.lineDasharray(arrayOf(1.2f, 1.8f)),
                 PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
                 PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
             )
@@ -3218,6 +3346,17 @@ private fun renderRouteOverlay(
             )
         )
     }
+
+    // 6. Слой билетоматов и пунктов продаж ZTM (появляется только при сильном приближении minZoom = 15.5f)
+    SalesPointsMapLayerHelper.renderSalesPointsLayer(
+        style = style,
+        points = salesPoints,
+        isDarkTheme = isDarkTheme,
+        density = density,
+        selectedPointId = selectedSalesPointId,
+        cache = salesPointsCache,
+        belowLayerId = LAYER_LIVE_VEHICLES
+    )
 }
 
 /**
@@ -3355,6 +3494,8 @@ private const val SOURCE_ROUTE_LINES = "offdojade-route-lines-source"
 private const val LAYER_ROUTE_LINES = "offdojade-route-lines-layer"
 private const val SOURCE_WALK_LINES = "offdojade-walk-lines-source"
 private const val LAYER_WALK_LINES = "offdojade-walk-lines-layer"
+private const val SOURCE_SALES_POINT_WALK = "offdojade-sales-point-walk-source"
+private const val LAYER_SALES_POINT_WALK = "offdojade-sales-point-walk-layer"
 private const val SOURCE_ROUTE_STOPS = "offdojade-route-stops-source"
 private const val LAYER_ROUTE_STOPS = "offdojade-route-stops-layer"
 private const val SOURCE_ROUTE_ENDPOINTS = "offdojade-route-endpoints-source"

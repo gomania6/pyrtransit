@@ -27,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.DirectionsWalk
@@ -71,9 +72,11 @@ import pl.poznan.pyrtransit.domain.model.CatchabilityStatus
 import pl.poznan.pyrtransit.domain.model.CheapestTicketChoice
 import pl.poznan.pyrtransit.domain.model.TicketRecommendation
 import pl.poznan.pyrtransit.domain.model.TransportMode
+import pl.poznan.pyrtransit.domain.sales.JourneySalesPointHint
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.ui.localization.AppStrings
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.salesPointCompactTicketLine
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
@@ -478,6 +481,8 @@ fun CatchabilityBadge(
 @Composable
 fun TicketRecommendationCard(
     ticket: TicketRecommendation,
+    nearbySalesPoint: JourneySalesPointHint? = null,
+    onNearbySalesPointClick: ((JourneySalesPointHint) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
@@ -710,6 +715,53 @@ fun TicketRecommendationCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
+                    }
+                }
+            }
+
+            if (nearbySalesPoint != null) {
+                val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val ticketAccent = if (isDarkCard) LiveGreen else MaterialTheme.colorScheme.primary
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = ticketAccent.copy(alpha = if (isDarkCard) 0.14f else 0.10f),
+                    border = BorderStroke(0.75.dp, ticketAccent.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = onNearbySalesPointClick != null) {
+                            onNearbySalesPointClick?.invoke(nearbySalesPoint)
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ConfirmationNumber,
+                            contentDescription = null,
+                            tint = ticketAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = s.salesPointCompactTicketLine(nearbySalesPoint),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onNearbySalesPointClick != null) {
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = ticketAccent,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
                     }
                 }
             }

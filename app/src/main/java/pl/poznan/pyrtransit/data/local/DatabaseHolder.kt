@@ -162,6 +162,7 @@ class DatabaseHolder(private val context: Context) {
                         name == AppConfig.LOCAL_UI_META_FILENAME ||
                         name == AppConfig.LOCAL_UI_META_PREV_FILENAME ||
                         name == AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME ||
+                        name == AppConfig.LOCAL_SALES_POINTS_FILENAME ||
                         name.startsWith(AppConfig.LOCAL_ADDRESSES_DB_FILENAME) ||
                         name.endsWith(".pmtiles", ignoreCase = true)
                     if (isPreserved) return@forEach

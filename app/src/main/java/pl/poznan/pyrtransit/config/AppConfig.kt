@@ -39,6 +39,17 @@ object AppConfig {
     const val ZTM_KOMUNIKATY_RSS_URL = "https://www.ztm.poznan.pl/pl/komunikaty/rss"
     const val ZTM_KOMUNIKATY_HTML_URL = "https://www.ztm.poznan.pl/pl/komunikaty/"
 
+    /** Официальный REST API сети продаж билетов и билетоматов ZTM Poznań */
+    const val ZTM_SALES_NETWORK_API_URL =
+        "https://www.ztm.poznan.pl/wp-json/ztm-api/v1/getSalesNetwork"
+
+    /** Официальная страница сети продаж ZTM (резервный источник `pointsData` при 404 на WP REST route) */
+    const val ZTM_SALES_NETWORK_PAGE_FALLBACK_URL =
+        "https://www.ztm.poznan.pl/wszystko-o-biletach/sprzedaz-biletow/"
+
+    /** Локальный офлайн-кэш активных билетоматов и пунктов продаж ZTM в `context.filesDir` */
+    const val LOCAL_SALES_POINTS_FILENAME = "ztm_sales_points.json"
+
     // -------------------------------------------------------------------------
     // 3. Офлайн-векторная карта (GitHub Releases — PMTiles)
     // -------------------------------------------------------------------------

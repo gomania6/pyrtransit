@@ -94,6 +94,7 @@ import org.maplibre.geojson.Point
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.UserLocation
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
+import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.routing.MapStopCluster
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
@@ -102,6 +103,8 @@ import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
 import pl.poznan.pyrtransit.ui.components.RealtimeStatusBadge
+import pl.poznan.pyrtransit.ui.components.SalesPointBottomCard
+import pl.poznan.pyrtransit.ui.components.SalesPointsMapLayerHelper
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.liveMapTapStopOrVehicleHint
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
@@ -139,10 +142,13 @@ fun LiveMapScreen(
             selectedVehicle = state.selectedVehicle,
             stopClusters = state.visibleStopClusters,
             selectedStopClusterId = state.selectedStopClusterId,
+            salesPoints = state.salesPoints,
+            selectedSalesPointId = state.selectedSalesPoint?.id,
             userLocation = state.userLocation,
             onMapReady = { map -> mapRef = map },
             onVehicleTapped = { vehicleId -> viewModel.selectVehicleById(vehicleId) },
             onStopTapped = { stopOrClusterId -> viewModel.selectStopById(stopOrClusterId) },
+            onSalesPointTapped = { pointId -> viewModel.selectSalesPointById(pointId) },
             onEmptyMapTapped = { viewModel.clearSelection() },
             modifier = Modifier.fillMaxSize()
         )
@@ -373,7 +379,27 @@ fun LiveMapScreen(
             }
         }
 
-        if (selected == null && state.selectedStopBoard == null) {
+        // 4b. Нижняя карточка выбранного билетомата / пункта продаж ZTM
+        val selectedSalesPoint = state.selectedSalesPoint
+        AnimatedVisibility(
+            visible = selectedSalesPoint != null && selected == null && state.selectedStopBoard == null,
+            enter = slideInVertically(tween(240, easing = FastOutSlowInEasing)) { it / 2 } + fadeIn(tween(200)),
+            exit = slideOutVertically(tween(180, easing = FastOutSlowInEasing)) { it / 2 } + fadeOut(tween(160)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier)
+                .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp + floatingBottom)
+        ) {
+            if (selectedSalesPoint != null) {
+                SalesPointBottomCard(
+                    point = selectedSalesPoint,
+                    onDismiss = { viewModel.clearSelection() }
+                )
+            }
+        }
+
+        if (selected == null && state.selectedStopBoard == null && selectedSalesPoint == null) {
             GlassSurface(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -594,10 +620,13 @@ private fun LiveVehiclesMapView(
     selectedVehicle: SelectedMapVehicleInfo?,
     stopClusters: List<MapStopCluster>,
     selectedStopClusterId: String?,
+    salesPoints: List<SalesPoint>,
+    selectedSalesPointId: Int?,
     userLocation: UserLocation?,
     onMapReady: (MapLibreMap) -> Unit,
     onVehicleTapped: (String) -> Unit,
     onStopTapped: (String) -> Unit,
+    onSalesPointTapped: (Int) -> Unit,
     onEmptyMapTapped: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -605,6 +634,7 @@ private fun LiveVehiclesMapView(
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestOnVehicleTapped by rememberUpdatedState(onVehicleTapped)
     val latestOnStopTapped by rememberUpdatedState(onStopTapped)
+    val latestOnSalesPointTapped by rememberUpdatedState(onSalesPointTapped)
     val latestOnEmptyTapped by rememberUpdatedState(onEmptyMapTapped)
     val latestOnMapReady by rememberUpdatedState(onMapReady)
 
@@ -687,11 +717,14 @@ private fun LiveVehiclesMapView(
     var initializedCamera by remember(mapView) { mutableStateOf(false) }
     var clickListenerAttached by remember(mapView) { mutableStateOf(false) }
     val stopsRenderCache = remember(mapView) { StopsOverlayCache() }
+    val salesPointsCache = remember(mapView) { SalesPointsMapLayerHelper.OverlayCache() }
 
     val latestVehicles by rememberUpdatedState(vehicles)
     val latestSelectedVehicle by rememberUpdatedState(selectedVehicle)
     val latestStopClusters by rememberUpdatedState(stopClusters)
     val latestSelectedStopClusterId by rememberUpdatedState(selectedStopClusterId)
+    val latestSalesPoints by rememberUpdatedState(salesPoints)
+    val latestSelectedSalesPointId by rememberUpdatedState(selectedSalesPointId)
     val latestUserLocation by rememberUpdatedState(userLocation)
     val latestShowLandmarks by rememberUpdatedState(showLandmarks)
     val latestIsDarkTheme by rememberUpdatedState(isDarkTheme)
@@ -735,17 +768,24 @@ private fun LiveVehiclesMapView(
                             latestOnVehicleTapped(vehicleId)
                             return@addOnMapClickListener true
                         }
+                        val salesHit = SalesPointsMapLayerHelper.pickNearestSalesPointHit(map, screenPt, hitBox)
                         val stopHits = map.queryRenderedFeatures(
                             hitBox,
                             LAYER_SELECTED_STOPS,
                             LAYER_ALL_STOPS
                         )
-                        if (stopHits.isNotEmpty()) {
-                            val nearestStopId = pickNearestStopId(map, screenPt, stopHits)
-                            if (!nearestStopId.isNullOrBlank()) {
-                                latestOnStopTapped(nearestStopId)
-                                return@addOnMapClickListener true
-                            }
+                        val stopHit = if (stopHits.isNotEmpty()) {
+                            pickNearestStopIdWithDist(map, screenPt, stopHits)
+                        } else {
+                            null
+                        }
+                        if (salesHit != null && (stopHit == null || salesHit.second <= stopHit.second)) {
+                            latestOnSalesPointTapped(salesHit.first)
+                            return@addOnMapClickListener true
+                        }
+                        if (stopHit != null) {
+                            latestOnStopTapped(stopHit.first)
+                            return@addOnMapClickListener true
                         }
                         latestOnEmptyTapped()
                         false
@@ -756,6 +796,7 @@ private fun LiveVehiclesMapView(
                 if (appliedStyleJson != styleKey) {
                     appliedStyleJson = styleKey
                     stopsRenderCache.reset()
+                    salesPointsCache.reset()
                     map.setStyle(Style.Builder().fromJson(styleJson)) { loadedStyle ->
                         if (lifecycleState.destroyed) return@setStyle
                         if (latestShowLandmarks) {
@@ -770,6 +811,9 @@ private fun LiveVehiclesMapView(
                             stopClusters = latestStopClusters,
                             selectedStopClusterId = latestSelectedStopClusterId,
                             stopsCache = stopsRenderCache,
+                            salesPoints = latestSalesPoints,
+                            selectedSalesPointId = latestSelectedSalesPointId,
+                            salesPointsCache = salesPointsCache,
                             userLocation = latestUserLocation,
                             density = density.density
                         )
@@ -784,6 +828,9 @@ private fun LiveVehiclesMapView(
                         stopClusters = stopClusters,
                         selectedStopClusterId = selectedStopClusterId,
                         stopsCache = stopsRenderCache,
+                        salesPoints = salesPoints,
+                        selectedSalesPointId = selectedSalesPointId,
+                        salesPointsCache = salesPointsCache,
                         userLocation = userLocation,
                         density = density.density
                     )
@@ -803,11 +850,11 @@ private class StopsOverlayCache {
     }
 }
 
-private fun pickNearestStopId(
+private fun pickNearestStopIdWithDist(
     map: MapLibreMap,
     tapScreenPt: android.graphics.PointF,
     features: List<Feature>
-): String? {
+): Pair<String, Float>? {
     var bestId: String? = null
     var bestDistSq = Float.MAX_VALUE
     for (f in features) {
@@ -824,9 +871,10 @@ private fun pickNearestStopId(
             }
         } else if (bestId == null) {
             bestId = id
+            bestDistSq = 0f
         }
     }
-    return bestId
+    return bestId?.let { it to bestDistSq }
 }
 
 private fun renderLiveMapOverlay(
@@ -838,6 +886,9 @@ private fun renderLiveMapOverlay(
     stopClusters: List<MapStopCluster>,
     selectedStopClusterId: String?,
     stopsCache: StopsOverlayCache,
+    salesPoints: List<SalesPoint>,
+    selectedSalesPointId: Int?,
+    salesPointsCache: SalesPointsMapLayerHelper.OverlayCache,
     userLocation: UserLocation?,
     density: Float
 ) {
@@ -1085,6 +1136,17 @@ private fun renderLiveMapOverlay(
             )
         )
     }
+
+    // 5. Слой билетоматов и пунктов продаж ZTM (minZoom = 15.5f, только при сильном приближении)
+    SalesPointsMapLayerHelper.renderSalesPointsLayer(
+        style = style,
+        points = salesPoints,
+        isDarkTheme = isDarkTheme,
+        density = density,
+        selectedPointId = selectedSalesPointId,
+        cache = salesPointsCache,
+        belowLayerId = LAYER_ALL_VEHICLES
+    )
 }
 
 private fun createCompactVehicleBitmap(

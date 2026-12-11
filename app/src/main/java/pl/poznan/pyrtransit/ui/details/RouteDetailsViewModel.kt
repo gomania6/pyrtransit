@@ -3,6 +3,8 @@ package pl.poznan.pyrtransit.ui.details
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -15,6 +17,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
@@ -22,13 +25,17 @@ import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
+import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
+import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.ShapeSlicer
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.routing.TransitLegInsight
+import pl.poznan.pyrtransit.domain.sales.JourneySalesPointHint
+import pl.poznan.pyrtransit.domain.sales.SalesPointFinder
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 import java.io.File
@@ -94,7 +101,15 @@ data class RouteDetailsUiState(
     val walkPolylines: List<List<Pair<Double, Double>>> = emptyList(),
     /** Альтернативные линии и примерный интервал для каждого транзитного сегмента (ключ = tripId) */
     val legInsights: Map<String, TransitLegInsight> = emptyMap(),
-    val localMapFile: File? = null
+    val localMapFile: File? = null,
+    /** Активные билетоматы и пункты продаж ZTM для слоя `sales-points-layer` */
+    val salesPoints: List<SalesPoint> = emptyList(),
+    /** Ближайший активный билетомат/пункт продаж у посадки (<=300 м) или пересадки (<=200 м) */
+    val nearbySalesPoint: JourneySalesPointHint? = null,
+    /** Выбранный на карте или из карточки тарифа билетомат/пункт продаж */
+    val selectedSalesPoint: SalesPoint? = null,
+    /** Короткий пешеходный пунктир от остановки до выбранного билетомата */
+    val salesPointWalkPolyline: List<Pair<Double, Double>> = emptyList()
 )
 
 class RouteDetailsViewModel(
@@ -102,8 +117,11 @@ class RouteDetailsViewModel(
     private val realtimeRepository: RealtimeRepository,
     private val mapDownloader: MapDownloader,
     private val pedestrianRouter: PedestrianRouter,
-    private val preferencesRepository: PreferencesRepository
+    private val preferencesRepository: PreferencesRepository,
+    private val salesPointsRepository: SalesPointsRepository
 ) : ViewModel() {
+
+    private var salesPointWalkJob: Job? = null
 
     private val _uiState = MutableStateFlow(RouteDetailsUiState())
     val uiState: StateFlow<RouteDetailsUiState> = _uiState.asStateFlow()
@@ -138,6 +156,93 @@ class RouteDetailsViewModel(
         viewModelScope.launch {
             realtimeRepository.lastUpdatedTimestamp.collect {
                 applyLiveDelaysToCurrentJourney()
+            }
+        }
+        viewModelScope.launch {
+            if (salesPointsRepository.salesPoints.value.isEmpty()) {
+                runCatching { salesPointsRepository.syncIfStale(force = false) }
+            }
+        }
+        viewModelScope.launch {
+            salesPointsRepository.salesPoints.collect { points ->
+                val currentJourney = _uiState.value.journey
+                val hint = if (currentJourney != null && points.isNotEmpty()) {
+                    withContext(Dispatchers.Default) {
+                        SalesPointFinder.findBestForJourney(points = points, journey = currentJourney)
+                    }
+                } else {
+                    null
+                }
+                _uiState.update { state ->
+                    state.copy(
+                        salesPoints = points,
+                        nearbySalesPoint = hint
+                    )
+                }
+            }
+        }
+    }
+
+    fun focusSalesPointFromHint(hint: JourneySalesPointHint) {
+        salesPointWalkJob?.cancel()
+        val straightFallback = listOf(hint.stopLat to hint.stopLon, hint.point.lat to hint.point.lon)
+        _uiState.update { state ->
+            state.copy(
+                selectedSalesPoint = hint.point,
+                salesPointWalkPolyline = straightFallback
+            )
+        }
+        salesPointWalkJob = viewModelScope.launch {
+            val walkSpeed = runCatching {
+                preferencesRepository.getAppSettings().tripSettings.walkingPace.speedMps
+            }.getOrDefault(PedestrianRouter.DEFAULT_WALKING_SPEED_MPS)
+            val routed = runCatching {
+                pedestrianRouter.findPath(
+                    fromLat = hint.stopLat,
+                    fromLon = hint.stopLon,
+                    toLat = hint.point.lat,
+                    toLon = hint.point.lon,
+                    walkingSpeedMps = walkSpeed,
+                    allowOnlineFallback = false
+                ).points
+            }.getOrNull()
+            if (!routed.isNullOrEmpty() && routed.size >= 2) {
+                _uiState.update { state ->
+                    if (state.selectedSalesPoint?.id == hint.point.id) {
+                        state.copy(salesPointWalkPolyline = routed)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectSalesPointById(pointId: Int) {
+        val target = _uiState.value.salesPoints.firstOrNull { it.id == pointId } ?: return
+        salesPointWalkJob?.cancel()
+        _uiState.update { state ->
+            state.copy(
+                selectedSalesPoint = target,
+                salesPointWalkPolyline = if (state.selectedSalesPoint?.id == pointId) {
+                    state.salesPointWalkPolyline
+                } else {
+                    emptyList()
+                }
+            )
+        }
+    }
+
+    fun clearSelectedSalesPoint() {
+        salesPointWalkJob?.cancel()
+        _uiState.update { state ->
+            if (state.selectedSalesPoint == null && state.salesPointWalkPolyline.isEmpty()) {
+                state
+            } else {
+                state.copy(
+                    selectedSalesPoint = null,
+                    salesPointWalkPolyline = emptyList()
+                )
             }
         }
     }
@@ -310,6 +415,14 @@ class RouteDetailsViewModel(
                 }
             }
 
+            val currentPoints = salesPointsRepository.salesPoints.value
+            val initialHint = if (journey != null && currentPoints.isNotEmpty()) {
+                withContext(Dispatchers.Default) {
+                    SalesPointFinder.findBestForJourney(points = currentPoints, journey = journey)
+                }
+            } else {
+                null
+            }
             _uiState.update {
                 it.copy(
                     journey = journey,
@@ -317,7 +430,9 @@ class RouteDetailsViewModel(
                     outsidePolylines = outsideLines,
                     walkPolylines = walkLines,
                     legInsights = insights,
-                    localMapFile = mapFile
+                    localMapFile = mapFile,
+                    salesPoints = currentPoints,
+                    nearbySalesPoint = initialHint
                 )
             }
 

@@ -86,6 +86,7 @@ import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.notifications.TripNotificationManager
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.ThemeMode
@@ -122,6 +123,7 @@ class MainActivity : ComponentActivity() {
     private val addressSearchProvider: AddressSearchProvider by inject()
     private val prebuiltDbDownloader: PrebuiltDbDownloader by inject()
     private val gtfsImporter: GtfsImporter by inject()
+    private val salesPointsRepository: SalesPointsRepository by inject()
 
     @Volatile
     private var realtimeIntervalMs: Long = AppConfig.GTFS_RT_POLL_INTERVAL_MS
@@ -176,8 +178,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Фоново проверяем обновления карты (PMTiles + SHA-256), пешеходного графа и FTS5-адресов
-        // с учётом настройки «Автообновление только по Wi-Fi»
+        // Фоново проверяем обновления карты (PMTiles + SHA-256), пешеходного графа, FTS5-адресов
+        // и сети билетоматов ZTM Poznań (раз в 7 дней) с учётом настройки «Автообновление только по Wi-Fi»
         lifecycleScope.launch(Dispatchers.IO) {
             val settings = preferencesRepository.getAppSettings()
             if (settings.autoUpdateSchedule && isAutoUpdateNetworkAllowed(settings.autoUpdateWifiOnly)) {
@@ -189,6 +191,9 @@ class MainActivity : ComponentActivity() {
                         addressSearchProvider.clearCache()
                     }
                 )
+            }
+            if (salesPointsRepository.isCacheStale() && GtfsSyncWorker.hasInternetConnection(applicationContext)) {
+                runCatching { salesPointsRepository.syncIfStale(force = false) }
             }
         }
 

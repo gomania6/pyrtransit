@@ -22,6 +22,7 @@ import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.notifications.OffDojadeNotifications
+import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import java.util.concurrent.TimeUnit
 
@@ -47,6 +48,7 @@ class GtfsSyncWorker(
     private val addressSearchProvider: AddressSearchProvider by inject()
     private val preferencesRepository: PreferencesRepository by inject()
     private val transitGraphRepository: TransitGraphRepository by inject()
+    private val salesPointsRepository: SalesPointsRepository by inject()
 
     override suspend fun doWork(): Result {
         val settings = runCatching { preferencesRepository.getAppSettings() }.getOrNull()
@@ -98,6 +100,11 @@ class GtfsSyncWorker(
                         addressSearchProvider.clearCache()
                     }
                 )
+            }
+
+            // 3. Обновление офлайн-базы билетоматов и пунктов продаж ZTM Poznań (раз в 7 дней)
+            runCatching {
+                salesPointsRepository.syncIfStale(force = false)
             }
 
             if (scheduleOk) Result.success() else Result.retry()

@@ -20,6 +20,8 @@ import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
+import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
+import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.routing.LiveRouteStopPoint
 import pl.poznan.pyrtransit.domain.routing.MapStopCluster
@@ -78,6 +80,8 @@ data class LiveMapUiState(
     val selectedStopBoard: StopVirtualBoard? = null,
     val selectedStopLineFilter: String? = null,
     val isLoadingStopBoard: Boolean = false,
+    val salesPoints: List<SalesPoint> = emptyList(),
+    val selectedSalesPoint: SalesPoint? = null,
     val isRefreshing: Boolean = false
 )
 
@@ -85,7 +89,8 @@ class LiveMapViewModel(
     private val realtimeRepository: RealtimeRepository,
     private val transitGraphRepository: TransitGraphRepository,
     private val mapDownloader: MapDownloader,
-    private val locationProvider: LocationProvider
+    private val locationProvider: LocationProvider,
+    private val salesPointsRepository: SalesPointsRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
@@ -132,6 +137,26 @@ class LiveMapViewModel(
         }
         viewModelScope.launch {
             runCatching { realtimeRepository.refreshOnce() }
+        }
+        viewModelScope.launch {
+            if (salesPointsRepository.salesPoints.value.isEmpty()) {
+                runCatching { salesPointsRepository.syncIfStale(force = false) }
+            }
+        }
+        viewModelScope.launch {
+            salesPointsRepository.salesPoints.collect { points ->
+                _uiState.update { state ->
+                    val currentSelId = state.selectedSalesPoint?.id
+                    state.copy(
+                        salesPoints = points,
+                        selectedSalesPoint = if (currentSelId != null) {
+                            points.firstOrNull { it.id == currentSelId }
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
         }
         viewModelScope.launch {
             combine(
@@ -244,7 +269,8 @@ class LiveMapViewModel(
                 selectedStopClusterId = null,
                 selectedStopBoard = null,
                 selectedStopLineFilter = null,
-                isLoadingStopBoard = false
+                isLoadingStopBoard = false,
+                selectedSalesPoint = null
             )
         }
         selectJob = viewModelScope.launch {
@@ -310,7 +336,8 @@ class LiveMapViewModel(
                 selectedVehicle = null,
                 selectedStopClusterId = resolvedClusterId,
                 selectedStopLineFilter = null,
-                isLoadingStopBoard = true
+                isLoadingStopBoard = true,
+                selectedSalesPoint = null
             )
         }
         stopBoardJob = viewModelScope.launch {
@@ -376,6 +403,22 @@ class LiveMapViewModel(
         _uiState.value.allVehicles.firstOrNull { it.vehicleId == vehicleId }
             ?.let { it.latitude to it.longitude }
 
+    fun selectSalesPointById(pointId: Int) {
+        val target = _uiState.value.salesPoints.firstOrNull { it.id == pointId } ?: return
+        selectJob?.cancel()
+        stopBoardJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedVehicle = null,
+                selectedStopClusterId = null,
+                selectedStopBoard = null,
+                selectedStopLineFilter = null,
+                isLoadingStopBoard = false,
+                selectedSalesPoint = target
+            )
+        }
+    }
+
     fun clearSelection() {
         selectJob?.cancel()
         stopBoardJob?.cancel()
@@ -385,7 +428,8 @@ class LiveMapViewModel(
                 selectedStopClusterId = null,
                 selectedStopBoard = null,
                 selectedStopLineFilter = null,
-                isLoadingStopBoard = false
+                isLoadingStopBoard = false,
+                selectedSalesPoint = null
             )
         }
     }
@@ -397,7 +441,8 @@ class LiveMapViewModel(
                 selectedStopClusterId = null,
                 selectedStopBoard = null,
                 selectedStopLineFilter = null,
-                isLoadingStopBoard = false
+                isLoadingStopBoard = false,
+                selectedSalesPoint = null
             )
         }
     }
