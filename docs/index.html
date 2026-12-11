@@ -3,511 +3,326 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#F5F4EE">
-  <meta name="description" content="PyrTransit — nawigator komunikacji miejskiej Poznania i aglomeracji offline (ZTM Poznań, KW / Polregio). Wyznaczanie tras Range-RAPTOR, mapy wektorowe MapLibre + PMTiles, pojazdy na żywo GTFS-RT, kalkulator PEKA tPortmonetka.">
+  <meta name="theme-color" content="#0B120F">
+  <meta name="description" content="PyrTransit — nawigator komunikacji w Poznaniu (ZTM i PKM). Szuka tras w ułamku sekundy bez internetu, liczy bilety PEKA tPortmonetka i pilnuje przesiadek. Zero reklam.">
   <meta property="og:locale" content="pl_PL">
   <meta property="og:site_name" content="PyrTransit">
-  <meta property="og:title" content="PyrTransit — Nawigator komunikacji miejskiej Poznania offline">
-  <meta property="og:description" content="Wyznaczanie tras Range-RAPTOR bez internetu, mapa offline stref A/B/C/D, pojazdy na żywo GTFS-RT i dokładny kalkulator PEKA tPortmonetka. Zero reklam.">
+  <meta property="og:title" content="PyrTransit — nawigator komunikacji w Poznaniu (ZTM i PKM)">
+  <meta property="og:description" content="Szuka tras w ułamku sekundy bez internetu, liczy bilety PEKA tPortmonetka i pilnuje przesiadek. Zero reklam.">
   <meta property="og:type" content="website">
   <meta property="og:image" content="assets/app-icon.png">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="PyrTransit — Nawigator komunikacji miejskiej Poznania offline">
-  <meta name="twitter:description" content="Wyznaczanie tras Range-RAPTOR bez internetu, mapa offline stref A/B/C/D, pojazdy na żywo GTFS-RT i dokładny kalkulator PEKA tPortmonetka. Zero reklam.">
-  <meta name="twitter:image" content="assets/app-icon.png">
-  <title>PyrTransit — Nawigator komunikacji miejskiej Poznania offline</title>
+  <title>PyrTransit — nawigator komunikacji w Poznaniu (ZTM i PKM)</title>
   <link rel="icon" type="image/png" href="assets/app-icon.png">
   <link rel="apple-touch-icon" href="assets/app-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <!-- Sticky Transit Masthead -->
-  <header class="masthead" id="top">
-    <div class="container masthead-inner">
+  <header class="topbar" id="top">
+    <div class="container topbar-inner">
       <a href="#top" class="brand" aria-label="PyrTransit">
-        <img src="assets/app-icon.png" alt="PyrTransit" class="brand-icon" width="36" height="36">
-        <span class="brand-text">
-          <span class="brand-name">PyrTransit</span>
-          <span class="brand-meta">POZNAŃ · ZTM / PKM</span>
-        </span>
+        <img src="assets/app-icon.png" alt="PyrTransit" class="brand-icon" width="32" height="32">
+        <span class="brand-name">PyrTransit</span>
+        <span class="brand-pill">Bimba &amp; Bus</span>
       </a>
 
-      <nav class="masthead-nav" aria-label="Primary navigation">
-        <a href="#screens" data-i18n="nav.screens">Ekrany</a>
-        <a href="#features" data-i18n="nav.features">Funkcje</a>
-        <a href="#engine" data-i18n="nav.engine">Architektura</a>
-        <a href="#install" data-i18n="nav.install">Instalacja</a>
+      <nav class="topbar-nav" aria-label="Nawigacja">
+        <a href="#ekrany" data-i18n="nav.screens">Ekrany</a>
+        <a href="#jak-to-dziala" data-i18n="nav.how">Jak to działa</a>
+        <a href="https://github.com/gomania6/pyrtransit" target="_blank" rel="noopener noreferrer">GitHub</a>
       </nav>
 
-      <div class="masthead-actions">
-        <div class="lang-switcher" role="group" aria-label="Language switcher">
-          <button type="button" class="lang-btn active" data-lang="pl" aria-pressed="true">PL</button>
-          <button type="button" class="lang-btn" data-lang="ru" aria-pressed="false">RU</button>
-          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
-          <button type="button" class="lang-btn" data-lang="uk" aria-pressed="false">UK</button>
-        </div>
-
-        <a
-          href="https://github.com/gomania6/pyrtransit"
-          class="btn-github"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="GitHub repository gomania6/pyrtransit"
-        >
-          <svg class="icon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
-            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.87-1.54-3.87-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a10.9 10.9 0 0 1 5.76 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.58.24 2.75.12 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
-          </svg>
-          <span class="btn-github-text">GitHub</span>
-        </a>
+      <div class="lang-switcher" role="group" aria-label="Język">
+        <button type="button" class="lang-btn active" data-lang="pl" aria-pressed="true">PL</button>
+        <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+        <button type="button" class="lang-btn" data-lang="ru" aria-pressed="false">RU</button>
+        <button type="button" class="lang-btn" data-lang="uk" aria-pressed="false">UK</button>
       </div>
     </div>
+    <div class="poznan-stripe" aria-hidden="true"></div>
   </header>
 
   <main>
-    <!-- Hero Section -->
-    <section class="hero" id="screens">
-      <!-- Architectural Transit Line Schematic Backdrop -->
-      <svg class="hero-schematic" viewBox="0 0 1200 220" preserveAspectRatio="none" aria-hidden="true">
-        <line x1="0" y1="68" x2="1200" y2="68" stroke="#D7D4C9" stroke-width="1"/>
-        <line x1="0" y1="152" x2="1200" y2="152" stroke="#D7D4C9" stroke-width="1"/>
-        <path d="M 180 68 L 264 152 L 560 152" fill="none" stroke="#D7D4C9" stroke-width="1"/>
-        <circle cx="180" cy="68" r="4" fill="#F5F4EE" stroke="#B8B4A6" stroke-width="1.5"/>
-        <circle cx="264" cy="152" r="4" fill="#F5F4EE" stroke="#B8B4A6" stroke-width="1.5"/>
-        <circle cx="560" cy="152" r="4" fill="#F5F4EE" stroke="#B8B4A6" stroke-width="1.5"/>
-        <circle cx="940" cy="68" r="4" fill="#F5F4EE" stroke="#B8B4A6" stroke-width="1.5"/>
-      </svg>
-
+    <!-- Hero: Direct copy + Real Home Screenshot -->
+    <section class="hero">
       <div class="container hero-grid">
-        <div class="hero-content">
-          <div class="zone-strip">
-            <span class="zone-tags" aria-label="Strefy taryfowe A B C D">
-              <span class="zone-tag">A</span>
-              <span class="zone-tag">B</span>
-              <span class="zone-tag">C</span>
-              <span class="zone-tag">D</span>
-            </span>
-            <span class="zone-operators" data-i18n="hero.eyebrow">ZTM Poznań · KW / Polregio · Offline-first</span>
-          </div>
-
+        <div class="hero-copy">
           <h1 class="hero-title" data-i18n="hero.title">
-            Nawigator komunikacji w Poznaniu, który działa bez internetu
+            PyrTransit — nawigator komunikacji w Poznaniu (ZTM i PKM)
           </h1>
 
           <p class="hero-subtitle" data-i18n="hero.subtitle">
-            Wyszukiwanie przesiadek w milisekundy na silniku Range-RAPTOR, mapa wektorowa całej aglomeracji offline, pojazdy na żywo GTFS-RT oraz dokładny kalkulator PEKA tPortmonetka.
+            Szuka tras w ułamku sekundy bez internetu, liczy bilety PEKA tPortmonetka i pilnuje przesiadek. Zero reklam.
           </p>
 
-          <div class="hero-cta">
+          <div class="download-row">
             <a
               id="download-apk-btn"
-              href="https://github.com/gomania6/pyrtransit/releases/latest"
-              class="btn-primary"
+              href="https://github.com/gomania6/pyrtransit/releases/latest/download/PyrTransit.apk"
+              class="btn-download"
               rel="noopener noreferrer"
+              download="PyrTransit.apk"
             >
-              <svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                 <polyline points="7 10 12 15 17 10"/>
                 <line x1="12" y1="15" x2="12" y2="3"/>
               </svg>
-              <span class="btn-primary-label">
-                <span class="btn-primary-title" data-i18n="hero.downloadBtn">Pobierz APK na Androida</span>
-                <span class="btn-primary-meta" id="release-meta" data-i18n="hero.releaseLoading">Sprawdzanie najnowszej wersji…</span>
-              </span>
-            </a>
-
-            <a href="#install" class="btn-secondary" data-i18n="hero.installLink">
-              Jak zainstalować
+              <span data-i18n="hero.downloadBtn">Pobierz APK (Android)</span>
             </a>
           </div>
 
-          <dl class="hero-metrics">
-            <div class="metric-item">
-              <dd class="metric-value" data-i18n="hero.statRaptorVal">1–20 ms</dd>
-              <dt class="metric-label" data-i18n="hero.statRaptor">silnik Range-RAPTOR w RAM</dt>
+          <p class="release-line">
+            <span id="release-meta">v1.0.6.111226 • 11.12.2026 • ~25,1 MB • Android 8.0+</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <a
+              id="release-github-link"
+              href="https://github.com/gomania6/pyrtransit/releases/latest"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-link"
+            >GitHub</a>
+          </p>
+
+          <p class="install-hint" data-i18n="hero.installHint">
+            Po pobraniu otwórz plik i zezwól przeglądarce na instalację. Przy pierwszym starcie aplikacja pobierze mapę i rozkład offline (~80 MB).
+          </p>
+
+          <details class="sha-disclosure">
+            <summary class="sha-summary" data-i18n="hero.shaToggle">SHA-256 i zmiany w wersji</summary>
+            <div class="sha-body">
+              <div class="sha-line">
+                <span>SHA-256:</span>
+                <code id="release-sha">520b847c6b6bb3f23e2215efa123177017da62d311d44fdc28f2a08ef54f5a60</code>
+                <button type="button" class="copy-btn" id="copy-sha-btn" data-i18n="hero.copy">Kopiuj</button>
+              </div>
+              <ul class="changelog-list" id="release-changelog">
+                <li>Połączenie słupków przystankowych o tej samej nazwie w jeden czytelny znacznik na mapie na żywo</li>
+                <li>Uproszczona, bardziej czytelna tablica wirtualna przystanku z kompaktowym znacznikiem strefy (A–D)</li>
+                <li>Nowa opcja automatycznych aktualizacji rozkładu i mapy przez Wi-Fi lub dane komórkowe</li>
+                <li>Dokładniejszy dobór najbliższego przystanku pieszego i szersze okno wyszukiwania połączeń</li>
+              </ul>
             </div>
-            <div class="metric-item">
-              <dd class="metric-value">3 556</dd>
-              <dt class="metric-label" data-i18n="hero.statStops">przystanków w strefach A–D</dt>
-            </div>
-            <div class="metric-item">
-              <dd class="metric-value">0</dd>
-              <dt class="metric-label" data-i18n="hero.statAds">reklam i trackerów</dt>
-            </div>
-          </dl>
+          </details>
         </div>
 
-        <!-- Real-App Device Showcase -->
-        <div class="hero-showcase">
-          <div class="device-stage">
-            <div class="device-frame">
-              <div class="device-speaker" aria-hidden="true"></div>
-              <button
-                type="button"
-                class="device-screen-btn"
-                id="hero-screen-trigger"
-                aria-label="Powiększ zrzut ekranu"
-              >
-                <img
-                  id="hero-screen-img"
-                  src="screenshots/screen1.jpg"
-                  alt="Ekran wyników wyszukiwania połączeń offline w PyrTransit"
-                  class="device-screen-img"
-                  width="310"
-                  height="661"
-                >
-                <span class="device-zoom-hint" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                    <polyline points="15 3 21 3 21 9"/>
-                    <polyline points="9 21 3 21 3 15"/>
-                    <line x1="21" y1="3" x2="14" y2="10"/>
-                    <line x1="3" y1="21" x2="10" y2="14"/>
-                  </svg>
-                </span>
-              </button>
-            </div>
-
-            <div class="screen-rail" aria-label="Galeria ekranów aplikacji">
-              <div class="screen-rail-head">
-                <span class="screen-counter" id="screen-counter">01 / 04</span>
-                <div class="screen-arrows">
-                  <button type="button" class="arrow-btn" id="screen-prev" aria-label="Poprzedni ekran">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="15 18 9 12 15 6"/>
-                    </svg>
-                  </button>
-                  <button type="button" class="arrow-btn" id="screen-next" aria-label="Następny ekran">
-                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                      <polyline points="9 18 15 12 9 6"/>
-                    </svg>
-                  </button>
-                </div>
-              </div>
-
-              <div class="screen-tabs" role="tablist" aria-label="Ekrany aplikacji">
-                <button type="button" class="screen-tab is-active" role="tab" aria-selected="true" data-screen="0">
-                  <span class="screen-tab-num">01</span>
-                  <span class="screen-tab-title" data-i18n="screens.t1">Trasy offline</span>
-                </button>
-                <button type="button" class="screen-tab" role="tab" aria-selected="false" data-screen="1">
-                  <span class="screen-tab-num">02</span>
-                  <span class="screen-tab-title" data-i18n="screens.t2">Mapa wektorowa</span>
-                </button>
-                <button type="button" class="screen-tab" role="tab" aria-selected="false" data-screen="2">
-                  <span class="screen-tab-num">03</span>
-                  <span class="screen-tab-title" data-i18n="screens.t3">Pociągi PKM i ryzyka</span>
-                </button>
-                <button type="button" class="screen-tab" role="tab" aria-selected="false" data-screen="3">
-                  <span class="screen-tab-num">04</span>
-                  <span class="screen-tab-title" data-i18n="screens.t4">Kalkulator PEKA</span>
-                </button>
-              </div>
-
-              <p class="screen-caption" id="screen-caption" data-i18n="screens.c1">
-                Rondo Kaponiera → Rondo Rataje: wynik w 34 ms bez sieci komórkowej, z wyceną PEKA na każdej karcie.
-              </p>
-            </div>
-          </div>
+        <div class="hero-shot">
+          <button
+            type="button"
+            class="shot-frame shot-hero-frame"
+            data-shot-index="0"
+            aria-label="Powiększ ekran główny PyrTransit"
+          >
+            <img
+              src="screenshots/home.jpg"
+              alt="Ekran główny PyrTransit w motywie Bimba & Bus — Górczyn PKM, Uniwersytet Przyrodniczy, Chata, Fyrtel"
+              width="472"
+              height="1024"
+              class="shot-img"
+            >
+          </button>
         </div>
       </div>
     </section>
 
-    <!-- Poznań Route Identity Strip -->
-    <div class="route-strip" aria-label="Obsługiwane linie i węzły w Poznaniu">
-      <div class="container route-strip-inner">
-        <div class="line-badges">
-          <span class="line-badge line-tram">5</span>
-          <span class="line-badge line-tram">8</span>
-          <span class="line-badge line-tram">12</span>
-          <span class="line-badge line-tram">18</span>
-          <span class="line-badge line-bus">174</span>
-          <span class="line-badge line-bus">701</span>
-          <span class="line-badge line-night">221</span>
-          <span class="line-badge line-night">223</span>
-          <span class="line-badge line-rail">PKM1</span>
-        </div>
-        <div class="hub-names">
-          Rondo Kaponiera · Poznań Główny · Rondo Rataje · Małe Garbary · Dębiec PKM · Górczyn PKM
-        </div>
-      </div>
-    </div>
-
-    <!-- Editorial Features Section -->
-    <section class="section" id="features">
+    <!-- 3 Real Poznań Scenarios with Real Phone Screenshots -->
+    <section class="showcase" id="ekrany">
       <div class="container">
-        <div class="editorial-head reveal">
-          <span class="section-index" data-i18n="features.kicker">01 / FUNKCJE</span>
-          <h2 class="section-title" data-i18n="features.title">Zaprojektowany pod realną siatkę Poznania</h2>
-          <p class="section-desc" data-i18n="features.desc">
-            Nie uniwersalny szablon, lecz narzędzie do codziennych dojazdów tramwajami ZTM, autobusami nocnymi i pociągami Kolei Wielkopolskich — w tunelach i bez zasięgu.
-          </p>
-        </div>
+        <!-- Scenario 1: Fast routing + Transfer alerts + Bejmy -->
+        <article class="scenario">
+          <div class="scenario-media shot-pair">
+            <button
+              type="button"
+              class="shot-frame"
+              data-shot-index="1"
+              aria-label="Powiększ ekran wyników wyszukiwania Górczyn PKM → Uniwersytet Przyrodniczy"
+            >
+              <img
+                src="screenshots/results.jpg"
+                alt="Wyniki wyszukiwania Górczyn PKM → Uniwersytet Przyrodniczy w 14 ms z cenami PEKA tPortmonetka"
+                width="472"
+                height="1024"
+                loading="lazy"
+                class="shot-img"
+              >
+            </button>
+            <button
+              type="button"
+              class="shot-frame"
+              data-shot-index="2"
+              aria-label="Powiększ szczegóły przesiadki i rekomendację biletu Bejmy"
+            >
+              <img
+                src="screenshots/details.jpg"
+                alt="Szczegóły trasy 17 i 11 z ostrzeżeniem o krótkiej przesiadce na Dworcu Zachodnim i sekcją Bejmy"
+                width="472"
+                height="1024"
+                loading="lazy"
+                class="shot-img"
+              >
+            </button>
+          </div>
 
-        <!-- Deep-Dive A: PEKA tPortmonetka vs Czasowy -->
-        <div class="split-block reveal">
-          <div class="split-copy">
-            <span class="split-tag" data-i18n="fare.tag">TARYFA ZTM POZNAŃ</span>
-            <h3 class="split-title" data-i18n="fare.title">Inteligentny kalkulator PEKA tPortmonetka</h3>
-            <p class="split-text" data-i18n="fare.text">
-              Aplikacja zlicza przystanki na całej trasie (z zasadą przesiadki do 20 minut) i porównuje opłatę przystankową z biletami czasowymi na 15, 45 i 90 minut. Gdy trasa obejmuje pociąg KW lub Polregio, wyświetla wskazówkę o taryfie kolejowej i Bus-Tramwaj-Kolej.
+          <div class="scenario-copy">
+            <h2 class="scenario-title" data-i18n="s1.title">Wyszukiwanie w 14 ms i bilety PEKA (Bejmy)</h2>
+            <p class="scenario-lead" data-i18n="s1.lead">
+              Górczyn PKM → Uniwersytet Przyrodniczy: 10 wariantów od ręki, z odliczaniem na żywo i kosztem przejazdu.
             </p>
-            <ul class="split-points">
-              <li data-i18n="fare.p1">Obsługa taryfy Normalnej oraz Ulgowej 50% w strefach A, B, C, D</li>
-              <li data-i18n="fare.p2">Wyróżnienie najtańszej opcji na ekranie szczegółów trasy</li>
-              <li data-i18n="fare.p3">Ostrzeżenia o krótkich przesiadkach przy możliwym opóźnieniu</li>
+            <ul class="fact-list">
+              <li data-i18n="s1.f1">Pokazuje najbliższe odjazdy z licznikiem na żywo (Za ((•)) 1 min) oraz alternatywne linie na tym samym odcinku (np. 5 i 14).</li>
+              <li data-i18n="s1.f2">Ostrzega o krótkiej przesiadce (np. 2 min na Dworcu Zachodnim) i zatorach na trasie autobusu, zanim kurs ucieknie.</li>
+              <li data-i18n="s1.f3">W sekcji Bejmy porównuje PEKA tPortmonetkę (4,50 zł) z biletami czasowymi (15/45/90 min) z buforem na opóźnienia.</li>
             </ul>
           </div>
+        </article>
 
-          <div class="fare-widget" aria-label="Podgląd porównania taryf ZTM Poznań">
-            <div class="fare-widget-head">
-              <div>
-                <div class="fare-route-name">Rondo Kaponiera → Rondo Rataje</div>
-                <div class="fare-route-meta" data-i18n="fare.routeMeta">Linie 223 + 221 · 10 przyst. · ~24 min · Strefa A</div>
-              </div>
-              <div class="tariff-toggle" role="group" aria-label="Typ taryfy">
-                <button type="button" class="tariff-btn is-active" id="tariff-normal" data-tariff="normal" aria-pressed="true" data-i18n="fare.normal">Normalny</button>
-                <button type="button" class="tariff-btn" id="tariff-reduced" data-tariff="reduced" aria-pressed="false" data-i18n="fare.reduced">Ulgowy 50%</button>
-              </div>
-            </div>
-
-            <div class="fare-cards">
-              <div class="fare-option is-cheaper">
-                <div class="fare-option-top">
-                  <span class="fare-badge-cheaper" data-i18n="fare.cheaper">TANIEJ</span>
-                  <span class="fare-save" id="fare-save">-1,62 zł</span>
-                </div>
-                <div class="fare-option-name">PEKA tPortmonetka</div>
-                <div class="fare-option-sub" data-i18n="fare.stopsSub">10 przyst. · przesiadka ≤ 20 min</div>
-                <div class="fare-price" id="fare-peka-price">4,38 zł</div>
-              </div>
-
-              <div class="fare-option">
-                <div class="fare-option-top">
-                  <span class="fare-badge-alt" data-i18n="fare.timeTicket">Czasowy</span>
-                </div>
-                <div class="fare-option-name" data-i18n="fare.time45">Czasowy 45 min</div>
-                <div class="fare-option-sub" data-i18n="fare.estSub">Szac. czas przejazdu ~24 min</div>
-                <div class="fare-price is-muted" id="fare-time-price">6,00 zł</div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Deep-Dive B: Offline Map & Live GTFS-RT -->
-        <div class="split-block split-reverse reveal">
-          <div class="split-media">
-            <div class="paired-screens">
-              <button type="button" class="paired-shot paired-shot-back" data-lightbox-src="screenshots/screen2.jpg" data-lightbox-key="screens.c2" aria-label="Powiększ mapę wektorową offline">
-                <img src="screenshots/screen2.jpg" alt="Mapa wektorowa offline MapLibre i PMTiles z wyznaczoną trasą" loading="lazy" width="236" height="512">
-              </button>
-              <button type="button" class="paired-shot paired-shot-front" data-lightbox-src="screenshots/screen3.jpg" data-lightbox-key="screens.c3" aria-label="Powiększ szczegóły przesiadki PKM">
-                <img src="screenshots/screen3.jpg" alt="Szczegóły podróży z pociągiem PKM1 i ostrzeżeniem o krótkiej przesiadce" loading="lazy" width="236" height="512">
-              </button>
-            </div>
-            <div class="spec-pills">
-              <span class="spec-pill">PMTiles · Protomaps v4</span>
-              <span class="spec-pill">MapLibre 60/30 FPS</span>
-              <span class="spec-pill">GTFS-RT Protobuf + ETag</span>
-            </div>
+        <!-- Scenario 2: Offline Vector Map + Tryb Jadę -->
+        <article class="scenario scenario-reverse">
+          <div class="scenario-media shot-single">
+            <button
+              type="button"
+              class="shot-frame shot-large"
+              data-shot-index="3"
+              aria-label="Powiększ mapę offline PMTiles z trasą linii 17 i 11"
+            >
+              <img
+                src="screenshots/route-map.jpg"
+                alt="Mapa wektorowa offline Poznania PMTiles z trasą tramwajów 17 i 11 oraz przyciskiem Jadę"
+                width="472"
+                height="1024"
+                loading="lazy"
+                class="shot-img"
+              >
+            </button>
           </div>
 
-          <div class="split-copy">
-            <span class="split-tag" data-i18n="map.tag">MAPA OFFLINE I GTFS-RT</span>
-            <h3 class="split-title" data-i18n="map.title">Mapa wektorowa Poznania i pojazdy na żywo</h3>
-            <p class="split-text" data-i18n="map.text">
-              Cała geometria ulic, torowisk, peronów i przejść mieści się w paczce MapLibre + PMTiles. Gdy pojawi się sieć, Square Wire Protobuf pobiera opóźnienia i pozycje pojazdów na żywo z obsługą ETag/304.
+          <div class="scenario-copy">
+            <h2 class="scenario-title" data-i18n="s2.title">Mapa offline (PMTiles) i tryb „Jadę”</h2>
+            <p class="scenario-lead" data-i18n="s2.lead">
+              Cały przebieg trasy na wektorowej mapie Poznania, osi czasu i w aktywnym prowadzeniu.
             </p>
-            <ul class="split-points">
-              <li data-i18n="map.p1">Motyw jasny oraz czysty AMOLED Dark oszczędzający baterię</li>
-              <li data-i18n="map.p2">Blokada GPS zapobiega przedwczesnemu statusowi „Odjechał”</li>
-              <li data-i18n="map.p3">Ostrzeżenia o korkach w szczycie i aktualne Komunikaty ZTM</li>
+            <ul class="fact-list">
+              <li data-i18n="s2.f1">Działa w tunelu PST i bez pakietu danych — mapa ulic, torowisk i rozkład są zapisane w telefonie.</li>
+              <li data-i18n="s2.f2">Czytelnie rozdziela kolory odcinków (17 na zielono, przesiadka 2 min, 11 na żółto) i zaznacza żywą pozycję tramwaju.</li>
+              <li data-i18n="s2.f3">Po kliknięciu „Jadę” podpowiada tempo kroku na przystanek, usypia GPS w pojeździe i wibruje przed wysiadką (także na smartwatchu).</li>
             </ul>
           </div>
-        </div>
+        </article>
 
-        <!-- Swiss Hairline Spec Grid (2x2) -->
-        <div class="spec-grid reveal">
-          <article class="spec-cell">
-            <span class="spec-num">01</span>
-            <h3 class="spec-title" data-i18n="spec.s1Title">Range-RAPTOR w pamięci RAM</h3>
-            <p class="spec-text" data-i18n="spec.s1Text">
-              Prekompilowany graf binarny na płaskich tablicach IntArray szuka tras Pareto-optymalnych według 3 kryteriów (czas dotarcia, przesiadki, dojście) z uwzględnieniem realnych węzłów Rondo Kaponiera, Górczyn PKM i Poznań Główny.
-            </p>
-          </article>
-
-          <article class="spec-cell">
-            <span class="spec-num">02</span>
-            <h3 class="spec-title" data-i18n="spec.s2Title">Asystent podróży i zegarki</h3>
-            <p class="spec-text" data-i18n="spec.s2Text">
-              Stałe powiadomienie o postępie trasy i podwójna wibracja Heads-Up 1–2 przystanki (lub &lt; 400 m) przed wysiadką i przesiadką. Działa na Wear OS, Garmin, Mi Band i Zepp.
-            </p>
-          </article>
-
-          <article class="spec-cell">
-            <span class="spec-num">03</span>
-            <h3 class="spec-title" data-i18n="spec.s3Title">5 języków i 4 style wizualne</h3>
-            <p class="spec-text" data-i18n="spec.s3Text">
-              Natywny interfejs po polsku, angielsku, ukraińsku, rosyjsku i niemiecku. Dostępne motywy Light, AMOLED Pitch-Black, ZTM Poznań oraz Liquid Glass.
-            </p>
-          </article>
-
-          <article class="spec-cell">
-            <span class="spec-num">04</span>
-            <h3 class="spec-title" data-i18n="spec.s4Title">Otwarty kod i automatyczne paczki</h3>
-            <p class="spec-text" data-i18n="spec.s4Text">
-              Kod dostępny na GitHub (PolyForm Noncommercial 1.0.0), zero reklam i śledzenia. GitHub Actions codziennie sprawdza zmiany rozkładów ZTM przez SHA-256 i buduje grafy.
-            </p>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Matte Dark Architectural Band: Under the Hood -->
-    <section class="engine-band" id="engine">
-      <div class="container">
-        <div class="engine-layout reveal">
-          <div class="engine-intro">
-            <span class="engine-kicker" data-i18n="engine.kicker">02 / POD MASKĄ</span>
-            <h2 class="engine-title" data-i18n="engine.title">Natywny Android bez kompromisów</h2>
-            <p class="engine-desc" data-i18n="engine.desc">
-              Clean Architecture + MVVM w języku Kotlin i Jetpack Compose. Bez ciężkich nakładek webowych — rozkład kompilowany jest do binarnego grafu na urządzeniu.
-            </p>
+        <!-- Scenario 3: Live Map (415 vehicles) + Static Timetables & Komunikaty -->
+        <article class="scenario">
+          <div class="scenario-media shot-pair">
+            <button
+              type="button"
+              class="shot-frame"
+              data-shot-index="4"
+              aria-label="Powiększ mapę pojazdów na żywo Live ZTM"
+            >
+              <img
+                src="screenshots/live-map.jpg"
+                alt="Mapa na żywo Live ZTM z 415 pojazdami, filtrem Bimby i Autobusy oraz przystankami"
+                width="472"
+                height="1024"
+                loading="lazy"
+                class="shot-img"
+              >
+            </button>
+            <button
+              type="button"
+              class="shot-frame"
+              data-shot-index="5"
+              aria-label="Powiększ ekran rozkładów statycznych i komunikatów ZTM"
+            >
+              <img
+                src="screenshots/timetables.jpg"
+                alt="Rozkłady statyczne Bimby, Autobusy, Pociągi z ostatnimi liniami i przyciskiem Komunikaty ZTM"
+                width="472"
+                height="1024"
+                loading="lazy"
+                class="shot-img"
+              >
+            </button>
           </div>
 
-          <dl class="engine-metrics">
-            <div class="engine-metric">
-              <dd class="engine-num">3 556</dd>
-              <dt class="engine-label" data-i18n="engine.m1">przystanków (ZTM + 198 kolejowych)</dt>
-            </div>
-            <div class="engine-metric">
-              <dd class="engine-num">52 820</dd>
-              <dt class="engine-label" data-i18n="engine.m2">kursów w bazie rozkładów</dt>
-            </div>
-            <div class="engine-metric">
-              <dd class="engine-num">1,21M</dd>
-              <dt class="engine-label" data-i18n="engine.m3">czasów odjazdów w indeksie</dt>
-            </div>
-            <div class="engine-metric">
-              <dd class="engine-num">14 548</dd>
-              <dt class="engine-label" data-i18n="engine.m4">zweryfikowanych przejść pieszych</dt>
-            </div>
-          </dl>
-        </div>
-
-        <div class="tech-strip reveal" aria-label="Stos technologiczny">
-          <span class="tech-item">Kotlin 2.0</span>
-          <span class="tech-item">Jetpack Compose</span>
-          <span class="tech-item">Range-RAPTOR</span>
-          <span class="tech-item">MapLibre + PMTiles</span>
-          <span class="tech-item">Square Wire GTFS-RT</span>
-          <span class="tech-item">Android 8.0+ (API 26)</span>
-        </div>
+          <div class="scenario-copy">
+            <h2 class="scenario-title" data-i18n="s3.title">Pojazdy na żywo, przystanki i rozkłady</h2>
+            <p class="scenario-lead" data-i18n="s3.lead">
+              Podgląd wszystkich tramwajów i autobusów w mieście oraz pełne rozkłady w jednym miejscu.
+            </p>
+            <ul class="fact-list">
+              <li data-i18n="s3.f1">Na mapie Live ZTM widać wszystkie kursy w ruchu (ponad 400 pojazdów w szczycie) z filtrem na bimby, autobusy i konkretne linie.</li>
+              <li data-i18n="s3.f2">Dotknięcie przystanku otwiera zbiorczą tablicę odjazdów ze wszystkich słupków razem, ze znacznikiem strefy A–D.</li>
+              <li data-i18n="s3.f3">W rozkładach są osobne zakładki na bimby, autobusy i pociągi (KW/Polregio), szybka lista ostatnich linii oraz bieżące Komunikaty ZTM.</li>
+            </ul>
+          </div>
+        </article>
       </div>
     </section>
 
-    <!-- Route-Rail Installation Guide -->
-    <section class="section install-section" id="install">
+    <!-- Concise "Jak to działa" section -->
+    <section class="how-section" id="jak-to-dziala">
       <div class="container">
-        <div class="editorial-head reveal">
-          <span class="section-index" data-i18n="install.kicker">03 / INSTALACJA</span>
-          <h2 class="section-title" data-i18n="install.title">Trzy przystanki do startu na Androidzie</h2>
-          <p class="section-desc" data-i18n="install.desc">
-            Instalacja pliku APK trwa mniej niż minutę i nie wymaga sklepu Google Play.
-          </p>
-        </div>
+        <div class="how-wrap">
+          <h2 class="how-title" data-i18n="how.title">Jak to działa</h2>
 
-        <ol class="rail-steps reveal">
-          <li class="rail-step">
-            <div class="rail-marker rail-marker-green" aria-hidden="true">01</div>
-            <div class="rail-step-body">
-              <h3 class="rail-step-title" data-i18n="install.s1Title">Pobierz PyrTransit.apk</h3>
-              <p class="rail-step-text" data-i18n="install.s1Text">
-                Pobierz najnowsze stabilne wydanie bezpośrednio z GitHub Releases.
-              </p>
-              <a
-                id="install-download-link"
-                href="https://github.com/gomania6/pyrtransit/releases/latest"
-                class="rail-inline-link"
-                rel="noopener noreferrer"
-                data-i18n="install.s1Link"
-              >
-                Pobierz najnowszy APK →
-              </a>
+          <dl class="how-list">
+            <div class="how-item">
+              <dt data-i18n="how.h1">Szybkie wyszukiwanie bez sieci</dt>
+              <dd data-i18n="how.d1">
+                Rozkład ZTM Poznań, linii nocnych i pociągów KW/Polregio (3 556 przystanków, ponad 52 tys. kursów) jest skompilowany do binarnego grafu o wadze ~2 MB. Aplikacja otwiera go bezpośrednio z pamięci (mmap) bez SQLite, więc wyznaczenie trasy trwa kilka milisekund.
+              </dd>
             </div>
-          </li>
 
-          <li class="rail-step">
-            <div class="rail-marker rail-marker-yellow" aria-hidden="true">02</div>
-            <div class="rail-step-body">
-              <h3 class="rail-step-title" data-i18n="install.s2Title">Zezwól na instalację z przeglądarki</h3>
-              <p class="rail-step-text" data-i18n="install.s2Text">
-                Otwórz pobrany plik i włącz w ustawieniach Androida „Instalowanie nieznanych aplikacji” dla przeglądarki.
-              </p>
+            <div class="how-item">
+              <dt data-i18n="how.h2">Mapa offline i chodniki</dt>
+              <dd data-i18n="how.d2">
+                Mapa Poznania i okolic mieści się w pojedynczym pliku wektorowym PMTiles z OpenStreetMap, razem z lokalnym grafem przejść pieszych i wyszukiwarką adresów.
+              </dd>
             </div>
-          </li>
 
-          <li class="rail-step">
-            <div class="rail-marker rail-marker-ink" aria-hidden="true">03</div>
-            <div class="rail-step-body">
-              <h3 class="rail-step-title" data-i18n="install.s3Title">Pobierz paczkę offline (~80 MB)</h3>
-              <p class="rail-step-text" data-i18n="install.s3Text">
-                Przy pierwszym uruchomieniu aplikacja pobierze mapę wektorową Poznania i rozkład jazdy. Potem sieć nie jest potrzebna.
-              </p>
+            <div class="how-item">
+              <dt data-i18n="how.h3">Aktualność danych i prywatność</dt>
+              <dd data-i18n="how.d3">
+                Baza rozkładów buduje się automatycznie 3 razy dziennie z otwartych danych ZTM Poznań oraz Kolei Wielkopolskich / Polregio (mkuran.pl). Gdy masz internet, pozycje i opóźnienia (GTFS-RT) pobierają się prosto z ZTM. Aplikacja nie ma reklam, analityki ani własnego serwera — Twoja lokalizacja GPS nie opuszcza telefonu.
+              </dd>
             </div>
-          </li>
-        </ol>
-
-        <div class="install-foot reveal">
-          <span>Android 8.0+ (API 26)</span>
-          <span class="dot-sep" aria-hidden="true">·</span>
-          <span data-i18n="install.metaSize">~25 MB APK + ~80 MB danych offline</span>
-          <span class="dot-sep" aria-hidden="true">·</span>
-          <span>GitHub Releases</span>
+          </dl>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- Grounded Editorial Footer -->
   <footer class="footer">
     <div class="container footer-inner">
-      <div class="footer-left">
-        <div class="footer-brand">
-          <img src="assets/app-icon.png" alt="PyrTransit" width="36" height="36" class="footer-icon">
-          <div>
-            <div class="footer-name">PyrTransit</div>
-            <div class="footer-sub" data-i18n="footer.data">
-              Otwarte dane ZTM Poznań, Koleje Wielkopolskie &amp; Polregio (mkuran.pl) · © OpenStreetMap contributors, Protomaps, MapLibre
-            </div>
-          </div>
-        </div>
-        <p class="footer-disclaimer" data-i18n="footer.disclaimer">
-          Niezależny projekt niekomercyjny (PolyForm Noncommercial 1.0.0). Nie jest oficjalnie powiązany z ZTM Poznań.
-        </p>
+      <div class="footer-note">
+        <strong>PyrTransit</strong>
+        <span data-i18n="footer.note">Niezależny projekt niekomercyjny (PolyForm Noncommercial 1.0.0). Nie jest powiązany z ZTM Poznań.</span>
       </div>
 
-      <nav class="footer-links" aria-label="Footer links">
+      <nav class="footer-links" aria-label="Linki">
         <a href="https://github.com/gomania6/pyrtransit" target="_blank" rel="noopener noreferrer">GitHub</a>
-        <a href="https://github.com/gomania6/pyrtransit/releases" target="_blank" rel="noopener noreferrer">Releases</a>
-        <a href="https://github.com/gomania6/pyrtransit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">License</a>
+        <a href="https://github.com/gomania6/pyrtransit/issues/new/choose" target="_blank" rel="noopener noreferrer" data-i18n="footer.issue">Zgłoś błąd lub pomysł</a>
+        <a href="https://github.com/gomania6/pyrtransit/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">Wydania</a>
         <a href="https://www.ztm.poznan.pl" target="_blank" rel="noopener noreferrer">ZTM Poznań</a>
       </nav>
     </div>
   </footer>
 
-  <!-- Screenshot Lightbox Modal -->
+  <!-- Full-size Screenshot Lightbox (browse all 6 real screens) -->
   <div class="lightbox" id="lightbox" role="dialog" aria-modal="true" aria-labelledby="lightbox-caption" hidden>
     <div class="lightbox-backdrop" id="lightbox-backdrop"></div>
     <div class="lightbox-panel">
-      <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Zamknij podgląd">
-        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <line x1="18" y1="6" x2="6" y2="18"/>
-          <line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
-      </button>
-      <img src="screenshots/screen1.jpg" alt="" id="lightbox-img" class="lightbox-img">
+      <div class="lightbox-top">
+        <span class="lightbox-counter" id="lightbox-counter">1 / 6</span>
+        <div class="lightbox-controls">
+          <button type="button" class="lightbox-nav" id="lightbox-prev" aria-label="Poprzedni zrzut">←</button>
+          <button type="button" class="lightbox-nav" id="lightbox-next" aria-label="Następny zrzut">→</button>
+          <button type="button" class="lightbox-close" id="lightbox-close" aria-label="Zamknij">×</button>
+        </div>
+      </div>
+      <img src="screenshots/home.jpg" alt="" id="lightbox-img" class="lightbox-img">
       <p class="lightbox-caption" id="lightbox-caption"></p>
     </div>
   </div>

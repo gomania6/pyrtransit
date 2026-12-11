@@ -1,0 +1,42 @@
+{
+  "version": "v1.0.6.111226",
+  "releaseDate": "11.12.2026",
+  "apkSizeMb": 25.1,
+  "sha256": "520b847c6b6bb3f23e2215efa123177017da62d311d44fdc28f2a08ef54f5a60",
+  "apkUrl": "https://github.com/gomania6/pyrtransit/releases/latest/download/PyrTransit.apk",
+  "releasesUrl": "https://github.com/gomania6/pyrtransit/releases/latest",
+  "scheduleUpdated": "10.12.2026",
+  "stopsCount": 3556,
+  "changelog": [
+    "Połączenie słupków przystankowych o tej samej nazwie w jeden czytelny znacznik na mapie na żywo",
+    "Uproszczona, bardziej czytelna tablica wirtualna przystanku z kompaktowym znacznikiem strefy (A–D)",
+    "Nowa opcja automatycznych aktualizacji rozkładu i mapy przez Wi-Fi lub dane komórkowe",
+    "Dokładniejszy dobór najbliższego przystanku pieszego i szersze okno wyszukiwania połączeń"
+  ],
+  "changelogI18n": {
+    "pl": [
+      "Połączenie słupków przystankowych o tej samej nazwie w jeden czytelny znacznik na mapie na żywo",
+      "Uproszczona, bardziej czytelna tablica wirtualna przystanku z kompaktowym znacznikiem strefy (A–D)",
+      "Nowa opcja automatycznych aktualizacji rozkładu i mapy przez Wi-Fi lub dane komórkowe",
+      "Dokładniejszy dobór najbliższego przystanku pieszego i szersze okno wyszukiwania połączeń"
+    ],
+    "en": [
+      "Combined same-name stop platforms into a single clear marker on the live map",
+      "Simplified virtual departure board with a compact tariff zone badge (A–D)",
+      "Added Wi-Fi-only or mobile data toggle for automatic schedule and map updates",
+      "Improved nearest-stop pedestrian selection and wider departure search window"
+    ],
+    "ru": [
+      "Объединение платформ одноимённых остановок в один понятный маркер на живой карте",
+      "Упрощённое виртуальное табло остановки с компактным значком тарифной зоны (A–D)",
+      "Переключатель автообновления расписания и карты только по Wi-Fi или через мобильную сеть",
+      "Точнее подбор ближайшей остановки пешком и расширенное окно поиска маршрутов"
+    ],
+    "uk": [
+      "Об'єднання платформ однойменних зупинок в один зручний маркер на живій карті",
+      "Спрощене віртуальне табло зупинки з компактним значком тарифної зони (A–D)",
+      "Перемикач автооновлення розкладу та карти лише через Wi-Fi або мобільну мережу",
+      "Точніший підбір найближчої зупинки пішки та ширше вікно пошуку маршрутів"
+    ]
+  }
+}
