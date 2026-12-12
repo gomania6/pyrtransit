@@ -138,6 +138,11 @@ class PedestrianGraph internal constructor(
 
     private val edgeCellIndex: EdgeCellIndex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { buildEdgeCellIndex() }
 
+    /** Принудительно прогревает пространственный индекс рёбер в фоне при старте приложения. */
+    fun warmUpEdgeIndex() {
+        edgeCellIndex
+    }
+
     private fun buildEdgeCellIndex(): EdgeCellIndex {
         val totalCells = gridRows * gridCols
         val counts = IntArray(totalCells + 1)

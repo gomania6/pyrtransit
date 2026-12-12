@@ -26,6 +26,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,9 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
@@ -89,6 +93,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,8 +125,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -148,6 +156,16 @@ import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker
+import pl.poznan.pyrtransit.domain.routing.RouteTimelineSnapshot
+import pl.poznan.pyrtransit.ui.designsystem.PyrButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrButtonVariant
+import pl.poznan.pyrtransit.ui.designsystem.PyrCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrHintBanner
+import pl.poznan.pyrtransit.ui.designsystem.PyrHintTone
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastBanner
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastMessage
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastTone
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
@@ -160,6 +178,10 @@ import pl.poznan.pyrtransit.ui.components.LiquidGlassAmbientMapBackdrop
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.devModeCopiedToClipboard
+import pl.poznan.pyrtransit.ui.localization.devModeCopyLogButton
+import pl.poznan.pyrtransit.ui.localization.resultsHeaderLiveBadge
+import pl.poznan.pyrtransit.ui.localization.resultsHeaderOfflineBadge
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
@@ -188,7 +210,11 @@ fun RouteResultsScreen(
     val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
     val considerRushHourTraffic by viewModel.considerRushHourTraffic.collectAsStateWithLifecycle()
     val tripSettings by viewModel.tripSettings.collectAsStateWithLifecycle()
+    val isDeveloperModeEnabled by viewModel.isDeveloperModeEnabled.collectAsStateWithLifecycle()
     var offlineBannerDismissed by rememberSaveable { mutableStateOf(false) }
+    var devCardExpanded by rememberSaveable { mutableStateOf(true) }
+    var toastMessage by remember { mutableStateOf<PyrToastMessage?>(null) }
+    val clipboardManager = LocalClipboardManager.current
     val s = LocalStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -216,6 +242,14 @@ fun RouteResultsScreen(
     }
     LaunchedEffect(Unit) {
         viewModel.searchActiveRequest()
+    }
+    // Метрика Time to First Render: ждём реальный кадр Compose после появления карточек
+    val firstCardId = state.journeys.firstOrNull()?.id
+    LaunchedEffect(firstCardId, state.isLoading) {
+        if (firstCardId != null && !state.isLoading) {
+            withFrameNanos { }
+            viewModel.onFirstContentRendered()
+        }
     }
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -286,13 +320,54 @@ fun RouteResultsScreen(
                     },
                     title = {
                         if (!state.isLoading && state.journeys.isNotEmpty()) {
-                            Text(
-                                text = s.foundVariantsMeta(state.journeys.size, state.searchDurationMs),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            val isLive = realtimeStatus is RealtimeStatus.Live
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = s.foundVariantsMeta(state.journeys.size),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (isLive) {
+                                        PyrTokens.current.liveActive.copy(alpha = 0.14f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    if (isLive) PyrTokens.current.liveActive else OfflineGray
+                                                )
+                                        )
+                                        Text(
+                                            text = if (isLive) s.resultsHeaderLiveBadge() else s.resultsHeaderOfflineBadge(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isLive) {
+                                                PyrTokens.current.liveActive
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
                         }
                     },
                     actions = {
@@ -455,54 +530,57 @@ fun RouteResultsScreen(
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
                 AnimatedVisibility(
+                    visible = state.isRefreshingInBackground && state.journeys.isNotEmpty(),
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(150))
+                ) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(2.5.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                    )
+                }
+                AnimatedVisibility(
                     visible = realtimeStatus is RealtimeStatus.Offline && !offlineBannerDismissed,
                     enter = expandVertically(tween(220)) + fadeIn(tween(180)),
                     exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
                 ) {
-                    Surface(
-                        color = DelayAmber.copy(alpha = 0.13f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.CloudOff,
-                                contentDescription = null,
-                                tint = DelayAmber,
-                                modifier = Modifier.size(16.dp)
+                    PyrHintBanner(
+                        text = s.offlineNoticeBanner,
+                        tone = PyrHintTone.Warning,
+                        icon = Icons.Default.CloudOff,
+                        onDismiss = { offlineBannerDismissed = true },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+                val devSnapshot = state.timelineSnapshot
+                if (isDeveloperModeEnabled && devSnapshot != null) {
+                    DeveloperRouteTimelineCard(
+                        snapshot = devSnapshot,
+                        expanded = devCardExpanded,
+                        onToggleExpanded = { devCardExpanded = !devCardExpanded },
+                        copyButtonLabel = s.devModeCopyLogButton(),
+                        onCopy = {
+                            clipboardManager.setText(AnnotatedString(devSnapshot.fullReport))
+                            toastMessage = PyrToastMessage(
+                                text = s.devModeCopiedToClipboard(),
+                                tone = PyrToastTone.Success
                             )
-                            Text(
-                                text = s.offlineNoticeBanner,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(
-                                onClick = { offlineBannerDismissed = true },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = s.close,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
                 }
                     }
                 }
             }
         ) { padding ->
         val contentState = when {
-            state.isLoading -> 0
-            state.error != null -> 1
+            state.isLoading && state.journeys.isEmpty() -> 0
+            state.error != null && state.journeys.isEmpty() -> 1
             else -> 2
         }
         AnimatedContent(
@@ -522,19 +600,10 @@ fun RouteResultsScreen(
                         modifier = Modifier.fillMaxSize(),
                         contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(18.dp)
-                        ) {
-                            PyrTransitWatermark(
-                                pulsing = true,
-                                modifier = Modifier.size(164.dp)
-                            )
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(26.dp),
-                                strokeWidth = 2.6.dp
-                            )
-                        }
+                        PyrTransitWatermark(
+                            pulsing = true,
+                            modifier = Modifier.size(128.dp)
+                        )
                     }
                 }
 
@@ -1137,6 +1206,90 @@ fun RouteResultsScreen(
             }
         }
         }
+        PyrToastBanner(
+            message = toastMessage,
+            onDismiss = { toastMessage = null },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
+
+@Composable
+private fun DeveloperRouteTimelineCard(
+    snapshot: RouteTimelineSnapshot,
+    expanded: Boolean,
+    onToggleExpanded: () -> Unit,
+    copyButtonLabel: String,
+    onCopy: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    PyrCard(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleExpanded),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "DEV • Total: ${snapshot.totalMs} ms • Cache: ${snapshot.cacheStatus.label} • Filters: ${snapshot.activeFiltersCount}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val osrmStr = snapshot.osrmMs?.let { "$it ms" } ?: "—"
+                    val rtStr = snapshot.gtfsRtMs?.let { "$it ms" } ?: "—"
+                    Text(
+                        text = "Prep (Coords/Walk): ${snapshot.prepMs} ms | RAPTOR Pass 1: ${snapshot.pass1Ms} ms | Full: ${snapshot.fullMs} ms | Post: ${snapshot.postMs} ms",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "OSRM: $osrmStr | GTFS-RT: $rtStr",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 11.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        PyrButton(
+                            text = copyButtonLabel,
+                            onClick = onCopy,
+                            variant = PyrButtonVariant.Ghost,
+                            leadingIcon = Icons.Default.ContentCopy,
+                            compact = true,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1251,20 +1404,15 @@ private fun MinimalJourneyCard(
         CheapestTicketChoice.EQUAL -> ticket.pekaCostPln
     }
 
-    GlassSurface(
+    PyrCard(
         onClick = onClick,
         modifier = modifier
             .fillMaxWidth()
             .alpha(if (isDeparted) 0.58f else 1f),
-        originalShape = RoundedCornerShape(15.dp),
-        glassShape = RoundedCornerShape(24.dp),
-        originalColor = MaterialTheme.colorScheme.surface,
-        originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+        contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 11.dp, bottom = 11.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 16.dp, top = 11.dp, bottom = 11.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {

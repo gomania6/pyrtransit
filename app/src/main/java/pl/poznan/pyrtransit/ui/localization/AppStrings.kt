@@ -208,7 +208,7 @@ data class AppStrings(
 
     // Route Results Screen
     val routeSearchTitle: String,
-    val foundVariantsMeta: (Int, Long) -> String,
+    val foundVariantsMeta: (Int) -> String,
     val recalculate: String,
     val tripFiltersTooltip: String,
     val loadEarlierDeparted: String,
@@ -646,7 +646,16 @@ private val RussianStrings = AppStrings(
     delayEarly = { "$it мин раньше" },
 
     routeSearchTitle = "Поиск маршрута",
-    foundVariantsMeta = { n, ms -> "Показано $n вар. • RAPTOR $ms мс" },
+    foundVariantsMeta = { n ->
+        val mod100 = n % 100
+        val mod10 = n % 10
+        when {
+            mod100 in 11..14 -> "Найдено $n вариантов"
+            mod10 == 1 -> "Найден $n вариант"
+            mod10 in 2..4 -> "Найдено $n варианта"
+            else -> "Найдено $n вариантов"
+        }
+    },
     recalculate = "Пересчитать",
     tripFiltersTooltip = "Настройки поездки",
     loadEarlierDeparted = "Показать ранее (уже отъехавшие)",
@@ -995,7 +1004,16 @@ private val UkrainianStrings = AppStrings(
     delayEarly = { "$it хв раніше" },
 
     routeSearchTitle = "Пошук маршруту",
-    foundVariantsMeta = { n, ms -> "Показано $n вар. • RAPTOR $ms мс" },
+    foundVariantsMeta = { n ->
+        val mod100 = n % 100
+        val mod10 = n % 10
+        when {
+            mod100 in 11..14 -> "Знайдено $n варіантів"
+            mod10 == 1 -> "Знайдено $n варіант"
+            mod10 in 2..4 -> "Знайдено $n варіанти"
+            else -> "Знайдено $n варіантів"
+        }
+    },
     recalculate = "Перерахувати",
     tripFiltersTooltip = "Налаштування поїздки",
     loadEarlierDeparted = "Показати раніше (вже від'їхали)",
@@ -1390,7 +1408,16 @@ private val PolishStrings = AppStrings(
     delayEarly = { "$it min wcześniej" },
 
     routeSearchTitle = "Wyszukiwanie trasy",
-    foundVariantsMeta = { n, ms -> "Pokazano $n war. • RAPTOR $ms ms" },
+    foundVariantsMeta = { n ->
+        val mod100 = n % 100
+        val mod10 = n % 10
+        when {
+            n == 1 -> "Znaleziono 1 połączenie"
+            mod100 in 12..14 -> "Znaleziono $n połączeń"
+            mod10 in 2..4 -> "Znaleziono $n połączenia"
+            else -> "Znaleziono $n połączeń"
+        }
+    },
     recalculate = "Przelicz",
     tripFiltersTooltip = "Ustawienia podróży",
     loadEarlierDeparted = "Pokaż wcześniejsze (już odjechały)",
@@ -1804,7 +1831,7 @@ private val EnglishStrings = AppStrings(
     delayEarly = { "$it min early" },
 
     routeSearchTitle = "Route search",
-    foundVariantsMeta = { n, ms -> "Showing $n opts • RAPTOR $ms ms" },
+    foundVariantsMeta = { n -> if (n == 1) "Found 1 route" else "Found $n routes" },
     recalculate = "Recalculate",
     tripFiltersTooltip = "Trip settings",
     loadEarlierDeparted = "Show earlier (already departed)",
@@ -2192,7 +2219,7 @@ private val GermanStrings = AppStrings(
     delayEarly = { "$it Min. früher" },
 
     routeSearchTitle = "Routensuche",
-    foundVariantsMeta = { n, ms -> "$n Optionen • RAPTOR $ms ms" },
+    foundVariantsMeta = { n -> if (n == 1) "1 Verbindung gefunden" else "$n Verbindungen gefunden" },
     recalculate = "Neu berechnen",
     tripFiltersTooltip = "Fahrtoptionen",
     loadEarlierDeparted = "Frühere zeigen (bereits abgefahren)",

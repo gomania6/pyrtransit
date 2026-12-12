@@ -205,6 +205,7 @@ class PreferencesRepository(private val context: Context) {
         val HIGH_ACCURACY_GPS = booleanPreferencesKey("high_accuracy_gps")
         val POWER_TRACKING_MODE = stringPreferencesKey("power_tracking_mode")
         val BATTERY_OPT_PROMPT_SHOWN = booleanPreferencesKey("battery_opt_prompt_shown")
+        val DEVELOPER_MODE_ENABLED = booleanPreferencesKey("developer_mode_enabled")
 
         // Trip Notification Settings
         val TRIP_EXIT_ALERTS_ENABLED = booleanPreferencesKey("trip_exit_alerts_enabled")
@@ -559,7 +560,8 @@ class PreferencesRepository(private val context: Context) {
             mapMaxFps = if ((prefs[Keys.MAP_MAX_FPS] ?: 60) <= 30) 30 else 60,
             highAccuracyGps = prefs[Keys.HIGH_ACCURACY_GPS] ?: true,
             powerTrackingMode = PowerTrackingMode.fromKey(prefs[Keys.POWER_TRACKING_MODE]),
-            batteryOptimizationPromptShown = prefs[Keys.BATTERY_OPT_PROMPT_SHOWN] ?: false
+            batteryOptimizationPromptShown = prefs[Keys.BATTERY_OPT_PROMPT_SHOWN] ?: false,
+            isDeveloperModeEnabled = prefs[Keys.DEVELOPER_MODE_ENABLED] ?: false
         )
     }
 
@@ -753,6 +755,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun markBatteryOptimizationPromptShown() {
         context.dataStore.edit { it[Keys.BATTERY_OPT_PROMPT_SHOWN] = true }
+    }
+
+    suspend fun setDeveloperModeEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DEVELOPER_MODE_ENABLED] = enabled }
     }
 
     suspend fun setTripExitAlertsEnabled(enabled: Boolean) {

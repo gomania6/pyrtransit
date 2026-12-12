@@ -47,7 +47,7 @@ data class PedestrianRoute(
 class PedestrianRouter {
 
     private val graphFileProvider: () -> File?
-    private val walkingRouteProvider: WalkingRouteProvider?
+    private val walkingRouteProvider: OnlineWalkingRouteFetcher?
 
     @Volatile
     private var loadedGraph: PedestrianGraph? = null
@@ -72,7 +72,7 @@ class PedestrianRouter {
 
     constructor(
         context: Context,
-        walkingRouteProvider: WalkingRouteProvider
+        walkingRouteProvider: OnlineWalkingRouteFetcher
     ) {
         this.graphFileProvider = { File(context.filesDir, AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME) }
         this.walkingRouteProvider = walkingRouteProvider
@@ -81,7 +81,7 @@ class PedestrianRouter {
     /** Конструктор для юнит-тестов без Android Context. */
     constructor(
         inMemoryGraph: PedestrianGraph? = null,
-        walkingRouteProvider: WalkingRouteProvider? = null
+        walkingRouteProvider: OnlineWalkingRouteFetcher? = null
     ) {
         this.graphFileProvider = { null }
         this.walkingRouteProvider = walkingRouteProvider
@@ -90,6 +90,15 @@ class PedestrianRouter {
     }
 
     fun isOfflineGraphLoaded(): Boolean = getOrLoadGraph() != null
+
+    /**
+     * Фоновый прогрев офлайн-графа тротуаров и его пространственного индекса рёбер при старте приложения,
+     * чтобы первый поиск маршрута отрабатывал за < 50 мс без холодной загрузки с диска.
+     */
+    fun preloadGraphIfPresent() {
+        val g = getOrLoadGraph() ?: return
+        g.warmUpEdgeIndex()
+    }
 
     fun reloadGraphIfPresent() {
         loadedGraphLastModified = -1L
@@ -287,7 +296,8 @@ class PedestrianRouter {
                         fromLon = fromLon,
                         toLat = tLat,
                         toLon = tLon,
-                        maxGraphDistMeters = maxGraphDist
+                        maxGraphDistMeters = maxGraphDist,
+                        maxExpandedNodes = MAX_ASTAR_FALLBACK_EXPANDED_NODES
                     )
                     val sane = aStarRoute != null &&
                         aStarRoute.distanceMeters <= (straight * 3.0 + 350.0) &&
@@ -487,7 +497,8 @@ class PedestrianRouter {
         private const val GRAPH_MISSING_FALLBACK_DETOUR_FACTOR = 1.40
         private const val MAX_CALIBRATED_FALLBACK_DETOUR_FACTOR = 2.0
         private const val MAX_MULTI_SOURCE_GRAPH_DIST_METERS = 4_000.0
-        private const val MAX_ASTAR_FALLBACK_RETRIES = 16
+        private const val MAX_ASTAR_FALLBACK_RETRIES = 4
+        private const val MAX_ASTAR_FALLBACK_EXPANDED_NODES = 6_000
 
         /**
          * Защита от «кружных» аномалий пешеходного графа OSM (разорванный тротуар/переход)

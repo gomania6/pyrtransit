@@ -125,9 +125,13 @@ class RouteDetailsViewModel(
 ) : ViewModel() {
 
     private var salesPointWalkJob: Job? = null
+    private var realtimeRefreshJob: Job? = null
 
     private val _uiState = MutableStateFlow(RouteDetailsUiState())
     val uiState: StateFlow<RouteDetailsUiState> = _uiState.asStateFlow()
+
+    private val _isRefreshingRealtime = MutableStateFlow(false)
+    val isRefreshingRealtime: StateFlow<Boolean> = _isRefreshingRealtime.asStateFlow()
 
     val liveVehicles: StateFlow<List<LiveVehicle>> = realtimeRepository.vehicles
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -157,6 +161,23 @@ class RouteDetailsViewModel(
 
     fun resolveTelemetryForVehicle(vehicle: LiveVehicle, isTram: Boolean): VehicleTelemetry =
         realtimeRepository.resolveTelemetryForVehicle(vehicle = vehicle, isTramHint = isTram)
+
+    /**
+     * Обновляет живые позиции транспорта и задержки GTFS-RT во время просмотра маршрута.
+     * Вызывается периодически (раз в 15 с) и по кнопке ручного обновления на карте.
+     */
+    fun refreshRealtimeNow(silent: Boolean = false) {
+        if (realtimeRefreshJob?.isActive == true) return
+        realtimeRefreshJob = viewModelScope.launch {
+            if (!silent) _isRefreshingRealtime.value = true
+            try {
+                runCatching { realtimeRepository.refreshOnce() }
+                applyLiveDelaysToCurrentJourney()
+            } finally {
+                if (!silent) _isRefreshingRealtime.value = false
+            }
+        }
+    }
 
     init {
         loadSelectedJourney()

@@ -4,9 +4,6 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +14,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.config.ZtmTariffConfig
@@ -30,8 +28,6 @@ import pl.poznan.pyrtransit.data.location.StrictLocationResult
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
-import pl.poznan.pyrtransit.domain.model.CatchabilityInfo
-import pl.poznan.pyrtransit.domain.model.CatchabilityStatus
 import pl.poznan.pyrtransit.domain.model.CheapestTicketChoice
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.RouteEndpoint
@@ -41,12 +37,18 @@ import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.routing.CachedRouteResults
 import pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker
+import pl.poznan.pyrtransit.domain.routing.OfflineFirstRouteSearchPipeline
 import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.RaptorEngine
 import pl.poznan.pyrtransit.domain.routing.RaptorSchedule
 import pl.poznan.pyrtransit.domain.routing.RouteCacheKey
+import pl.poznan.pyrtransit.domain.routing.RouteCacheStatus
+import pl.poznan.pyrtransit.domain.routing.RouteStage
+import pl.poznan.pyrtransit.domain.routing.RouteTimeline
+import pl.poznan.pyrtransit.domain.routing.RouteTimelineSnapshot
 import pl.poznan.pyrtransit.domain.routing.RealTimeTransferValidator
+import pl.poznan.pyrtransit.domain.routing.SessionCacheLookup
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.routing.ViaRouteComposer
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
@@ -71,6 +73,8 @@ data class RouteResultsUiState(
     val viaStopName: String? = null,
     val targetStopName: String = "",
     val isLoading: Boolean = true,
+    /** Фоновая ревалидация (Stale-While-Revalidate / ручное обновление) без очистки текущего списка карточек. */
+    val isRefreshingInBackground: Boolean = false,
     val isLoadingEarlier: Boolean = false,
     val isLoadingLater: Boolean = false,
     val noMoreEarlier: Boolean = false,
@@ -81,7 +85,8 @@ data class RouteResultsUiState(
     val error: RouteSearchError? = null,
     val directWalkDistanceMeters: Int = 0,
     val directWalkMinutes: Int = 0,
-    val hasActiveFilters: Boolean = false
+    val hasActiveFilters: Boolean = false,
+    val timelineSnapshot: RouteTimelineSnapshot? = null
 )
 
 class RouteResultsViewModel(
@@ -118,6 +123,11 @@ class RouteResultsViewModel(
         .map { it.tripSettings }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TripSettings())
+
+    val isDeveloperModeEnabled: StateFlow<Boolean> = preferencesRepository.appSettings
+        .map { it.isDeveloperModeEnabled }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
     fun getDelayForStop(tripId: String?, stopId: String?): Int? =
         realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId)
@@ -162,6 +172,25 @@ class RouteResultsViewModel(
     private var earlierJob: kotlinx.coroutines.Job? = null
     private var laterJob: kotlinx.coroutines.Job? = null
     private var swapJob: kotlinx.coroutines.Job? = null
+    private var osrmRefineJob: kotlinx.coroutines.Job? = null
+    private var realtimeBgRefreshJob: kotlinx.coroutines.Job? = null
+
+    /** Монотонный номер поискового запроса: защита от записи устаревших фоновых ответов. */
+    @Volatile
+    private var searchGeneration: Long = 0L
+    @Volatile
+    private var currentTimeline: RouteTimeline? = null
+
+    /**
+     * Вызывается из UI после того, как Compose отрисовал первый кадр с карточками маршрутов
+     * (метрика Time to First Render, отдельная от Time to First Routes).
+     */
+    fun onFirstContentRendered() {
+        val tl = currentTimeline ?: return
+        tl.mark(RouteStage.UI_FIRST_CONTENT_RENDERED)
+        val snap = tl.publishToHistory()
+        _uiState.update { it.copy(timelineSnapshot = snap) }
+    }
 
     init {
         viewModelScope.launch {
@@ -283,7 +312,8 @@ class RouteResultsViewModel(
         swapJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
-                    isLoading = true,
+                    isLoading = it.journeys.isEmpty(),
+                    isRefreshingInBackground = it.journeys.isNotEmpty(),
                     isLoadingEarlier = false,
                     isLoadingLater = false,
                     error = null
@@ -291,6 +321,15 @@ class RouteResultsViewModel(
             }
             var originLat = cachedOriginLat
             var originLon = cachedOriginLon
+            if (!hasResolvedGpsOrigin) {
+                locationProvider.getLastKnownLocationSync()?.let { syncLoc ->
+                    originLat = syncLoc.latitude
+                    originLon = syncLoc.longitude
+                    cachedOriginLat = originLat
+                    cachedOriginLon = originLon
+                    hasResolvedGpsOrigin = true
+                }
+            }
             if (!hasResolvedGpsOrigin) {
                 when (val locRes = locationProvider.getStrictCurrentLocation()) {
                     is StrictLocationResult.Success -> {
@@ -301,7 +340,7 @@ class RouteResultsViewModel(
                         hasResolvedGpsOrigin = true
                     }
                     else -> {
-                        _uiState.update { it.copy(isLoading = false) }
+                        _uiState.update { it.copy(isLoading = false, isRefreshingInBackground = false) }
                         return@launch
                     }
                 }
@@ -324,6 +363,7 @@ class RouteResultsViewModel(
 
     fun searchActiveRequest(forceRefresh: Boolean = false) {
         val request = transitGraphRepository.activeSearchRequest.value ?: activeRequest ?: return
+        val isSameActiveRequest = activeRequest == request
         activeRequest = request
         if (forceRefresh) {
             userLoadedEarlier = false
@@ -332,10 +372,23 @@ class RouteResultsViewModel(
         searchJob?.cancel()
         earlierJob?.cancel()
         laterJob?.cancel()
+        osrmRefineJob?.cancel()
+        // Профилировщик критического пути: стартует синхронно при вызове (до диспатча корутины)
+        val timeline = RouteTimeline(requestId = ++searchGeneration)
+        currentTimeline = timeline
+        RouteTimeline.latest.set(timeline)
+        val generation = searchGeneration
         searchJob = viewModelScope.launch {
             val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
             val settings = preferencesRepository.getAppSettings().tripSettings
             currentTripSettings = settings
+            val querySummary = "${request.from?.displayName ?: "GPS"} → ${request.to.displayName}"
+            timeline.setMetadata(
+                querySummary = querySummary,
+                cacheStatus = RouteCacheStatus.MISS,
+                activeFiltersCount = settings.activeFiltersCount
+            )
+            val tPrepStartNs = System.nanoTime()
 
             val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
             val planned = request.plannedTime
@@ -349,124 +402,223 @@ class RouteResultsViewModel(
             }
             val currentRtTs = realtimeRepository.lastUpdatedTimestamp.value
             val isLiveQuery = initialDayOffset == 0 && (planned.isNow || currentRtTs > 0L)
+            val nowEpochMs = System.currentTimeMillis()
 
-            if (!forceRefresh) {
-                val activeGraphForCache = if (initialDayOffset == 0 && planned.timeSec == null) {
-                    transitGraphRepository.graph.value
-                } else {
-                    activeDayGraph?.takeIf {
-                        it.serviceDateYyyymmdd == pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver.toYyyymmdd(targetDate)
-                    }
+            // Для GPS-старта мгновенно подхватываем кэшированные координаты из LocationProvider,
+            // чтобы при пересоздании ViewModel (после «Назад» → повторный выбор плитки) ключ кэша совпал за 0 мс.
+            var gpsFromSyncCache = false
+            if (request.from == null) {
+                locationProvider.getLastKnownLocationSync()?.let { syncGps ->
+                    cachedOriginLat = syncGps.latitude
+                    cachedOriginLon = syncGps.longitude
+                    hasResolvedGpsOrigin = true
+                    gpsFromSyncCache = true
                 }
-                val cacheOriginLat = request.from?.latitude ?: cachedOriginLat
-                val cacheOriginLon = request.from?.longitude ?: cachedOriginLon
-                val structuredCached = activeGraphForCache?.let { g ->
-                    val key = RouteCacheKey.from(
-                        request = request,
-                        originLat = cacheOriginLat,
-                        originLon = cacheOriginLon,
-                        targetDate = targetDate,
-                        queryTimeSec = queryTimeSec,
-                        tripSettings = settings,
-                        gtfsGraphVersionHash = g.graphVersionHash
-                    )
-                    transitGraphRepository.routeCache.get(
-                        key = key,
-                        nowEpochMs = System.currentTimeMillis(),
-                        currentRealtimeTimestampMs = currentRtTs,
-                        isLiveQuery = isLiveQuery
-                    )
+            }
+
+            // 1. Сессионный In-Memory LRU-кэш (0 мс при Fresh < 2 мин; Stale-While-Revalidate без спиннера при >= 2 мин)
+            val activeGraphForCache = if (initialDayOffset == 0 && planned.timeSec == null) {
+                transitGraphRepository.graph.value
+            } else {
+                activeDayGraph?.takeIf {
+                    it.serviceDateYyyymmdd == pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver.toYyyymmdd(targetDate)
                 }
-                val legacyCached = transitGraphRepository.cachedRouteResults?.takeIf { c ->
-                    val graphMatches = activeGraphForCache == null ||
-                        c.gtfsGraphVersionHash == 0L ||
-                        c.gtfsGraphVersionHash == activeGraphForCache.graphVersionHash
-                    val rtFresh = if (isLiveQuery || c.containsRealtimeData) {
-                        c.realtimeFeedTimestampMs == currentRtTs &&
-                            (System.currentTimeMillis() - c.cachedAtEpochMs) <=
-                            pl.poznan.pyrtransit.domain.routing.RaptorRouteCache.DEFAULT_REALTIME_TTL_MS
-                    } else {
-                        (System.currentTimeMillis() - c.cachedAtEpochMs) <=
-                            pl.poznan.pyrtransit.domain.routing.RaptorRouteCache.DEFAULT_STATIC_TTL_MS
-                    }
-                    graphMatches && rtFresh && c.request == request && c.tripSettings == settings
-                }
-                val cached = structuredCached ?: legacyCached
-                val cachedValid = if (cached != null && request.plannedTime.isNow) {
-                    GeneralizedCostRanker.filterDepartedInNowMode(
+            }
+            val cacheOriginLat = request.from?.latitude ?: cachedOriginLat
+            val cacheOriginLon = request.from?.longitude ?: cachedOriginLon
+            val sessionLookup = activeGraphForCache?.let { g ->
+                val key = RouteCacheKey.from(
+                    request = request,
+                    originLat = cacheOriginLat,
+                    originLon = cacheOriginLon,
+                    targetDate = targetDate,
+                    queryTimeSec = queryTimeSec,
+                    tripSettings = settings,
+                    gtfsGraphVersionHash = g.graphVersionHash
+                )
+                transitGraphRepository.routeCache.lookupSession(
+                    key = key,
+                    nowEpochMs = nowEpochMs,
+                    isNowMode = planned.isNow,
+                    forceRefresh = forceRefresh
+                )
+            } ?: SessionCacheLookup.Miss
+
+            suspend fun prepareCachedJourneys(cached: CachedRouteResults, allowDepartedIfEmpty: Boolean): List<TransitJourney> {
+                val filtered = if (request.plannedTime.isNow) {
+                    val live = GeneralizedCostRanker.filterDepartedInNowMode(
                         journeys = cached.journeys,
                         nowSec = nowSec,
                         delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
                         vehicles = realtimeRepository.vehicles.value
                     )
+                    if (live.isEmpty() && allowDepartedIfEmpty) cached.journeys else live
                 } else {
-                    cached?.journeys.orEmpty()
+                    cached.journeys
                 }
-                if (cached != null && cachedValid.isNotEmpty()) {
-                    cachedOriginLat = cached.originLat
-                    cachedOriginLon = cached.originLon
-                    if (request.from == null) hasResolvedGpsOrigin = true
-                    loadedDayOffset = cached.loadedDayOffset
-                    maxDayOffset = cached.maxDayOffset
-                    lastSearchTargetDate = targetDate
-                    lastSearchQueryTimeSec = queryTimeSec
-                    lastSearchContainsRealtime = cached.containsRealtimeData
-                    activeDayGraph = if (loadedDayOffset == 0) {
-                        transitGraphRepository.ensureLoadedForToday()
+                if (filtered.isEmpty()) return emptyList()
+                val dayGraph = if (cached.loadedDayOffset == 0) {
+                    transitGraphRepository.graph.value ?: transitGraphRepository.ensureLoadedForToday()
+                } else {
+                    transitGraphRepository.buildGraphForDate(today.plusDays(cached.loadedDayOffset.toLong()))
+                }
+                val realtimeValidated = filtered.mapNotNull { j ->
+                    if (j.isFutureDay) {
+                        j
                     } else {
-                        transitGraphRepository.buildGraphForDate(today.plusDays(loadedDayOffset.toLong()))
+                        RealTimeTransferValidator.validateOrRebook(
+                            journey = j,
+                            data = dayGraph,
+                            delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                            tripSettings = settings,
+                            referenceNowSec = nowSec
+                        )
                     }
-                    val realtimeValidated = cachedValid.mapNotNull { j ->
-                        if (j.isFutureDay) {
-                            j
-                        } else {
-                            RealTimeTransferValidator.validateOrRebook(
-                                journey = j,
-                                data = activeDayGraph,
-                                delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
-                                tripSettings = settings,
-                                referenceNowSec = nowSec
-                            )
-                        }
-                    }
-                    val finalCached = applyFinalParetoCleanup(realtimeValidated)
+                }
+                return applyFinalParetoCleanup(realtimeValidated).ifEmpty {
+                    if (allowDepartedIfEmpty) filtered else emptyList()
+                }
+            }
+
+            var hasVisibleCardsForSwr = false
+            when (sessionLookup) {
+                is SessionCacheLookup.Fresh -> {
+                    val cached = sessionLookup.results
+                    val finalCached = prepareCachedJourneys(cached, allowDepartedIfEmpty = false)
                     if (finalCached.isNotEmpty()) {
+                        cachedOriginLat = cached.originLat
+                        cachedOriginLon = cached.originLon
+                        if (request.from == null) hasResolvedGpsOrigin = true
+                        loadedDayOffset = cached.loadedDayOffset
+                        maxDayOffset = cached.maxDayOffset
+                        lastSearchTargetDate = targetDate
+                        lastSearchQueryTimeSec = queryTimeSec
+                        lastSearchContainsRealtime = cached.containsRealtimeData
+                        activeDayGraph = if (loadedDayOffset == 0) {
+                            transitGraphRepository.graph.value ?: transitGraphRepository.ensureLoadedForToday()
+                        } else {
+                            transitGraphRepository.buildGraphForDate(today.plusDays(loadedDayOffset.toLong()))
+                        }
+                        timeline.setMetadata(
+                            querySummary = querySummary,
+                            cacheStatus = RouteCacheStatus.HIT,
+                            activeFiltersCount = settings.activeFiltersCount
+                        )
+                        timeline.recordPrepDurationMs((System.nanoTime() - tPrepStartNs) / 1_000_000L)
+                        timeline.recordRoutesCount(finalCached.size)
+                        timeline.mark(RouteStage.FIRST_ROUTES_EMITTED, "(cache fresh)")
+                        val freshSnap = timeline.publishToHistory()
                         _uiState.update {
                             it.copy(
                                 fromStopName = request.from?.displayName,
                                 viaStopName = request.via?.displayName,
                                 targetStopName = request.to.displayName,
                                 isLoading = false,
+                                isRefreshingInBackground = false,
                                 isLoadingEarlier = false,
                                 isLoadingLater = false,
                                 noMoreEarlier = cached.noMoreEarlier,
                                 noMoreLater = cached.noMoreLater,
                                 referenceNowSec = nowSec,
                                 journeys = finalCached,
-                                searchDurationMs = cached.searchDurationMs,
+                                searchDurationMs = 0L,
                                 error = null,
-                                hasActiveFilters = settings.hasActiveFilters
+                                hasActiveFilters = settings.hasActiveFilters,
+                                timelineSnapshot = freshSnap
                             )
+                        }
+                        if (initialDayOffset == 0 && (currentRtTs == 0L || (nowEpochMs - currentRtTs) > REALTIME_BG_REFRESH_MIN_AGE_MS)) {
+                            if (realtimeBgRefreshJob?.isActive != true) {
+                                realtimeBgRefreshJob = viewModelScope.launch {
+                                    val tRt0 = System.nanoTime()
+                                    runCatching { realtimeRepository.refreshOnce() }
+                                    timeline.recordGtfsRtDurationMs((System.nanoTime() - tRt0) / 1_000_000L)
+                                    timeline.mark(RouteStage.GTFS_RT_REFRESH_FINISHED)
+                                    val updatedSnap = timeline.publishToHistory()
+                                    if (generation == searchGeneration) {
+                                        _uiState.update { it.copy(timelineSnapshot = updatedSnap) }
+                                    }
+                                }
+                            }
                         }
                         return@launch
                     }
                 }
+                is SessionCacheLookup.Stale -> {
+                    // Stale-While-Revalidate: мгновенно показываем кэшированные карточки без спиннера,
+                    // параллельно ниже пересчитываем актуальные рейсы на текущее время.
+                    val cached = sessionLookup.results
+                    val staleCards = prepareCachedJourneys(cached, allowDepartedIfEmpty = true)
+                    if (staleCards.isNotEmpty()) {
+                        hasVisibleCardsForSwr = true
+                        timeline.setMetadata(
+                            querySummary = querySummary,
+                            cacheStatus = RouteCacheStatus.STALE_REFRESH,
+                            activeFiltersCount = settings.activeFiltersCount
+                        )
+                        timeline.recordRoutesCount(staleCards.size)
+                        timeline.mark(RouteStage.FIRST_ROUTES_EMITTED, "(cache stale, revalidating)")
+                        val staleSnap = timeline.publishToHistory()
+                        _uiState.update {
+                            it.copy(
+                                fromStopName = request.from?.displayName,
+                                viaStopName = request.via?.displayName,
+                                targetStopName = request.to.displayName,
+                                isLoading = false,
+                                isRefreshingInBackground = true,
+                                isLoadingEarlier = false,
+                                isLoadingLater = false,
+                                noMoreEarlier = cached.noMoreEarlier,
+                                noMoreLater = cached.noMoreLater,
+                                referenceNowSec = nowSec,
+                                journeys = staleCards,
+                                searchDurationMs = cached.searchDurationMs,
+                                error = null,
+                                hasActiveFilters = settings.hasActiveFilters,
+                                timelineSnapshot = staleSnap
+                            )
+                        }
+                    }
+                }
+                SessionCacheLookup.Miss -> {
+                    // Защита от сброса текущего списка в пустой Loading при перерисовке/ручном обновлении
+                    if (isSameActiveRequest && _uiState.value.journeys.isNotEmpty()) {
+                        hasVisibleCardsForSwr = true
+                        _uiState.update {
+                            it.copy(
+                                fromStopName = request.from?.displayName,
+                                viaStopName = request.via?.displayName,
+                                targetStopName = request.to.displayName,
+                                isLoading = false,
+                                isRefreshingInBackground = true,
+                                isLoadingEarlier = false,
+                                isLoadingLater = false,
+                                referenceNowSec = nowSec,
+                                error = null,
+                                hasActiveFilters = settings.hasActiveFilters
+                            )
+                        }
+                    }
+                }
             }
 
-            _uiState.update {
-                it.copy(
-                    fromStopName = request.from?.displayName,
-                    viaStopName = request.via?.displayName,
-                    targetStopName = request.to.displayName,
-                    isLoading = true,
-                    isLoadingEarlier = false,
-                    isLoadingLater = false,
-                    noMoreEarlier = false,
-                    noMoreLater = false,
-                    referenceNowSec = nowSec,
-                    error = null,
-                    hasActiveFilters = settings.hasActiveFilters
-                )
+            if (!hasVisibleCardsForSwr) {
+                _uiState.update {
+                    it.copy(
+                        fromStopName = request.from?.displayName,
+                        viaStopName = request.via?.displayName,
+                        targetStopName = request.to.displayName,
+                        isLoading = true,
+                        isRefreshingInBackground = false,
+                        isLoadingEarlier = false,
+                        isLoadingLater = false,
+                        noMoreEarlier = false,
+                        noMoreLater = false,
+                        referenceNowSec = nowSec,
+                        error = null,
+                        hasActiveFilters = settings.hasActiveFilters
+                    )
+                }
             }
 
             lastSearchTargetDate = targetDate
@@ -478,6 +630,7 @@ class RouteResultsViewModel(
             } else {
                 transitGraphRepository.buildGraphForDate(targetDate, timeOfDaySec = queryTimeSec)
             }
+            timeline.mark(RouteStage.GRAPH_READY)
             loadedDayOffset = initialDayOffset
             maxDayOffset = initialDayOffset + 2
             activeDayGraph = graph
@@ -485,6 +638,7 @@ class RouteResultsViewModel(
                 _uiState.update {
                     it.copy(
                         isLoading = false,
+                        isRefreshingInBackground = false,
                         journeys = emptyList(),
                         error = RouteSearchError.SCHEDULE_NOT_LOADED
                     )
@@ -494,7 +648,23 @@ class RouteResultsViewModel(
 
             when (val from = request.from) {
                 null -> {
-                    when (val locRes = locationProvider.getStrictCurrentLocation()) {
+                    // Local-first: если координаты GPS уже известны (кэш LocationProvider / прошлый поиск),
+                    // НЕ ждём новый fix (до ~1.9 с) — берём известную позицию, а уточнение делаем в фоне.
+                    val knownGps = gpsFromSyncCache && (cachedOriginLat != 0.0 || cachedOriginLon != 0.0)
+                    if (knownGps) {
+                        val usedLat = cachedOriginLat
+                        val usedLon = cachedOriginLon
+                        viewModelScope.launch {
+                            val fresh = (runCatching { locationProvider.getStrictCurrentLocation() }.getOrNull()
+                                as? StrictLocationResult.Success)?.location ?: return@launch
+                            val movedM = GeoUtils.haversineMeters(usedLat, usedLon, fresh.latitude, fresh.longitude)
+                            if (movedM > GPS_REFINE_RESEARCH_METERS && generation == searchGeneration) {
+                                cachedOriginLat = fresh.latitude
+                                cachedOriginLon = fresh.longitude
+                                searchActiveRequest(forceRefresh = true)
+                            }
+                        }
+                    } else when (val locRes = locationProvider.getStrictCurrentLocation()) {
                         is StrictLocationResult.Success -> {
                             cachedOriginLat = locRes.location.latitude
                             cachedOriginLon = locRes.location.longitude
@@ -504,6 +674,7 @@ class RouteResultsViewModel(
                             _uiState.update {
                                 it.copy(
                                     isLoading = false,
+                                    isRefreshingInBackground = false,
                                     journeys = emptyList(),
                                     error = RouteSearchError.GPS_PERMISSION_REQUIRED
                                 )
@@ -514,6 +685,7 @@ class RouteResultsViewModel(
                             _uiState.update {
                                 it.copy(
                                     isLoading = false,
+                                    isRefreshingInBackground = false,
                                     journeys = emptyList(),
                                     error = RouteSearchError.GPS_DISABLED
                                 )
@@ -524,6 +696,7 @@ class RouteResultsViewModel(
                             _uiState.update {
                                 it.copy(
                                     isLoading = false,
+                                    isRefreshingInBackground = false,
                                     journeys = emptyList(),
                                     error = RouteSearchError.GPS_UNAVAILABLE
                                 )
@@ -557,7 +730,67 @@ class RouteResultsViewModel(
                 Double.MAX_VALUE
             }
 
-            val activeDelays = if (initialDayOffset == 0) realtimeRepository.tripDelaysSec else emptyMap()
+            val rtFreshForInstantSearch = currentRtTs > 0L && (nowEpochMs - currentRtTs) <= REALTIME_CACHE_MAX_AGE_MS
+            val activeDelays = if (initialDayOffset == 0 && rtFreshForInstantSearch) {
+                realtimeRepository.tripDelaysSec
+            } else {
+                emptyMap()
+            }
+
+            // Неблокирующее фоновое обновление GTFS-RT: никогда не задерживает первичный рендер RAPTOR
+            if (initialDayOffset == 0 && (currentRtTs == 0L || (nowEpochMs - currentRtTs) > REALTIME_BG_REFRESH_MIN_AGE_MS)) {
+                if (realtimeBgRefreshJob?.isActive != true) {
+                    realtimeBgRefreshJob = viewModelScope.launch {
+                        val tRt0 = System.nanoTime()
+                        runCatching { realtimeRepository.refreshOnce() }
+                        timeline.recordGtfsRtDurationMs((System.nanoTime() - tRt0) / 1_000_000L)
+                        timeline.mark(RouteStage.GTFS_RT_REFRESH_FINISHED)
+                        val updatedSnap = timeline.publishToHistory()
+                        if (generation == searchGeneration) {
+                            _uiState.update { it.copy(timelineSnapshot = updatedSnap) }
+                        }
+                    }
+                }
+            }
+
+            timeline.mark(RouteStage.COORDINATES_RESOLVED)
+            timeline.recordPrepDurationMs((System.nanoTime() - tPrepStartNs) / 1_000_000L)
+
+            // Общая локальная постобработка (пешие участки без сети -> RT-валидация -> фильтр «сейчас» -> Pareto).
+            // Используется и для быстрой «первой отрисовки», и для полного результата — бизнес-логика не дублируется.
+            suspend fun postProcess(input: List<TransitJourney>): List<TransitJourney> {
+                var r = reconcileJourneysWithPedestrianRouter(
+                    journeys = input,
+                    settings = settings,
+                    referenceTimeSec = queryTimeSec,
+                    allowOnlineFallback = false
+                )
+                if (initialDayOffset == 0 && activeDelays.isNotEmpty()) {
+                    val currentGraph = activeDayGraph
+                    r = r.mapNotNull { j ->
+                        if (j.isFutureDay) {
+                            j
+                        } else {
+                            RealTimeTransferValidator.validateOrRebook(
+                                journey = j,
+                                data = currentGraph,
+                                delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                                tripSettings = settings,
+                                referenceNowSec = nowSec
+                            )
+                        }
+                    }
+                }
+                if (planned.isNow) {
+                    r = GeneralizedCostRanker.filterDepartedInNowMode(
+                        journeys = r,
+                        nowSec = nowSec,
+                        delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
+                        vehicles = realtimeRepository.vehicles.value
+                    )
+                }
+                return applyFinalParetoCleanup(r)
+            }
 
             val viaEndpoint = request.via
             val tomorrowGraphForMidnight = if (viaEndpoint == null &&
@@ -577,6 +810,147 @@ class RouteResultsViewModel(
                 null
             }
 
+            // Быстрая первая отрисовка: пока на экране нет карточек, сначала считаем «дешёвый» Pass 1
+            // (2 среза без Stage 2, при необходимости — 1-пробный фоллбэк на расширенный пеший радиус или завтрашнее утро)
+            // и немедленно отдаём карточки в UI; полный поиск догрузит остальные варианты в фоне без спиннера.
+            val firstPaintEligible = !hasVisibleCardsForSwr &&
+                viaEndpoint == null &&
+                !(planned.mode == TimeQueryMode.ARRIVE_BY && planned.timeSec != null) &&
+                !(planned.mode == TimeQueryMode.DEPART_AT && RaptorBinaryStore.isNightWindowSec(queryTimeSec))
+            var pass1UsedRelaxed15 = false
+            var pass1UsedExtendedWalk = false
+            if (firstPaintEligible) {
+                timeline.mark(RouteStage.RAPTOR_STARTED, "(first paint, limit=$FIRST_PAINT_LIMIT)")
+                val tPass1Ns = System.nanoTime()
+                var quickRaw = withContext(Dispatchers.Default) {
+                    raptorEngine.searchUpcomingJourneys(
+                        data = graph,
+                        originStopId = originStopId,
+                        originLat = cachedOriginLat,
+                        originLon = cachedOriginLon,
+                        targetStopId = targetStopId,
+                        departureTimeSec = queryTimeSec,
+                        tripDelays = activeDelays,
+                        tripSettings = settings,
+                        limit = FIRST_PAINT_LIMIT,
+                        originName = originName,
+                        targetLat = targetLat,
+                        targetLon = targetLon,
+                        targetName = targetDisplayName,
+                        fastFirstPass = true
+                    ).map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
+                }
+                if (quickRaw.isEmpty() && directDistMeters > WALK_ONLY_THRESHOLD_METERS) {
+                    val hasTighterWalk = settings.maxAccessWalkMinutes < RoutingConfig.MAX_ACCESS_WALK_MINUTES ||
+                        settings.maxOriginWalkMeters < RoutingConfig.DAY_MAX_WALK_METERS.toInt()
+                    if (hasTighterWalk) {
+                        val relaxed15 = settings.copy(
+                            maxAccessWalkMinutes = RoutingConfig.MAX_ACCESS_WALK_MINUTES,
+                            maxOriginWalkMeters = RoutingConfig.DAY_MAX_WALK_METERS.toInt()
+                        )
+                        val relaxedRaw = withContext(Dispatchers.Default) {
+                            raptorEngine.searchUpcomingJourneys(
+                                data = graph,
+                                originStopId = originStopId,
+                                originLat = cachedOriginLat,
+                                originLon = cachedOriginLon,
+                                targetStopId = targetStopId,
+                                departureTimeSec = queryTimeSec,
+                                tripDelays = activeDelays,
+                                tripSettings = relaxed15,
+                                limit = FIRST_PAINT_LIMIT,
+                                originName = originName,
+                                targetLat = targetLat,
+                                targetLon = targetLon,
+                                targetName = targetDisplayName,
+                                fastFirstPass = true,
+                                maxRangeProbesOverride = 1
+                            ).map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
+                        }
+                        if (relaxedRaw.isNotEmpty()) {
+                            quickRaw = relaxedRaw
+                            pass1UsedRelaxed15 = true
+                        }
+                    }
+                    if (quickRaw.isEmpty() && !RoutingConfig.isNightWalkWindowSec(queryTimeSec)) {
+                        val extendedRaw = withContext(Dispatchers.Default) {
+                            raptorEngine.searchUpcomingJourneys(
+                                data = graph,
+                                originStopId = originStopId,
+                                originLat = cachedOriginLat,
+                                originLon = cachedOriginLon,
+                                targetStopId = targetStopId,
+                                departureTimeSec = queryTimeSec,
+                                tripDelays = activeDelays,
+                                tripSettings = settings,
+                                limit = FIRST_PAINT_LIMIT,
+                                originName = originName,
+                                targetLat = targetLat,
+                                targetLon = targetLon,
+                                targetName = targetDisplayName,
+                                allowExtendedAccessWalkFallback = true,
+                                fastFirstPass = true,
+                                maxRangeProbesOverride = 1
+                            ).map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
+                        }
+                        if (extendedRaw.isNotEmpty()) {
+                            quickRaw = extendedRaw
+                            pass1UsedExtendedWalk = true
+                        }
+                    }
+                }
+                if (quickRaw.isEmpty() && tomorrowGraphForMidnight != null) {
+                    val tomorrowQuick = withContext(Dispatchers.Default) {
+                        raptorEngine.searchUpcomingJourneys(
+                            data = tomorrowGraphForMidnight,
+                            originStopId = originStopId,
+                            originLat = cachedOriginLat,
+                            originLon = cachedOriginLon,
+                            targetStopId = targetStopId,
+                            departureTimeSec = 0,
+                            tripDelays = emptyMap(),
+                            tripSettings = settings,
+                            limit = FIRST_PAINT_LIMIT,
+                            originName = originName,
+                            targetLat = targetLat,
+                            targetLon = targetLon,
+                            targetName = targetDisplayName,
+                            fastFirstPass = true,
+                            maxRangeProbesOverride = 1
+                        ).map { shiftJourneyByDays(it, initialDayOffset + 1, targetDate.plusDays(1)) }
+                    }
+                    if (tomorrowQuick.isNotEmpty()) {
+                        quickRaw = tomorrowQuick
+                    }
+                }
+                timeline.recordPass1DurationMs((System.nanoTime() - tPass1Ns) / 1_000_000L)
+                timeline.mark(RouteStage.RAPTOR_FINISHED, "(first paint, ${quickRaw.size} routes)")
+                val tPost1Ns = System.nanoTime()
+                val quick = postProcess(quickRaw)
+                timeline.recordPostDurationMs((System.nanoTime() - tPost1Ns) / 1_000_000L)
+                timeline.mark(RouteStage.WALK_RECONCILED)
+                if (quick.isNotEmpty() && generation == searchGeneration) {
+                    hasVisibleCardsForSwr = true
+                    timeline.recordRoutesCount(quick.size)
+                    timeline.mark(RouteStage.FIRST_ROUTES_EMITTED, "(first paint)")
+                    val pass1Snap = timeline.publishToHistory()
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            isRefreshingInBackground = true,
+                            journeys = quick,
+                            searchDurationMs = quick.firstOrNull()?.searchDurationMs ?: 0L,
+                            error = null,
+                            timelineSnapshot = pass1Snap
+                        )
+                    }
+                    // Уступаем Main-потоку, чтобы Compose немедленно отрисовал первый кадр с карточками
+                    // до запуска тяжёлого Full-поиска в фоне.
+                    kotlinx.coroutines.yield()
+                }
+            }
+
+            val tFullStartNs = System.nanoTime()
             var results = withContext(Dispatchers.Default) {
                 val raw = if (viaEndpoint != null) {
                     if (planned.mode == TimeQueryMode.ARRIVE_BY && planned.timeSec != null) {
@@ -656,6 +1030,14 @@ class RouteResultsViewModel(
                         targetName = targetDisplayName
                     )
                 } else {
+                    val effectiveFullSettings = if (pass1UsedRelaxed15) {
+                        settings.copy(
+                            maxAccessWalkMinutes = RoutingConfig.MAX_ACCESS_WALK_MINUTES,
+                            maxOriginWalkMeters = RoutingConfig.DAY_MAX_WALK_METERS.toInt()
+                        )
+                    } else {
+                        settings
+                    }
                     raptorEngine.searchUpcomingJourneys(
                         data = graph,
                         originStopId = originStopId,
@@ -664,12 +1046,13 @@ class RouteResultsViewModel(
                         targetStopId = targetStopId,
                         departureTimeSec = queryTimeSec,
                         tripDelays = activeDelays,
-                        tripSettings = settings,
+                        tripSettings = effectiveFullSettings,
                         limit = INITIAL_RESULTS_LIMIT,
                         originName = originName,
                         targetLat = targetLat,
                         targetLon = targetLon,
-                        targetName = targetDisplayName
+                        targetName = targetDisplayName,
+                        allowExtendedAccessWalkFallback = pass1UsedExtendedWalk
                     )
                 }
                 raw.map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
@@ -812,32 +1195,15 @@ class RouteResultsViewModel(
                 }
             }
 
-            results = reconcileJourneysWithPedestrianRouter(results, settings, queryTimeSec)
-            if (initialDayOffset == 0 && activeDelays.isNotEmpty()) {
-                val currentGraph = activeDayGraph
-                results = results.mapNotNull { j ->
-                    if (j.isFutureDay) {
-                        j
-                    } else {
-                        RealTimeTransferValidator.validateOrRebook(
-                            journey = j,
-                            data = currentGraph,
-                            delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
-                            tripSettings = settings,
-                            referenceNowSec = nowSec
-                        )
-                    }
-                }
-            }
-            if (planned.isNow) {
-                results = GeneralizedCostRanker.filterDepartedInNowMode(
-                    journeys = results,
-                    nowSec = nowSec,
-                    delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
-                    vehicles = realtimeRepository.vehicles.value
-                )
-            }
-            results = applyFinalParetoCleanup(results)
+            // Этап 0 (0 мс сети): мгновенный локальный расчёт пеших участков (кэш / офлайн OSM A* / haversine * 1.25),
+            // RT-валидация, фильтр «сейчас» и Pareto — в общем postProcess
+            timeline.recordFullDurationMs((System.nanoTime() - tFullStartNs) / 1_000_000L)
+            timeline.mark(RouteStage.RAPTOR_FINISHED, "(full, ${results.size} routes)")
+            val tPostFullNs = System.nanoTime()
+            results = postProcess(results)
+            timeline.recordPostDurationMs((System.nanoTime() - tPostFullNs) / 1_000_000L)
+            timeline.mark(RouteStage.WALK_RECONCILED)
+            if (generation != searchGeneration) return@launch
 
             // Ночной режим (22:00–05:00): при дистанции <= 2.5 км и отсутствии ночного транспорта разрешаем чисто пеший маршрут
             val isNightWindow = RoutingConfig.isNightWalkWindowSec(queryTimeSec)
@@ -846,7 +1212,7 @@ class RouteResultsViewModel(
                 directDistMeters <= RoutingConfig.NIGHT_WALK_ONLY_MAX_METERS &&
                 isNightWindow
             ) {
-                val directRoute = pedestrianRouter.route(
+                val directRoute = pedestrianRouter.routeFastSync(
                     fromLat = effOriginLat,
                     fromLon = effOriginLon,
                     toLat = effTargetLat,
@@ -894,7 +1260,7 @@ class RouteResultsViewModel(
             val durationMs = results.firstOrNull()?.searchDurationMs ?: 0L
             val isTooClose = results.isEmpty() && directDistMeters <= WALK_ONLY_THRESHOLD_METERS
             val (walkMetersEst, walkMinsEst) = if (isTooClose) {
-                val directRoute = pedestrianRouter.route(
+                val directRoute = pedestrianRouter.routeFastSync(
                     fromLat = effOriginLat,
                     fromLon = effOriginLon,
                     toLat = effTargetLat,
@@ -905,9 +1271,20 @@ class RouteResultsViewModel(
             } else {
                 0 to 0
             }
+            val firstEmit = !hasVisibleCardsForSwr
+            timeline.recordRoutesCount(results.size)
+            timeline.mark(
+                if (firstEmit) RouteStage.FIRST_ROUTES_EMITTED else RouteStage.FULL_RESULTS_EMITTED,
+                "(full, ${results.size} routes)"
+            )
+            if (results.isNotEmpty()) {
+                timeline.mark(RouteStage.FULL_RESULTS_EMITTED)
+            }
+            val fullSnap = timeline.publishToHistory()
             _uiState.update {
                 it.copy(
                     isLoading = false,
+                    isRefreshingInBackground = false,
                     journeys = results,
                     searchDurationMs = durationMs,
                     error = when {
@@ -916,11 +1293,18 @@ class RouteResultsViewModel(
                         else -> RouteSearchError.NO_ROUTES_FOUND
                     },
                     directWalkDistanceMeters = walkMetersEst,
-                    directWalkMinutes = walkMinsEst
+                    directWalkMinutes = walkMinsEst,
+                    timelineSnapshot = fullSnap
                 )
             }
             if (results.isNotEmpty()) {
                 persistCache(request, settings, results, durationMs, nowSec, noMoreEarlier = false, noMoreLater = false)
+                // Этап 1 (фоново, без спиннера, таймаут 2000 мс): уточняем пешие подходы через OSRM
+                launchBackgroundOsrmRefinement(
+                    request = request,
+                    settings = settings,
+                    referenceTimeSec = queryTimeSec
+                )
             }
         }
     }
@@ -1073,7 +1457,12 @@ class RouteResultsViewModel(
             }
 
             earlier = earlier.filter { it.departureTimeSec < anchorSec }
-            earlier = reconcileJourneysWithPedestrianRouter(earlier, currentTripSettings, current.referenceNowSec)
+            earlier = reconcileJourneysWithPedestrianRouter(
+                journeys = earlier,
+                settings = currentTripSettings,
+                referenceTimeSec = current.referenceNowSec,
+                allowOnlineFallback = false
+            )
 
             _uiState.update { state ->
                 val existingSigs = state.journeys.mapTo(HashSet(state.journeys.size * 2)) {
@@ -1104,6 +1493,13 @@ class RouteResultsViewModel(
                     isLoadingEarlier = false,
                     noMoreEarlier = noMore,
                     journeys = merged
+                )
+            }
+            if (earlier.isNotEmpty()) {
+                launchBackgroundOsrmRefinement(
+                    request = request,
+                    settings = currentTripSettings,
+                    referenceTimeSec = current.referenceNowSec
                 )
             }
         }
@@ -1254,7 +1650,12 @@ class RouteResultsViewModel(
                         j.transitDepartureTimeSec >= lastTransitDepSec &&
                         (j.transitDepartureTimeSec > lastTransitDepSec || j.departureTimeSec > lastDepSec))
             }
-            later = reconcileJourneysWithPedestrianRouter(later, currentTripSettings, current.referenceNowSec)
+            later = reconcileJourneysWithPedestrianRouter(
+                journeys = later,
+                settings = currentTripSettings,
+                referenceTimeSec = current.referenceNowSec,
+                allowOnlineFallback = false
+            )
 
             _uiState.update { state ->
                 // Append-only: чистим и сортируем ТОЛЬКО новую порцию рейсов,
@@ -1286,137 +1687,105 @@ class RouteResultsViewModel(
                     journeys = merged
                 )
             }
+            if (later.isNotEmpty()) {
+                launchBackgroundOsrmRefinement(
+                    request = request,
+                    settings = currentTripSettings,
+                    referenceTimeSec = current.referenceNowSec
+                )
+            }
+        }
+    }
+
+    /**
+     * Фоновое неблокирующее уточнение пеших подходов через OSRM (строгий таймаут 2000 мс):
+     * - выполняется только для пар координат, не покрытых офлайн-графом `pedestrian_graph.bin` или кэшем;
+     * - никогда не показывает спиннер повторно и плавно обновляет карточки на экране.
+     */
+    private fun launchBackgroundOsrmRefinement(
+        request: RouteSearchRequest,
+        settings: TripSettings,
+        referenceTimeSec: Int
+    ) {
+        val currentJourneys = _uiState.value.journeys
+        if (currentJourneys.isEmpty()) return
+        if (!OfflineFirstRouteSearchPipeline.needsOnlineWalkRefinement(currentJourneys, pedestrianRouter, settings)) {
+            return
+        }
+
+        osrmRefineJob?.cancel()
+        val refineGeneration = searchGeneration
+        val refineTimeline = currentTimeline
+        osrmRefineJob = viewModelScope.launch {
+            val tOsrm0 = System.nanoTime()
+            val refined = withTimeoutOrNull(OSRM_BACKGROUND_TIMEOUT_MS) {
+                reconcileJourneysWithPedestrianRouter(
+                    journeys = currentJourneys,
+                    settings = settings,
+                    referenceTimeSec = referenceTimeSec,
+                    allowOnlineFallback = true
+                )
+            }
+            refineTimeline?.recordOsrmDurationMs((System.nanoTime() - tOsrm0) / 1_000_000L)
+            refineTimeline?.mark(
+                RouteStage.OSRM_REFINEMENT_FINISHED,
+                if (refined == null) "(timeout, local estimate kept)" else ""
+            )
+            val osrmSnap = refineTimeline?.publishToHistory()
+            if (osrmSnap != null && refineGeneration == searchGeneration) {
+                _uiState.update { it.copy(timelineSnapshot = osrmSnap) }
+            }
+            if (refined == null) return@launch
+
+            // Защита от гонок: старый фоновый ответ не перезаписывает более новый поиск
+            if (activeRequest != request || refineGeneration != searchGeneration || _uiState.value.isLoading) return@launch
+            val refinedById = refined.associateBy { it.id }
+            var anyUpdated = false
+            _uiState.update { state ->
+                val merged = state.journeys.map { existing ->
+                    val updated = refinedById[existing.id]
+                    if (updated != null && updated != existing) {
+                        anyUpdated = true
+                        updated
+                    } else {
+                        existing
+                    }
+                }
+                if (!anyUpdated) {
+                    state
+                } else {
+                    persistCache(
+                        request = request,
+                        settings = settings,
+                        journeys = merged,
+                        searchDurationMs = state.searchDurationMs,
+                        referenceNowSec = state.referenceNowSec,
+                        noMoreEarlier = state.noMoreEarlier,
+                        noMoreLater = state.noMoreLater
+                    )
+                    state.copy(journeys = merged)
+                }
+            }
         }
     }
 
     /**
      * Единый источник истины для всех пеших участков: прогоняет каждый `WalkLeg` через
-     * [PedestrianRouter] (офлайн OSM A* / общий кэш), обновляет точную дистанцию в метрах,
-     * время ходьбы, полилинию и сдвигает время выхода из дома, чтобы список маршрутов
-     * и экран деталей всегда показывали идентичные минуты.
+     * [OfflineFirstRouteSearchPipeline.reconcileWalkLegs] (офлайн OSM A* / общий кэш,
+     * либо фоново OSRM при [allowOnlineFallback] = true).
      */
     private suspend fun reconcileJourneysWithPedestrianRouter(
         journeys: List<TransitJourney>,
         settings: TripSettings,
-        referenceTimeSec: Int
-    ): List<TransitJourney> {
-        if (journeys.isEmpty()) return journeys
-        val walkSpeed = settings.walkingPace.speedMps
-
-        // Собираем уникальные пары координат пеших участков по всему списку, чтобы не дублировать запросы
-        val uniqueWalks = LinkedHashMap<String, JourneyLeg.WalkLeg>()
-        for (j in journeys) {
-            for (leg in j.legs) {
-                if (leg is JourneyLeg.WalkLeg && leg.distanceMeters > 0) {
-                    val key = walkPairKey(leg)
-                    if (key !in uniqueWalks) uniqueWalks[key] = leg
-                }
-            }
-        }
-        if (uniqueWalks.isEmpty()) return journeys
-
-        val resolvedByKey = coroutineScope {
-            uniqueWalks.entries.map { (key, leg) ->
-                async {
-                    val sameStopPlatform =
-                        RaptorData.normalizeStopName(leg.fromName) == RaptorData.normalizeStopName(leg.toName)
-                    val routed = pedestrianRouter.route(
-                        fromLat = leg.fromLat,
-                        fromLon = leg.fromLon,
-                        toLat = leg.toLat,
-                        toLon = leg.toLon,
-                        walkingSpeedMps = walkSpeed,
-                        allowOnlineFallback = true,
-                        isSameStopPlatformChange = sameStopPlatform
-                    )
-                    key to routed
-                }
-            }.awaitAll().toMap()
-        }
-
-        return journeys.map { journey ->
-            val updatedLegs = journey.legs.mapIndexed { idx, leg ->
-                if (leg is JourneyLeg.WalkLeg && leg.distanceMeters > 0) {
-                    val routed = resolvedByKey[walkPairKey(leg)] ?: return@mapIndexed leg
-                    val nextTransit = journey.legs.getOrNull(idx + 1) as? JourneyLeg.TransitLeg
-                    val prevTransit = journey.legs.getOrNull(idx - 1) as? JourneyLeg.TransitLeg
-                    val dur = routed.durationSeconds
-                    when {
-                        idx == 0 && nextTransit != null -> leg.copy(
-                            distanceMeters = routed.distanceMeters,
-                            startTimeSec = nextTransit.startTimeSec - dur,
-                            endTimeSec = nextTransit.startTimeSec,
-                            polyline = routed.points
-                        )
-                        prevTransit != null && nextTransit != null -> {
-                            val clampedEnd = minOf(prevTransit.endTimeSec + dur, nextTransit.startTimeSec)
-                                .coerceAtLeast(prevTransit.endTimeSec)
-                            leg.copy(
-                                distanceMeters = routed.distanceMeters,
-                                startTimeSec = prevTransit.endTimeSec,
-                                endTimeSec = clampedEnd,
-                                polyline = routed.points
-                            )
-                        }
-                        prevTransit != null -> leg.copy(
-                            distanceMeters = routed.distanceMeters,
-                            startTimeSec = prevTransit.endTimeSec,
-                            endTimeSec = prevTransit.endTimeSec + dur,
-                            polyline = routed.points
-                        )
-                        nextTransit != null -> {
-                            val prevEnd = journey.legs.getOrNull(idx - 1)?.endTimeSec ?: leg.startTimeSec
-                            val start = (nextTransit.startTimeSec - dur).coerceAtLeast(prevEnd)
-                            leg.copy(
-                                distanceMeters = routed.distanceMeters,
-                                startTimeSec = start,
-                                endTimeSec = nextTransit.startTimeSec.coerceAtLeast(start),
-                                polyline = routed.points
-                            )
-                        }
-                        else -> leg.copy(
-                            distanceMeters = routed.distanceMeters,
-                            endTimeSec = leg.startTimeSec + dur,
-                            polyline = routed.points
-                        )
-                    }
-                } else {
-                    leg
-                }
-            }
-
-            val firstWalk = updatedLegs.firstOrNull() as? JourneyLeg.WalkLeg
-            val firstTransit = updatedLegs.filterIsInstance<JourneyLeg.TransitLeg>().firstOrNull()
-            val updatedCatchability = if (firstWalk != null && firstTransit != null) {
-                val secondsUntilDep = (firstTransit.startTimeSec - referenceTimeSec).coerceAtLeast(0)
-                val margin = secondsUntilDep - firstWalk.durationSec
-                val status = when {
-                    margin >= 120 -> CatchabilityStatus.COMFORTABLE
-                    margin >= 0 -> CatchabilityStatus.HURRY
-                    else -> CatchabilityStatus.TOO_TIGHT
-                }
-                CatchabilityInfo(
-                    walkDistanceMeters = firstWalk.distanceMeters,
-                    walkTimeSeconds = firstWalk.durationSec,
-                    secondsUntilDeparture = secondsUntilDep,
-                    marginSeconds = margin,
-                    status = status
-                )
-            } else {
-                journey.catchability
-            }
-
-            journey.copy(
-                legs = updatedLegs,
-                departureTimeSec = updatedLegs.firstOrNull()?.startTimeSec ?: journey.departureTimeSec,
-                arrivalTimeSec = updatedLegs.lastOrNull()?.endTimeSec ?: journey.arrivalTimeSec,
-                catchability = updatedCatchability
-            )
-        }
-    }
-
-    private fun walkPairKey(leg: JourneyLeg.WalkLeg): String =
-        "${leg.fromLat},${leg.fromLon}->${leg.toLat},${leg.toLon}|${leg.fromName == leg.toName}"
+        referenceTimeSec: Int,
+        allowOnlineFallback: Boolean = false
+    ): List<TransitJourney> = OfflineFirstRouteSearchPipeline.reconcileWalkLegs(
+        journeys = journeys,
+        pedestrianRouter = pedestrianRouter,
+        settings = settings,
+        referenceTimeSec = referenceTimeSec,
+        allowOnlineFallback = allowOnlineFallback
+    )
 
     /**
      * Сканирует оставшуюся часть суток в пределах одного [RaptorSchedule]: если ночной пробел
@@ -1663,6 +2032,13 @@ class RouteResultsViewModel(
         private const val INITIAL_RESULTS_LIMIT = RoutingConfig.MAX_RESULTS_COUNT
         private const val LATER_RESULTS_LIMIT = 6
         private const val WALK_ONLY_THRESHOLD_METERS = 700.0
+        const val REALTIME_CACHE_MAX_AGE_MS = 180_000L
+        const val REALTIME_BG_REFRESH_MIN_AGE_MS = 20_000L
+        const val OSRM_BACKGROUND_TIMEOUT_MS = 2_000L
+        /** Если свежий GPS-fix ушёл дальше этого от кэшированного — фоново пересчитываем (без очистки списка). */
+        const val GPS_REFINE_RESEARCH_METERS = 150.0
+        /** Лимит «первой отрисовки»: меньше зондов Range-RAPTOR (10 вместо 18) и меньший stage-2 таргет. */
+        const val FIRST_PAINT_LIMIT = 4
 
         internal data class LastShownDepartureAnchor(
             val lastShownDate: LocalDate,

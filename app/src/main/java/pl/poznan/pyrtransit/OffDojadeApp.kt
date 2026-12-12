@@ -12,6 +12,7 @@ import org.maplibre.android.MapLibre
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.local.navigation.WalkShortcutRepository
+import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.realtime.VehicleDictionaryRepository
 import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
@@ -41,6 +42,7 @@ class OffDojadeApp : Application() {
             // Планируем фоновую автосинхронизацию оффлайн-расписания каждые 6 часов с учётом настройки Wi-Fi
             GtfsSyncWorker.scheduleBackgroundSync(this@OffDojadeApp, wifiOnly = wifiOnly)
             runCatching { get<WalkShortcutRepository>().preloadAllLearnedToCache() }
+            runCatching { get<PedestrianRouter>().preloadGraphIfPresent() }
             runCatching { get<SalesPointsRepository>().loadFromDiskCache() }
             runCatching { get<VehicleDictionaryRepository>().loadFromDiskCache() }
             runCatching {

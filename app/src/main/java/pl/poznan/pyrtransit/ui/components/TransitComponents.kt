@@ -74,6 +74,14 @@ import pl.poznan.pyrtransit.domain.model.TicketRecommendation
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.sales.JourneySalesPointHint
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
+import pl.poznan.pyrtransit.ui.designsystem.PyrCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrHintBanner
+import pl.poznan.pyrtransit.ui.designsystem.PyrHintTone
+import pl.poznan.pyrtransit.ui.designsystem.PyrRadius
+import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentOption
+import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentedRow
+import pl.poznan.pyrtransit.ui.designsystem.PyrSpacing
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.AppStrings
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.earlyDepartureBadge
@@ -277,8 +285,9 @@ fun RealtimeStatusBadge(
     status: RealtimeStatus,
     modifier: Modifier = Modifier
 ) {
+    val tokens = PyrTokens.current
     val isLive = status is RealtimeStatus.Live
-    val color = if (isLive) LiveGreen else OfflineGray
+    val color = if (isLive) tokens.liveActive else tokens.offlineMuted
     val text = if (isLive) "Live • ZTM" else "Offline"
 
     val dotAlpha = if (isLive) {
@@ -299,8 +308,9 @@ fun RealtimeStatusBadge(
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(50),
-        color = color.copy(alpha = 0.16f)
+        shape = PyrRadius.PillShape,
+        color = color.copy(alpha = 0.16f),
+        border = BorderStroke(PyrSpacing.BorderWidth, color.copy(alpha = 0.35f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -566,14 +576,11 @@ fun TicketRecommendationCard(
         "${s.zonesPrefix}: ${activeTicket.zones.joinToString(" + ")}"
     }
 
-    GlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        originalShape = RoundedCornerShape(12.dp),
-        glassShape = RoundedCornerShape(22.dp),
-        originalColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        variant = GlassSurfaceVariant.SUBTLE
+    val tokens = PyrTokens.current
+    PyrCard(
+        modifier = modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -582,63 +589,47 @@ fun TicketRecommendationCard(
                 Icon(
                     imageVector = Icons.Default.ConfirmationNumber,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(17.dp)
+                    tint = tokens.accentPrimary,
+                    modifier = Modifier.size(18.dp)
                 )
                 Text(
                     text = s.ticketRecommendationTitle,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = tokens.accentPrimaryContainer
+                ) {
+                    Text(
+                        text = zonesBadge,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        color = tokens.onAccentPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
             }
             if (activeTicket.hasZtmLegs) {
-                Spacer(Modifier.height(6.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        onClick = { showUlgowy = !showUlgowy },
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (showUlgowy) {
-                            MaterialTheme.colorScheme.tertiaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        }
-                    ) {
-                        Text(
-                            text = if (showUlgowy) s.tariffUlgowy else s.tariffNormal,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            color = if (showUlgowy) {
-                                MaterialTheme.colorScheme.onTertiaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
-                    ) {
-                        Text(
-                            text = zonesBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
+                Spacer(Modifier.height(10.dp))
+                PyrSegmentedRow(
+                    options = listOf(
+                        PyrSegmentOption(value = false, label = s.tariffNormal),
+                        PyrSegmentOption(value = true, label = s.tariffUlgowy)
+                    ),
+                    selected = showUlgowy,
+                    onSelect = { showUlgowy = it },
+                    equalWidth = true,
+                    compact = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
 
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
 
                 Row(
                     modifier = Modifier
@@ -713,61 +704,25 @@ fun TicketRecommendationCard(
                         ZtmTicketCalculator.formatPln(activeTicket.recommendedTimeTicketPricePln)
                     )
                     Spacer(Modifier.height(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = DelayAmber.copy(alpha = 0.14f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(8.dp),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = DelayAmber,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = localizedWarning,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
+                    PyrHintBanner(
+                        text = localizedWarning,
+                        tone = PyrHintTone.Warning,
+                        icon = Icons.Default.Warning
+                    )
                 }
             }
 
             if (activeTicket.hasRailLeg) {
                 Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(10.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Train,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (activeTicket.isRailWithinPoznan) {
-                                s.railTicketNoticeWithinPoznan
-                            } else {
-                                s.railTicketNoticeOutsidePoznan
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
+                PyrHintBanner(
+                    text = if (activeTicket.isRailWithinPoznan) {
+                        s.railTicketNoticeWithinPoznan
+                    } else {
+                        s.railTicketNoticeOutsidePoznan
+                    },
+                    tone = PyrHintTone.Info,
+                    icon = Icons.Rounded.Train
+                )
             }
 
             val showStationaryBoarding = nearbySalesPoint != null && !nearbySalesPoint.isTransferStop
@@ -776,83 +731,27 @@ fun TicketRecommendationCard(
 
             if (showStationaryBoarding || showStationaryTransfer) {
                 val hint = nearbySalesPoint!!
-                val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                val ticketAccent = if (isDarkCard) LiveGreen else MaterialTheme.colorScheme.primary
                 Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = ticketAccent.copy(alpha = if (isDarkCard) 0.14f else 0.10f),
-                    border = BorderStroke(0.75.dp, ticketAccent.copy(alpha = 0.35f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = onNearbySalesPointClick != null) {
-                            onNearbySalesPointClick?.invoke(hint)
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ConfirmationNumber,
-                            contentDescription = null,
-                            tint = ticketAccent,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = s.salesPointCompactTicketLine(hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (onNearbySalesPointClick != null) {
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = null,
-                                tint = ticketAccent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-                }
+                PyrHintBanner(
+                    text = s.salesPointCompactTicketLine(hint),
+                    tone = PyrHintTone.Success,
+                    icon = Icons.Default.ConfirmationNumber,
+                    onClick = if (onNearbySalesPointClick != null) {
+                        { onNearbySalesPointClick(hint) }
+                    } else {
+                        null
+                    },
+                    maxLines = 2
+                )
             } else if (showOnboardMachine) {
                 val fleetNum = onboardTicketMachineVehicleNumber!!
-                val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                val ticketAccent = if (isDarkCard) LiveGreen else MaterialTheme.colorScheme.primary
                 Spacer(Modifier.height(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = ticketAccent.copy(alpha = if (isDarkCard) 0.14f else 0.10f),
-                    border = BorderStroke(0.75.dp, ticketAccent.copy(alpha = 0.35f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ConfirmationNumber,
-                            contentDescription = null,
-                            tint = ticketAccent,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = s.onboardTicketMachineHint(fleetNum),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
+                PyrHintBanner(
+                    text = s.onboardTicketMachineHint(fleetNum),
+                    tone = PyrHintTone.Success,
+                    icon = Icons.Default.ConfirmationNumber,
+                    maxLines = 2
+                )
             }
         }
     }
@@ -867,17 +766,21 @@ private fun TicketOptionTile(
     bestBadge: String,
     modifier: Modifier = Modifier
 ) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val bestAccent = if (isDark) LiveGreen else MaterialTheme.colorScheme.primary
+    val tokens = PyrTokens.current
+    val bestAccent = tokens.accentPrimary
     val bg = if (isBest) {
-        bestAccent.copy(alpha = 0.14f)
+        bestAccent.copy(alpha = if (tokens.isDark) 0.16f else 0.12f)
     } else {
-        MaterialTheme.colorScheme.surface
+        tokens.surfaceInput
     }
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(10.dp),
-        color = bg
+        shape = PyrRadius.InputShape,
+        color = bg,
+        border = BorderStroke(
+            PyrSpacing.BorderWidth,
+            if (isBest) bestAccent.copy(alpha = 0.55f) else tokens.borderSubtle
+        )
     ) {
         Column(
             modifier = Modifier

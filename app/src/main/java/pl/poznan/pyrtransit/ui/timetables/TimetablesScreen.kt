@@ -124,6 +124,13 @@ import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.components.TimetableStopsMapView
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
 import pl.poznan.pyrtransit.ui.components.adaptiveModalScrimColor
+import pl.poznan.pyrtransit.ui.designsystem.PyrBottomSheet
+import pl.poznan.pyrtransit.ui.designsystem.PyrCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrLoadingIndicator
+import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentOption
+import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentedRow
+import pl.poznan.pyrtransit.ui.designsystem.PyrStopRow
+import pl.poznan.pyrtransit.ui.designsystem.PyrTextField
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.schedulesNoResults
 import pl.poznan.pyrtransit.ui.localization.schedulesSearchPlaceholder
@@ -385,26 +392,10 @@ private fun LinesBrowserView(
     val s = LocalStrings.current
 
     Column(modifier = modifier) {
-        OutlinedTextField(
+        PyrTextField(
             value = state.searchQuery,
             onValueChange = onSearchChange,
-            placeholder = {
-                Text(
-                    text = s.schedulesSearchPlaceholder,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                if (state.searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { onSearchChange("") }) {
-                        Icon(Icons.Default.Close, contentDescription = s.clear)
-                    }
-                }
-            },
-            singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            placeholder = s.schedulesSearchPlaceholder,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
@@ -422,85 +413,21 @@ private fun LinesBrowserView(
             )
         }
 
-        // Вкладки «Трамваи» / «Автобусы» / «Поезда» скрываются при активном поиске (ищем сразу по всем линиям и остановкам)
+        // Вкладки «Трамваи» / «Автобусы» / «Поезда» (`PyrSegmentedRow`) скрываются при активном поиске
         if (state.searchQuery.isBlank()) {
-            val isGlass = isLiquidGlassTheme
-            val tabContainerColor = if (isGlass) {
-                LocalLiquidGlassPalette.current.glassSurfaceSubtle
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
-            val selectedTab = when (state.categoryFilter) {
-                LineCategoryFilter.TRAMS -> 0
-                LineCategoryFilter.BUSES -> 1
-                LineCategoryFilter.RAIL -> 2
-            }
-            TabRow(
-                selectedTabIndex = selectedTab,
-                containerColor = tabContainerColor,
-                contentColor = MaterialTheme.colorScheme.onSurface
-            ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { onCategoryChange(LineCategoryFilter.TRAMS) },
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Default.Tram, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = s.filterTrams,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { onCategoryChange(LineCategoryFilter.BUSES) },
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Default.DirectionsBus, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = s.filterBuses,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { onCategoryChange(LineCategoryFilter.RAIL) },
-                    selectedContentColor = MaterialTheme.colorScheme.primary,
-                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    text = {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(Icons.Default.Train, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = s.filterRail,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                )
-            }
+            PyrSegmentedRow(
+                options = listOf(
+                    PyrSegmentOption(LineCategoryFilter.TRAMS, s.filterTrams, Icons.Default.Tram),
+                    PyrSegmentOption(LineCategoryFilter.BUSES, s.filterBuses, Icons.Default.DirectionsBus),
+                    PyrSegmentOption(LineCategoryFilter.RAIL, s.filterRail, Icons.Default.Train)
+                ),
+                selected = state.categoryFilter,
+                onSelect = onCategoryChange,
+                equalWidth = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            )
         }
 
         val matchingRoutes = state.filteredRoutes
@@ -509,7 +436,7 @@ private fun LinesBrowserView(
         when {
             state.isLoadingRoutes -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                    PyrLoadingIndicator(size = 30.dp, strokeWidth = 3.dp)
                 }
             }
 
@@ -520,12 +447,9 @@ private fun LinesBrowserView(
                         .padding(16.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    ) {
+                    PyrCard(modifier = Modifier.fillMaxWidth()) {
                         Column(
-                            modifier = Modifier.padding(20.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -701,90 +625,66 @@ private fun ScheduleStopSearchCard(
     onClick: () -> Unit
 ) {
     val s = LocalStrings.current
-    val modeIcon = when {
-        stop.hasRail && !stop.hasTram && !stop.hasBus -> Icons.Default.Train
-        stop.hasTram -> Icons.Default.Tram
-        else -> Icons.Default.DirectionsBus
-    }
     val zonesLabel = "${s.zonePrefix} ${stop.zones.joinToString("/").ifEmpty { "A" }}"
     val platformsSuffix = if (stop.platformCount > 1) s.mergedPlatformsSuffix(stop.platformCount) else ""
 
-    GlassSurface(
+    PyrCard(
         onClick = onClick,
-        originalShape = RoundedCornerShape(14.dp),
-        glassShape = RoundedCornerShape(18.dp),
-        originalColor = MaterialTheme.colorScheme.surface,
-        originalBorder = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = modeIcon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp)
+            PyrStopRow(
+                stopName = stop.displayName,
+                subtitle = "$zonesLabel$platformsSuffix",
+                zones = stop.zones.ifEmpty { listOf("A") },
+                hasTram = stop.hasTram,
+                hasBus = stop.hasBus,
+                hasRail = stop.hasRail,
+                showZoneA = true,
+                showStopMarkerDot = true,
+                emphasized = false,
+                trailingContent = {
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = stop.displayName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "$zonesLabel$platformsSuffix",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (stop.lines.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        stop.lines.take(8).forEach { line ->
-                            Surface(
-                                shape = RoundedCornerShape(5.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-                            ) {
-                                Text(
-                                    text = line,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                )
-                            }
-                        }
-                        if (stop.lines.size > 8) {
+            if (stop.lines.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    stop.lines.take(8).forEach { line ->
+                        Surface(
+                            shape = RoundedCornerShape(5.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                        ) {
                             Text(
-                                text = "+${stop.lines.size - 8}",
+                                text = line,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.align(Alignment.CenterVertically)
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
                             )
                         }
                     }
+                    if (stop.lines.size > 8) {
+                        Text(
+                            text = "+${stop.lines.size - 8}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
                 }
             }
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }
@@ -811,7 +711,7 @@ private fun RouteStopsView(
 
         if (state.isLoadingTimetable) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator()
+                PyrLoadingIndicator(size = 30.dp, strokeWidth = 3.dp)
             }
             return
         }
@@ -1524,17 +1424,10 @@ private fun ZtmAlertsBottomSheet(
         }
     }
 
-    val isGlass = isLiquidGlassTheme
-    ModalBottomSheet(
+    PyrBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = adaptiveDialogContainerColor(),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        scrimColor = adaptiveModalScrimColor(),
-        shape = RoundedCornerShape(
-            topStart = if (isGlass) 28.dp else 24.dp,
-            topEnd = if (isGlass) 28.dp else 24.dp
-        )
+        containerColor = adaptiveDialogContainerColor()
     ) {
         Column(
             modifier = Modifier

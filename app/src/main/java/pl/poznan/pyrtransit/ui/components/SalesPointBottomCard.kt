@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -17,7 +18,6 @@ import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -34,6 +34,9 @@ import androidx.compose.ui.unit.dp
 import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.sales.SalesPointFinder
 import pl.poznan.pyrtransit.domain.sales.SalesPointOpenStatus
+import pl.poznan.pyrtransit.ui.designsystem.PyrIconButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrSheetCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.AppStrings
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.salesPointClosedWord
@@ -58,15 +61,16 @@ fun SalesPointBottomCard(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val accent = if (isDark) LiveGreen else Color(0xFF15803D)
+    val tokens = PyrTokens.current
+    val isDark = tokens.isDark
+    val accent = tokens.accentPrimary
 
     val openStatus = remember(point.id, point.workdays, point.saturday, point.sunday) {
         SalesPointFinder.evaluateOpenStatus(point, LocalDateTime.now(SalesPointFinder.WARSAW_ZONE))
     }
     val statusColor = when (openStatus) {
         SalesPointOpenStatus.Open24h, is SalesPointOpenStatus.OpenUntil -> accent
-        SalesPointOpenStatus.Closed -> OfflineGray
+        SalesPointOpenStatus.Closed -> tokens.offlineMuted
     }
     val hoursSummary = remember(point.id, point.workdays, point.saturday, point.sunday, s.localeTag) {
         formatCompactOpeningHours(point, s)
@@ -75,20 +79,14 @@ fun SalesPointBottomCard(
         s.salesPointPaymentLabel(point.payment, slashStyle = true)
     }
 
-    GlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        originalShape = RoundedCornerShape(16.dp),
-        glassShape = RoundedCornerShape(22.dp),
-        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.97f),
-        originalShadowElevation = 8.dp,
-        originalBorder = BorderStroke(1.dp, accent.copy(alpha = 0.65f)),
-        variant = GlassSurfaceVariant.ELEVATED,
-        glassAccentColor = accent
+    PyrSheetCard(
+        modifier = modifier,
+        accentBorderColor = accent,
+        showDragHandle = true,
+        contentPadding = PaddingValues(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Top,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -192,16 +190,15 @@ fun SalesPointBottomCard(
                 }
             }
 
-            IconButton(
+            PyrIconButton(
+                icon = Icons.Default.Close,
+                contentDescription = s.close,
                 onClick = onDismiss,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = s.close,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
+                size = 30.dp,
+                iconSize = 16.dp,
+                containerColor = tokens.surfaceInput,
+                borderColor = tokens.borderSubtle
+            )
         }
     }
 }

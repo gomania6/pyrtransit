@@ -109,7 +109,7 @@ class ReverseGeocoder(
     private suspend fun querySystemReverseGeocoder(lat: Double, lon: Double): AddressResult? {
         if (!Geocoder.isPresent()) return null
         val geocoder = Geocoder(context, Locale("pl", "PL"))
-        return withTimeoutOrNull(1_800L) {
+        return withTimeoutOrNull(1_500L) {
             runCatching {
                 val list: List<Address> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     suspendCancellableCoroutine { cont ->

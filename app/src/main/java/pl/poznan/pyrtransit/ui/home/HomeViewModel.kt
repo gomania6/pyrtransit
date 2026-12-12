@@ -265,8 +265,8 @@ class HomeViewModel(
                 )
             }
 
-            val loc = (locationProvider.getStrictCurrentLocation() as? StrictLocationResult.Success)?.location
-            realtimeRepository.refreshOnce()
+            val loc = locationProvider.getLastKnownLocationSync()
+                ?: (locationProvider.getStrictCurrentLocation() as? StrictLocationResult.Success)?.location
             _uiState.update {
                 it.copy(
                     userLocation = loc,
@@ -274,6 +274,10 @@ class HomeViewModel(
                 )
             }
             recomputeNearbyBoards()
+            // Фоновое обновление GTFS-RT без блокировки стартового экрана
+            viewModelScope.launch {
+                runCatching { realtimeRepository.refreshOnce() }
+            }
         }
     }
 
@@ -732,9 +736,39 @@ class HomeViewModel(
         recordTripHistory(from, to, via)
     }
 
+    private fun resolveLocalStopCoords(
+        stopId: String?,
+        stopName: String?,
+        fallbackLat: Double,
+        fallbackLon: Double
+    ): Pair<Double, Double> {
+        if (fallbackLat != 0.0 || fallbackLon != 0.0) {
+            return fallbackLat to fallbackLon
+        }
+        val graph = transitGraphRepository.graph.value ?: return fallbackLat to fallbackLon
+        if (!stopId.isNullOrBlank()) {
+            graph.stopIdToIndex[stopId]?.let { idx ->
+                return graph.stopLats[idx] to graph.stopLons[idx]
+            }
+        }
+        if (!stopName.isNullOrBlank()) {
+            val norm = RaptorData.normalizeStopName(stopName)
+            graph.stopIndicesByNormalizedName[norm]?.firstOrNull()?.let { idx ->
+                return graph.stopLats[idx] to graph.stopLons[idx]
+            }
+        }
+        return fallbackLat to fallbackLon
+    }
+
     fun prepareRouteFromHistory(entry: TripHistoryEntry) {
         val from: RouteEndpoint? = when {
-            !entry.fromStopId.isNullOrBlank() && !entry.fromName.isNullOrBlank() ->
+            !entry.fromStopId.isNullOrBlank() && !entry.fromName.isNullOrBlank() -> {
+                val (lat, lon) = resolveLocalStopCoords(
+                    stopId = entry.fromStopId,
+                    stopName = entry.fromName,
+                    fallbackLat = entry.fromLat ?: 0.0,
+                    fallbackLon = entry.fromLon ?: 0.0
+                )
                 RouteEndpoint.Stop(
                     StopGroup(
                         displayName = entry.fromName,
@@ -742,10 +776,11 @@ class HomeViewModel(
                         stopIds = listOf(entry.fromStopId),
                         zones = listOf("A"),
                         platformCount = 1,
-                        latitude = entry.fromLat ?: 0.0,
-                        longitude = entry.fromLon ?: 0.0
+                        latitude = lat,
+                        longitude = lon
                     )
                 )
+            }
             !entry.fromName.isNullOrBlank() && entry.fromLat != null && entry.fromLon != null ->
                 RouteEndpoint.Address(
                     AddressResult(
@@ -760,7 +795,13 @@ class HomeViewModel(
         }
 
         val via: RouteEndpoint? = when {
-            !entry.viaStopId.isNullOrBlank() && !entry.viaName.isNullOrBlank() ->
+            !entry.viaStopId.isNullOrBlank() && !entry.viaName.isNullOrBlank() -> {
+                val (lat, lon) = resolveLocalStopCoords(
+                    stopId = entry.viaStopId,
+                    stopName = entry.viaName,
+                    fallbackLat = entry.viaLat ?: 0.0,
+                    fallbackLon = entry.viaLon ?: 0.0
+                )
                 RouteEndpoint.Stop(
                     StopGroup(
                         displayName = entry.viaName,
@@ -768,10 +809,11 @@ class HomeViewModel(
                         stopIds = listOf(entry.viaStopId),
                         zones = listOf("A"),
                         platformCount = 1,
-                        latitude = entry.viaLat ?: 0.0,
-                        longitude = entry.viaLon ?: 0.0
+                        latitude = lat,
+                        longitude = lon
                     )
                 )
+            }
             !entry.viaName.isNullOrBlank() && entry.viaLat != null && entry.viaLon != null ->
                 RouteEndpoint.Address(
                     AddressResult(
@@ -786,6 +828,12 @@ class HomeViewModel(
         }
 
         val to: RouteEndpoint = if (!entry.toStopId.isNullOrBlank()) {
+            val (lat, lon) = resolveLocalStopCoords(
+                stopId = entry.toStopId,
+                stopName = entry.toName,
+                fallbackLat = entry.toLat,
+                fallbackLon = entry.toLon
+            )
             RouteEndpoint.Stop(
                 StopGroup(
                     displayName = entry.toName,
@@ -793,8 +841,8 @@ class HomeViewModel(
                     stopIds = listOf(entry.toStopId),
                     zones = listOf("A"),
                     platformCount = 1,
-                    latitude = entry.toLat,
-                    longitude = entry.toLon
+                    latitude = lat,
+                    longitude = lon
                 )
             )
         } else {
@@ -926,13 +974,12 @@ class HomeViewModel(
      * (остановки или точного адреса/дома) только после строгой проверки доступности GPS.
      */
     suspend fun prepareQuickRouteToEndpointFromGps(target: RouteEndpoint): Boolean {
-        val strictLoc = locationProvider.getStrictCurrentLocation()
-        if (strictLoc !is StrictLocationResult.Success) {
-            return false
-        }
+        val resolvedLoc = locationProvider.getLastKnownLocationSync()
+            ?: (locationProvider.getStrictCurrentLocation() as? StrictLocationResult.Success)?.location
+            ?: return false
         _uiState.update {
             it.copy(
-                userLocation = strictLoc.location,
+                userLocation = resolvedLoc,
                 fromEndpoint = null,
                 fromQuery = "",
                 toEndpoint = target,
@@ -956,27 +1003,29 @@ class HomeViewModel(
     }
 
     suspend fun prepareQuickRouteFromGps(stopId: String, stopName: String): Boolean {
+        val (lat, lon) = resolveLocalStopCoords(stopId, stopName, 0.0, 0.0)
         val group = StopGroup(
             displayName = stopName,
             primaryStopId = stopId,
             stopIds = listOf(stopId),
             zones = listOf("A"),
             platformCount = 1,
-            latitude = 0.0,
-            longitude = 0.0
+            latitude = lat,
+            longitude = lon
         )
         return prepareQuickRouteToEndpointFromGps(RouteEndpoint.Stop(group))
     }
 
     fun prepareRouteSearchToStopId(stopId: String, stopName: String) {
+        val (lat, lon) = resolveLocalStopCoords(stopId, stopName, 0.0, 0.0)
         val group = StopGroup(
             displayName = stopName,
             primaryStopId = stopId,
             stopIds = listOf(stopId),
             zones = listOf("A"),
             platformCount = 1,
-            latitude = 0.0,
-            longitude = 0.0
+            latitude = lat,
+            longitude = lon
         )
         val target = RouteEndpoint.Stop(group)
         _uiState.update {
@@ -1196,14 +1245,20 @@ class HomeViewModel(
             )
         }
         val stopPair = resolveQuickDestinationStop(dest) ?: return null
+        val (lat, lon) = resolveLocalStopCoords(
+            stopId = stopPair.first,
+            stopName = stopPair.second,
+            fallbackLat = saved?.latitude ?: 0.0,
+            fallbackLon = saved?.longitude ?: 0.0
+        )
         val group = StopGroup(
             displayName = stopPair.second,
             primaryStopId = stopPair.first,
             stopIds = listOf(stopPair.first),
             zones = listOf("A"),
             platformCount = 1,
-            latitude = saved?.latitude ?: 0.0,
-            longitude = saved?.longitude ?: 0.0
+            latitude = lat,
+            longitude = lon
         )
         return RouteEndpoint.Stop(group)
     }

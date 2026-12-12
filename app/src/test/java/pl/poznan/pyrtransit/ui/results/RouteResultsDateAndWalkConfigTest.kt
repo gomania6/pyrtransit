@@ -6,6 +6,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.config.ZtmTariffConfig
+import pl.poznan.pyrtransit.data.location.LocationProvider
+import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.domain.model.CheapestTicketChoice
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.LegStop
@@ -228,5 +230,25 @@ class RouteResultsDateAndWalkConfigTest {
         )
         assertTrue("Expected 'Послезавтра' prefix, got: $dayAfterTitle", dayAfterTitle.startsWith("Послезавтра, "))
         assertTrue("Expected day '2' in title, got: $dayAfterTitle", dayAfterTitle.contains("2"))
+    }
+
+    @Test
+    fun offlineFirstInstantWalkAndTimeouts_eliminateBlockingNetworkDelays() {
+        val router = PedestrianRouter(inMemoryGraph = null, walkingRouteProvider = null)
+        val t0 = System.nanoTime()
+        val fast = router.routeFastSync(
+            fromLat = 52.3400,
+            fromLon = 16.8200,
+            toLat = 52.3440,
+            toLon = 16.8240
+        )
+        val elapsedMs = (System.nanoTime() - t0) / 1_000_000L
+        assertTrue("Local fast walk must finish instantly (< 50 ms), took ${elapsedMs}ms", elapsedMs < 50L)
+        assertTrue("Distance must be positive", fast.distanceMeters > 400)
+        assertTrue("Duration must be positive", fast.durationSeconds > 60)
+
+        assertTrue("GPS timeout must be <= 1500 ms", LocationProvider.STRICT_GPS_TIMEOUT_MS <= 1_500L)
+        assertEquals(2_000L, RouteResultsViewModel.OSRM_BACKGROUND_TIMEOUT_MS)
+        assertEquals(180_000L, RouteResultsViewModel.REALTIME_CACHE_MAX_AGE_MS)
     }
 }

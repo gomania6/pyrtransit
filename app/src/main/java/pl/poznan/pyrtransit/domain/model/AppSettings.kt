@@ -234,20 +234,27 @@ data class TripSettings(
         return excludedZones.none { it.trim().equals(normalized, ignoreCase = true) }
     }
 
+    val activeFiltersCount: Int
+        get() {
+            var count = 0
+            if (routePreference != RoutePreference.BEST) count++
+            if (avoidTransfers) count++
+            if (excludeBuses) count++
+            if (enabledTransportModes != TransportMode.ALL) count++
+            if (excludedLines.isNotEmpty()) count++
+            if (preferredLines.isNotEmpty()) count++
+            if (excludedZones.isNotEmpty()) count++
+            if (lowFloorOnly) count++
+            if (minTransferMinutes != RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES) count++
+            if (allowRiskyTransfers) count++
+            if (walkingPace != WalkingPace.NORMAL) count++
+            if (maxOriginWalkMeters != RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()) count++
+            if (maxAccessWalkMinutes != RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES) count++
+            return count
+        }
+
     val hasActiveFilters: Boolean
-        get() = routePreference != RoutePreference.BEST ||
-            avoidTransfers ||
-            excludeBuses ||
-            enabledTransportModes != TransportMode.ALL ||
-            excludedLines.isNotEmpty() ||
-            preferredLines.isNotEmpty() ||
-            excludedZones.isNotEmpty() ||
-            lowFloorOnly ||
-            minTransferMinutes != RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES ||
-            allowRiskyTransfers ||
-            walkingPace != WalkingPace.NORMAL ||
-            maxOriginWalkMeters != RoutingConfig.MAX_INITIAL_WALK_METERS.toInt() ||
-            maxAccessWalkMinutes != RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES
+        get() = activeFiltersCount > 0
 }
 
 data class TripNotificationSettings(
@@ -271,5 +278,6 @@ data class AppSettings(
     val mapMaxFps: Int = 60,
     val highAccuracyGps: Boolean = true,
     val powerTrackingMode: PowerTrackingMode = PowerTrackingMode.BALANCED,
-    val batteryOptimizationPromptShown: Boolean = false
+    val batteryOptimizationPromptShown: Boolean = false,
+    val isDeveloperModeEnabled: Boolean = false
 )

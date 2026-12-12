@@ -244,36 +244,17 @@ class RaptorData(
         DoubleArray(stopCount) { stopLons[idxs[it]] }
     }
 
+    private val spatialGrid: StopSpatialGrid by lazy {
+        StopSpatialGrid(stopLats, stopLons)
+    }
+
     override fun forEachStopWithinRadius(
         lat: Double,
         lon: Double,
         maxMeters: Double,
         action: (stopIdx: Int, distMeters: Double) -> Unit
     ) {
-        if (stopCount == 0 || maxMeters < 0.0) return
-        val latDelta = maxMeters / pl.poznan.pyrtransit.data.gtfs.GeoUtils.METERS_PER_DEG_LAT
-        val minLat = lat - latDelta
-        val maxLat = lat + latDelta
-        val maxDistSq = maxMeters * maxMeters
-
-        var lo = 0
-        var hi = stopCount
-        while (lo < hi) {
-            val mid = (lo + hi) ushr 1
-            if (latSortedLats[mid] < minLat) lo = mid + 1 else hi = mid
-        }
-
-        var pos = lo
-        while (pos < stopCount) {
-            val candLat = latSortedLats[pos]
-            if (candLat > maxLat) break
-            val candLon = latSortedLons[pos]
-            val distSq = pl.poznan.pyrtransit.data.gtfs.GeoUtils.fastFlatDistanceSqMeters(lat, lon, candLat, candLon)
-            if (distSq <= maxDistSq) {
-                action(latSortedIndices[pos], kotlin.math.sqrt(distSq))
-            }
-            pos++
-        }
+        spatialGrid.forEachStopWithinRadius(lat, lon, maxMeters, action)
     }
 
     /** Кэш радиусного поиска соседних остановок (убирает повторное сканирование координат). */

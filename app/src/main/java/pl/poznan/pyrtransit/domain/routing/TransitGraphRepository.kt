@@ -167,9 +167,8 @@ class TransitGraphRepository(
     }
 
     fun setActiveSearchRequest(request: RouteSearchRequest) {
-        // При каждом новом/повторном поиске с главного экрана сбрасываем кэш списка,
-        // чтобы маршруты пересчитывались заново с актуального времени
-        cachedRouteResults = null
+        // Не удаляем сессионный LRU-кэш (`routeCache` / `cachedRouteResults`) при возврате и повторном
+        // выборе маршрута: актуальность и Stale-While-Revalidate управляются по TTL в `RaptorRouteCache`.
         _activeSearchRequest.value = request
     }
 
@@ -605,9 +604,32 @@ class TransitGraphRepository(
      * Строит (или мгновенно оборачивает `mmap`-граф из нужного слота `current`/`previous`)
      * RAPTOR на произвольную дату [date] и опциональное время суток [timeOfDaySec].
      */
+    /**
+     * Быстрый путь без mutex: если граф на нужную дату уже в памяти, поиск маршрута не должен ждать,
+     * пока фоновая задача (прогрев «завтра», GTFS-синк, ребилд) держит мьютекс.
+     */
+    private fun peekCachedGraphForDate(date: LocalDate, timeOfDaySec: Int?): RaptorSchedule? {
+        val dateInt = ServiceCalendarResolver.toYyyymmdd(date)
+        val candidates = listOfNotNull(
+            _graph.value?.takeIf { it.serviceDateYyyymmdd == dateInt },
+            cachedAlternateDayGraph?.takeIf { it.first == dateInt }?.second
+        )
+        return candidates.firstOrNull { g ->
+            g.stopCount > 0 && (g !is MmapRaptorSchedule || timeOfDaySec == null || g.hasServiceForDate(date, timeOfDaySec))
+        }
+    }
+
     suspend fun buildGraphForDate(
         date: LocalDate,
         timeOfDaySec: Int? = null
+    ): RaptorSchedule? {
+        peekCachedGraphForDate(date, timeOfDaySec)?.let { return it }
+        return buildGraphForDateLocked(date, timeOfDaySec)
+    }
+
+    private suspend fun buildGraphForDateLocked(
+        date: LocalDate,
+        timeOfDaySec: Int?
     ): RaptorSchedule? = mutex.withLock {
         val dateInt = ServiceCalendarResolver.toYyyymmdd(date)
         val todayGraph = _graph.value

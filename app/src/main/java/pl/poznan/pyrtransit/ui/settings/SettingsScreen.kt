@@ -49,6 +49,9 @@ import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.GpsFixed
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Map
@@ -99,8 +102,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -128,6 +134,38 @@ import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
+import pl.poznan.pyrtransit.ui.designsystem.PyrButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrButtonVariant
+import pl.poznan.pyrtransit.ui.designsystem.PyrCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrDialog
+import pl.poznan.pyrtransit.ui.designsystem.PyrDropdownOption
+import pl.poznan.pyrtransit.ui.designsystem.PyrDropdownSelector
+import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentOption
+import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentedRow
+import pl.poznan.pyrtransit.domain.routing.RouteTimelineSnapshot
+import pl.poznan.pyrtransit.ui.designsystem.PyrCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrSwitchRow
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastBanner
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastMessage
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastTone
+import pl.poznan.pyrtransit.ui.localization.devModeCacheClearedMessage
+import pl.poznan.pyrtransit.ui.localization.devModeClearRouteCacheButton
+import pl.poznan.pyrtransit.ui.localization.devModeCopiedToClipboard
+import pl.poznan.pyrtransit.ui.localization.devModeCopyAllReportButton
+import pl.poznan.pyrtransit.ui.localization.devModeCountdownMessage
+import pl.poznan.pyrtransit.ui.localization.devModeEnabledMessage
+import pl.poznan.pyrtransit.ui.localization.devModeGtfsLabel
+import pl.poznan.pyrtransit.ui.localization.devModeNoTimelinesYet
+import pl.poznan.pyrtransit.ui.localization.devModeOfflineDbSummaryTitle
+import pl.poznan.pyrtransit.ui.localization.devModeRecentTimelinesTitle
+import pl.poznan.pyrtransit.ui.localization.devModeSalesPointsCountLabel
+import pl.poznan.pyrtransit.ui.localization.devModeSectionSubtitle
+import pl.poznan.pyrtransit.ui.localization.devModeSectionTitle
+import pl.poznan.pyrtransit.ui.localization.devModeStopsCountLabel
+import pl.poznan.pyrtransit.ui.localization.devModeToggleLabel
+import pl.poznan.pyrtransit.ui.localization.devModeVehiclesCountLabel
+import pl.poznan.pyrtransit.ui.designsystem.PyrTextField
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.autoUpdateWifiOnlyDesc
 import pl.poznan.pyrtransit.ui.localization.autoUpdateWifiOnlyTitle
@@ -167,7 +205,8 @@ private enum class SettingsSubpage {
     MAP_AND_LOCATION,
     DATA_AND_SCHEDULE,
     APPEARANCE,
-    ABOUT
+    ABOUT,
+    DEVELOPER
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -180,9 +219,12 @@ fun SettingsScreen(
 ) {
     val settings by viewModel.appSettings.collectAsStateWithLifecycle()
     val storage by viewModel.storageStatus.collectAsStateWithLifecycle()
+    val recentTimelines by viewModel.recentTimelines.collectAsStateWithLifecycle()
     val s = LocalStrings.current
+    val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
     var currentSubpage by rememberSaveable { mutableStateOf(SettingsSubpage.ROOT) }
+    var toastMessage by remember { mutableStateOf<PyrToastMessage?>(null) }
 
     BackHandler(enabled = currentSubpage != SettingsSubpage.ROOT) {
         currentSubpage = SettingsSubpage.ROOT
@@ -196,6 +238,7 @@ fun SettingsScreen(
         SettingsSubpage.DATA_AND_SCHEDULE -> s.settingsDataScheduleCategoryTitle
         SettingsSubpage.APPEARANCE -> s.appearanceSection
         SettingsSubpage.ABOUT -> s.aboutSectionTitle
+        SettingsSubpage.DEVELOPER -> s.devModeSectionTitle()
     }
 
     val showNavBack = showBackButton || currentSubpage != SettingsSubpage.ROOT
@@ -300,11 +343,50 @@ fun SettingsScreen(
                 )
 
                 SettingsSubpage.ABOUT -> AboutSubpage(
-                    storage = storage
+                    storage = storage,
+                    isDeveloperModeEnabled = settings.isDeveloperModeEnabled,
+                    onEnableDeveloperMode = {
+                        viewModel.setDeveloperModeEnabled(true)
+                        toastMessage = PyrToastMessage(
+                            text = s.devModeEnabledMessage(),
+                            tone = PyrToastTone.Success
+                        )
+                    },
+                    onShowToast = { msg, tone ->
+                        toastMessage = PyrToastMessage(text = msg, tone = tone)
+                    }
+                )
+
+                SettingsSubpage.DEVELOPER -> DeveloperSubpage(
+                    storage = storage,
+                    recentTimelines = recentTimelines,
+                    isDeveloperModeEnabled = settings.isDeveloperModeEnabled,
+                    onSetDeveloperModeEnabled = { enabled ->
+                        viewModel.setDeveloperModeEnabled(enabled)
+                        if (!enabled) {
+                            currentSubpage = SettingsSubpage.ROOT
+                        }
+                    },
+                    onClearRouteCache = {
+                        viewModel.clearSessionRouteCache()
+                        toastMessage = PyrToastMessage(
+                            text = s.devModeCacheClearedMessage(),
+                            tone = PyrToastTone.Success
+                        )
+                    },
+                    onShowToast = { msg, tone ->
+                        toastMessage = PyrToastMessage(text = msg, tone = tone)
+                    }
                 )
             }
         }
         }
+        PyrToastBanner(
+            message = toastMessage,
+            onDismiss = { toastMessage = null },
+            bottomOffset = 16.dp + floatingBottom,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
     }
 }
 
@@ -457,30 +539,27 @@ private fun SettingsRootContent(
 
                     HorizontalDivider()
 
-                    // Скорость (темп) и радиус пеших подходов
+                    // Скорость (темп) и радиус пеших подходов (`PyrSegmentedRow`)
                     Text(
                         text = s.walkingPaceLabel,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        WalkingPace.entries.forEach { pace ->
+                    PyrSegmentedRow(
+                        options = WalkingPace.entries.map { pace ->
                             val label = when (pace) {
                                 WalkingPace.SLOW -> s.paceSlow
                                 WalkingPace.NORMAL -> s.paceNormal
                                 WalkingPace.FAST -> s.paceFast
                             }
-                            FilterChip(
-                                selected = trip.walkingPace == pace,
-                                onClick = { viewModel.setWalkingPace(pace) },
-                                label = { Text(label) }
-                            )
-                        }
-                    }
+                            PyrSegmentOption(pace, label)
+                        },
+                        selected = trip.walkingPace,
+                        onSelect = viewModel::setWalkingPace,
+                        equalWidth = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -506,22 +585,19 @@ private fun SettingsRootContent(
                             softWrap = false
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
+                    PyrSegmentedRow(
+                        options = listOf(
                             pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_5_MIN,
                             pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_10_MIN,
                             pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_15_MIN
-                        ).forEach { limitMin ->
-                            FilterChip(
-                                selected = trip.maxAccessWalkMinutes == limitMin,
-                                onClick = { viewModel.setMaxAccessWalkMinutes(limitMin) },
-                                label = { Text("$limitMin ${s.minShort}") }
-                            )
-                        }
-                    }
+                        ).map { limitMin ->
+                            PyrSegmentOption(limitMin, "$limitMin ${s.minShort}")
+                        },
+                        selected = trip.maxAccessWalkMinutes,
+                        onSelect = viewModel::setMaxAccessWalkMinutes,
+                        equalWidth = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     HorizontalDivider()
 
@@ -691,6 +767,14 @@ private fun SettingsRootContent(
                     subtitle = s.settingsAboutCategoryDesc,
                     onClick = { onOpenSubpage(SettingsSubpage.ABOUT) }
                 )
+                if (settings.isDeveloperModeEnabled) {
+                    SettingsCategoryCard(
+                        icon = Icons.Default.BugReport,
+                        title = s.devModeSectionTitle(),
+                        subtitle = s.devModeSectionSubtitle(),
+                        onClick = { onOpenSubpage(SettingsSubpage.DEVELOPER) }
+                    )
+                }
             }
         }
     }
@@ -1769,34 +1853,38 @@ private fun DataAndScheduleSubpage(
                     HorizontalDivider()
 
                     // Принудительная проверка обновлений (открывает экран синхронизации и карты)
-                    Button(
+                    PyrButton(
+                        text = s.forceCheckUpdatesAction,
+                        leadingIcon = Icons.Default.CloudSync,
+                        variant = PyrButtonVariant.Primary,
                         onClick = onOpenSyncAndMap,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.CloudSync, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(s.forceCheckUpdatesAction)
-                    }
+                        modifier = Modifier.fillMaxWidth()
+                    )
 
                     // Очистка и пересборка кэша RAPTOR
-                    OutlinedButton(
-                        onClick = viewModel::rebuildGraphCache,
+                    var confirmRebuildCache by remember { mutableStateOf(false) }
+                    PyrButton(
+                        text = s.rebuildGraphCacheAction,
+                        leadingIcon = Icons.Default.RestartAlt,
+                        variant = PyrButtonVariant.Secondary,
+                        loading = storage.isRebuildingCache,
                         enabled = !storage.isRebuildingCache,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        if (storage.isRebuildingCache) {
-                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                        } else {
-                            Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = s.rebuildGraphCacheAction,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        onClick = { confirmRebuildCache = true },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (confirmRebuildCache) {
+                        PyrDialog(
+                            title = s.rebuildGraphCacheAction,
+                            message = s.settingsDataScheduleCategoryDesc,
+                            icon = Icons.Default.RestartAlt,
+                            confirmText = s.rebuildGraphCacheAction,
+                            dismissText = s.cancelLabel,
+                            onDismissRequest = { confirmRebuildCache = false },
+                            onConfirm = {
+                                confirmRebuildCache = false
+                                viewModel.rebuildGraphCache()
+                            }
+                        )
                     }
                 }
             }
@@ -1825,66 +1913,55 @@ private fun AppearanceSubpage(
             )
         }
         item {
-            GlassSurface(
-                originalShape = RoundedCornerShape(16.dp),
-                glassShape = RoundedCornerShape(24.dp),
-                originalColor = MaterialTheme.colorScheme.surface
-            ) {
+            PyrCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.Language, contentDescription = null, tint = PyrTokens.current.accentPrimary)
                         Text(
                             text = s.languageLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = PyrTokens.current.textPrimary
                         )
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        AppLanguage.entries.forEach { lang ->
-                            FilterChip(
-                                selected = settings.language == lang,
-                                onClick = { viewModel.setLanguage(lang) },
-                                label = { Text(s.languageName(lang)) }
-                            )
-                        }
-                    }
+                    PyrDropdownSelector(
+                        selectedLabel = s.languageName(settings.language),
+                        options = AppLanguage.entries.map { lang ->
+                            PyrDropdownOption(value = lang, label = s.languageName(lang))
+                        },
+                        selected = settings.language,
+                        onSelect = viewModel::setLanguage,
+                        leadingIcon = Icons.Default.Language
+                    )
 
-                    HorizontalDivider()
+                    HorizontalDivider(color = PyrTokens.current.borderSubtle)
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Default.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        Icon(Icons.Default.DarkMode, contentDescription = null, tint = PyrTokens.current.accentPrimary)
                         Text(
                             text = s.themeLabel,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = PyrTokens.current.textPrimary
                         )
                     }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ThemeMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = settings.themeMode == mode,
-                                onClick = { viewModel.setThemeMode(mode) },
-                                label = { Text(s.themeName(mode)) }
-                            )
-                        }
-                    }
+                    PyrDropdownSelector(
+                        selectedLabel = s.themeName(settings.themeMode),
+                        options = ThemeMode.entries.map { mode ->
+                            PyrDropdownOption(value = mode, label = s.themeName(mode))
+                        },
+                        selected = settings.themeMode,
+                        onSelect = viewModel::setThemeMode,
+                        leadingIcon = Icons.Default.DarkMode
+                    )
                 }
             }
         }
@@ -1893,10 +1970,14 @@ private fun AppearanceSubpage(
 
 @Composable
 private fun AboutSubpage(
-    storage: StorageStatusInfo
+    storage: StorageStatusInfo,
+    isDeveloperModeEnabled: Boolean,
+    onEnableDeveloperMode: () -> Unit,
+    onShowToast: (String, PyrToastTone) -> Unit
 ) {
     val s = LocalStrings.current
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
+    var versionTapCount by remember { mutableStateOf(0) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1932,7 +2013,29 @@ private fun AboutSubpage(
                             Text(
                                 text = s.aboutVersionLabel(BuildConfig.VERSION_NAME),
                                 style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        if (isDeveloperModeEnabled) {
+                                            onShowToast(s.devModeEnabledMessage(), PyrToastTone.Info)
+                                            return@clickable
+                                        }
+                                        val next = versionTapCount + 1
+                                        if (next >= 7) {
+                                            versionTapCount = 0
+                                            onEnableDeveloperMode()
+                                        } else {
+                                            versionTapCount = next
+                                            if (next >= 4) {
+                                                onShowToast(
+                                                    s.devModeCountdownMessage(7 - next),
+                                                    PyrToastTone.Info
+                                                )
+                                            }
+                                        }
+                                    }
+                                    .padding(vertical = 2.dp, horizontal = 2.dp)
                             )
                         }
                     }
@@ -1969,6 +2072,159 @@ private fun AboutSubpage(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeveloperSubpage(
+    storage: StorageStatusInfo,
+    recentTimelines: List<RouteTimelineSnapshot>,
+    isDeveloperModeEnabled: Boolean,
+    onSetDeveloperModeEnabled: (Boolean) -> Unit,
+    onClearRouteCache: () -> Unit,
+    onShowToast: (String, PyrToastTone) -> Unit
+) {
+    val s = LocalStrings.current
+    val floatingBottom = LocalFloatingNavBarBottomPadding.current
+    val clipboardManager = LocalClipboardManager.current
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 16.dp,
+            bottom = 16.dp + floatingBottom
+        ),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            PyrCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PyrSwitchRow(
+                        title = s.devModeToggleLabel(),
+                        subtitle = s.devModeSectionSubtitle(),
+                        checked = isDeveloperModeEnabled,
+                        onCheckedChange = onSetDeveloperModeEnabled
+                    )
+                    HorizontalDivider()
+                    PyrButton(
+                        text = s.devModeClearRouteCacheButton(),
+                        onClick = onClearRouteCache,
+                        variant = PyrButtonVariant.Secondary,
+                        leadingIcon = Icons.Default.DeleteSweep,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        item {
+            PyrCard {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = s.devModeOfflineDbSummaryTitle(),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = s.devModeGtfsLabel(storage.buildDate, storage.feedVersion),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                    Text(
+                        text = s.devModeStopsCountLabel(storage.stopsCount),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                    Text(
+                        text = s.devModeVehiclesCountLabel(storage.vehicleDictionaryCount),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                    Text(
+                        text = s.devModeSalesPointsCountLabel(storage.salesPointsCount),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                }
+            }
+        }
+
+        item {
+            PyrCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = s.devModeRecentTimelinesTitle(),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (recentTimelines.isNotEmpty()) {
+                            PyrButton(
+                                text = s.devModeCopyAllReportButton(),
+                                onClick = {
+                                    val fullText = buildString {
+                                        appendLine("=== PyrTransit Developer Report ===")
+                                        appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+                                        appendLine(s.devModeGtfsLabel(storage.buildDate, storage.feedVersion))
+                                        appendLine(s.devModeStopsCountLabel(storage.stopsCount))
+                                        appendLine(s.devModeVehiclesCountLabel(storage.vehicleDictionaryCount))
+                                        appendLine(s.devModeSalesPointsCountLabel(storage.salesPointsCount))
+                                        appendLine()
+                                        for (snap in recentTimelines) {
+                                            appendLine(snap.fullReport)
+                                            appendLine()
+                                        }
+                                    }
+                                    clipboardManager.setText(AnnotatedString(fullText))
+                                    onShowToast(s.devModeCopiedToClipboard(), PyrToastTone.Success)
+                                },
+                                variant = PyrButtonVariant.Ghost,
+                                leadingIcon = Icons.Default.ContentCopy,
+                                compact = true,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    if (recentTimelines.isEmpty()) {
+                        Text(
+                            text = s.devModeNoTimelinesYet(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        recentTimelines.forEachIndexed { idx, snap ->
+                            if (idx > 0) HorizontalDivider()
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "#${snap.requestId} ${snap.querySummary}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Total: ${snap.totalMs} ms | Cache: ${snap.cacheStatus.label} | Filters: ${snap.activeFiltersCount} | Routes: ${snap.routesCount}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                val osrmStr = snap.osrmMs?.let { "$it ms" } ?: "—"
+                                val rtStr = snap.gtfsRtMs?.let { "$it ms" } ?: "—"
+                                Text(
+                                    text = "Prep: ${snap.prepMs} ms | Pass 1: ${snap.pass1Ms} ms | Full: ${snap.fullMs} ms | Post: ${snap.postMs} ms | OSRM: $osrmStr | RT: $rtStr",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -2031,32 +2287,13 @@ private fun SettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     leadingIcon: (@Composable () -> Unit)? = null
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
-            .padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        if (leadingIcon != null) {
-            leadingIcon()
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
+    PyrSwitchRow(
+        title = title,
+        subtitle = subtitle,
+        checked = checked,
+        onCheckedChange = onCheckedChange,
+        leadingIcon = leadingIcon
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -2083,21 +2320,14 @@ private fun LineChipEditor(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
+            PyrTextField(
                 value = value,
                 onValueChange = onValueChange,
-                placeholder = {
-                    Text(
-                        text = placeholder,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                },
-                singleLine = true,
+                placeholder = placeholder,
+                showSearchIcon = false,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { onAdd() }),
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(12.dp)
+                modifier = Modifier.weight(1f)
             )
             IconButton(onClick = onAdd) {
                 Icon(Icons.Default.Add, contentDescription = addLabel)

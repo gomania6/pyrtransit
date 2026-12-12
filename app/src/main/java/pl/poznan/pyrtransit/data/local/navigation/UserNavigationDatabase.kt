@@ -9,6 +9,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
  * Локально обученный пеший подход («народная тропа») от ~50 м геохеша старта до `stop_id`.
@@ -52,19 +54,72 @@ interface WalkShortcutDao {
 }
 
 /**
+ * Локальный кэш ранее геокодированных текстовых адресов (чтобы повторный ввод адреса
+ * работал мгновенно офлайн без повторного сетевого геокодера).
+ */
+@Entity(
+    tableName = "geocoded_address_cache",
+    primaryKeys = ["normalizedQuery", "displayName", "subtitle"]
+)
+data class GeocodedAddressEntity(
+    val normalizedQuery: String,
+    val displayName: String,
+    val subtitle: String,
+    val latitude: Double,
+    val longitude: Double,
+    val isPoi: Boolean,
+    val cachedAtMs: Long
+)
+
+@Dao
+interface GeocodedAddressDao {
+    @Query("SELECT * FROM geocoded_address_cache WHERE normalizedQuery = :normalizedQuery ORDER BY cachedAtMs DESC LIMIT :limit")
+    suspend fun getByQuery(normalizedQuery: String, limit: Int = 8): List<GeocodedAddressEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<GeocodedAddressEntity>)
+
+    @Query("DELETE FROM geocoded_address_cache WHERE cachedAtMs < :cutoffMs")
+    suspend fun pruneOlderThan(cutoffMs: Long)
+
+    @Query("DELETE FROM geocoded_address_cache")
+    suspend fun clearAll()
+}
+
+/**
  * Отдельная лёгкая Room-база пользовательских данных навигации (`user_navigation.db`).
  * Не удаляется при обновлении предсобранного GTFS-расписания (`raptor_engine.bin`).
  */
 @Database(
-    entities = [WalkShortcutEntity::class],
-    version = 1,
+    entities = [WalkShortcutEntity::class, GeocodedAddressEntity::class],
+    version = 2,
     exportSchema = false
 )
 abstract class UserNavigationDatabase : RoomDatabase() {
     abstract fun walkShortcutDao(): WalkShortcutDao
+    abstract fun geocodedAddressDao(): GeocodedAddressDao
 
     companion object {
         private const val DB_NAME = "pyrtransit_user_navigation.db"
+
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `geocoded_address_cache` (
+                        `normalizedQuery` TEXT NOT NULL,
+                        `displayName` TEXT NOT NULL,
+                        `subtitle` TEXT NOT NULL,
+                        `latitude` REAL NOT NULL,
+                        `longitude` REAL NOT NULL,
+                        `isPoi` INTEGER NOT NULL,
+                        `cachedAtMs` INTEGER NOT NULL,
+                        PRIMARY KEY(`normalizedQuery`, `displayName`, `subtitle`)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
 
         fun create(context: Context): UserNavigationDatabase =
             Room.databaseBuilder(
@@ -72,6 +127,7 @@ abstract class UserNavigationDatabase : RoomDatabase() {
                 UserNavigationDatabase::class.java,
                 DB_NAME
             )
+                .addMigrations(MIGRATION_1_2)
                 .fallbackToDestructiveMigration()
                 .build()
     }

@@ -130,9 +130,11 @@ import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
+import pl.poznan.pyrtransit.ui.designsystem.PyrSwitch
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
+import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
 import java.io.File
 import java.util.UUID
 import kotlin.math.cos
@@ -446,7 +448,7 @@ private fun FavoriteTransferCard(
                     },
                     modifier = Modifier.weight(1f)
                 )
-                Switch(
+                PyrSwitch(
                     checked = transfer.isEnabled,
                     onCheckedChange = onToggle
                 )
@@ -666,16 +668,14 @@ private fun FavoriteTransferMapBuilderDialog(
                             } else {
                                 style.addSource(GeoJsonSource(SRC_FT_PLATFORMS, platformCollection))
                                 style.addLayer(
-                                    CircleLayer(LAYER_FT_PLATFORMS_CIRCLES, SRC_FT_PLATFORMS)
-                                        .withProperties(
-                                            PropertyFactory.circleColor(if (isDarkTheme) "#34D399" else "#15803D"),
-                                            PropertyFactory.circleRadius(5.0f),
-                                            PropertyFactory.circleStrokeWidth(1.6f),
-                                            PropertyFactory.circleStrokeColor(if (isDarkTheme) "#0B1215" else "#FFFFFF")
-                                        ).apply {
-                                            minZoom = 11.0f
-                                            maxZoom = 13.4f
-                                        }
+                                    PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                                        layerId = LAYER_FT_PLATFORMS_CIRCLES,
+                                        sourceId = SRC_FT_PLATFORMS,
+                                        minZoomLevel = 11.0f,
+                                        emphasized = false
+                                    ).apply {
+                                        maxZoom = 13.4f
+                                    }
                                 )
                                 style.addLayer(
                                     SymbolLayer(LAYER_FT_PLATFORMS_SYMBOLS, SRC_FT_PLATFORMS)

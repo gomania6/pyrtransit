@@ -67,6 +67,29 @@ class LocationProvider(private val context: Context) {
     private val activeCallbacks: MutableSet<LocationCallback> =
         Collections.synchronizedSet(HashSet())
 
+    @Volatile
+    private var lastKnownLocation: UserLocation? = null
+
+    @Volatile
+    private var lastKnownLocationEpochMs: Long = 0L
+
+    private fun rememberLocation(loc: UserLocation) {
+        if (!loc.isFallbackCenter) {
+            lastKnownLocation = loc
+            lastKnownLocationEpochMs = System.currentTimeMillis()
+        }
+    }
+
+    /**
+     * Мгновенно (0 мс) возвращает последнюю известную GPS-позицию из оперативной памяти,
+     * если она моложе [maxAgeMs] (по умолчанию 3 мин). Не запускает Play Services / GPS.
+     */
+    fun getLastKnownLocationSync(maxAgeMs: Long = LOCATION_CACHE_TTL_MS): UserLocation? {
+        val cached = lastKnownLocation ?: return null
+        val age = (System.currentTimeMillis() - lastKnownLocationEpochMs).coerceAtLeast(0L)
+        return if (age <= maxAgeMs) cached else null
+    }
+
     /**
      * Поток GPS-обновлений в активном режиме с щадящим интервалом 3–5 секунд
      * и гарантированной отпиской при отмене (включая `ON_STOP`).
@@ -87,7 +110,9 @@ class LocationProvider(private val context: Context) {
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 result.lastLocation?.let { loc ->
-                    trySend(UserLocation(loc.latitude, loc.longitude, isFallbackCenter = false))
+                    val userLoc = UserLocation(loc.latitude, loc.longitude, isFallbackCenter = false)
+                    rememberLocation(userLoc)
+                    trySend(userLoc)
                 }
             }
         }
@@ -172,16 +197,22 @@ class LocationProvider(private val context: Context) {
         if (!isLocationEnabled()) {
             return StrictLocationResult.LocationDisabled
         }
+        val cached = lastKnownLocation
+        if (cached != null && (System.currentTimeMillis() - lastKnownLocationEpochMs) < LOCATION_CACHE_TTL_MS) {
+            return StrictLocationResult.Success(cached)
+        }
         return try {
-            val last = runCatching { fusedClient.lastLocation.await() }.getOrNull()
-            if (last != null && (System.currentTimeMillis() - last.time) < 120_000L) {
-                return StrictLocationResult.Success(
-                    UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
-                )
+            val last = runCatching {
+                withTimeoutOrNull(400L) { fusedClient.lastLocation.await() }
+            }.getOrNull()
+            if (last != null && (System.currentTimeMillis() - last.time) < LOCATION_CACHE_TTL_MS) {
+                val resolved = UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
+                rememberLocation(resolved)
+                return StrictLocationResult.Success(resolved)
             }
             val cts = CancellationTokenSource()
             val fresh = try {
-                withTimeoutOrNull(4_500L) {
+                withTimeoutOrNull(STRICT_GPS_TIMEOUT_MS) {
                     fusedClient.getCurrentLocation(
                         preferredPriority,
                         cts.token
@@ -191,32 +222,41 @@ class LocationProvider(private val context: Context) {
                 cts.cancel()
             }
             when {
-                fresh != null -> StrictLocationResult.Success(
-                    UserLocation(fresh.latitude, fresh.longitude, isFallbackCenter = false)
-                )
-                last != null -> StrictLocationResult.Success(
-                    UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
-                )
+                fresh != null -> {
+                    val resolved = UserLocation(fresh.latitude, fresh.longitude, isFallbackCenter = false)
+                    rememberLocation(resolved)
+                    StrictLocationResult.Success(resolved)
+                }
+                last != null -> {
+                    val resolved = UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
+                    rememberLocation(resolved)
+                    StrictLocationResult.Success(resolved)
+                }
+                cached != null -> StrictLocationResult.Success(cached)
                 else -> StrictLocationResult.Unavailable
             }
         } catch (_: Exception) {
-            StrictLocationResult.Unavailable
+            cached?.let { StrictLocationResult.Success(it) } ?: StrictLocationResult.Unavailable
         }
     }
 
     /**
-     * Активно запрашивает свежую высокоточную GPS-позицию (до 3.5 сек),
-     * при таймауте использует lastLocation или центр Познани.
+     * Активно запрашивает свежую GPS-позицию (строгий таймаут 1.5 сек),
+     * при таймауте мгновенно использует lastLocation или центр Познани.
      */
     @SuppressLint("MissingPermission")
     suspend fun getFreshOrFallbackLocation(): UserLocation {
         if (!hasLocationPermission()) {
             return fallbackLocation()
         }
+        val cached = lastKnownLocation
+        if (cached != null && (System.currentTimeMillis() - lastKnownLocationEpochMs) < 30_000L) {
+            return cached
+        }
         return try {
             val cts = CancellationTokenSource()
             val fresh = try {
-                withTimeoutOrNull(3_500L) {
+                withTimeoutOrNull(STRICT_GPS_TIMEOUT_MS) {
                     fusedClient.getCurrentLocation(
                         preferredPriority,
                         cts.token
@@ -226,17 +266,19 @@ class LocationProvider(private val context: Context) {
                 cts.cancel()
             }
             if (fresh != null) {
-                UserLocation(fresh.latitude, fresh.longitude, isFallbackCenter = false)
+                UserLocation(fresh.latitude, fresh.longitude, isFallbackCenter = false).also(::rememberLocation)
             } else {
-                val last = fusedClient.lastLocation.await()
+                val last = runCatching {
+                    withTimeoutOrNull(400L) { fusedClient.lastLocation.await() }
+                }.getOrNull()
                 if (last != null) {
-                    UserLocation(last.latitude, last.longitude, isFallbackCenter = false)
+                    UserLocation(last.latitude, last.longitude, isFallbackCenter = false).also(::rememberLocation)
                 } else {
-                    fallbackLocation()
+                    cached ?: fallbackLocation()
                 }
             }
         } catch (_: Exception) {
-            fallbackLocation()
+            cached ?: fallbackLocation()
         }
     }
 
@@ -281,5 +323,7 @@ class LocationProvider(private val context: Context) {
     companion object {
         const val ACTIVE_GPS_INTERVAL_MS = 4_000L
         const val ACTIVE_GPS_MIN_INTERVAL_MS = 3_000L
+        const val STRICT_GPS_TIMEOUT_MS = 1_500L
+        const val LOCATION_CACHE_TTL_MS = 180_000L
     }
 }

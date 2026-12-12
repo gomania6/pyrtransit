@@ -88,6 +88,7 @@ import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
+import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import java.io.File
 import java.util.Locale
@@ -292,13 +293,12 @@ fun MapLocationPickerDialog(
                             } else {
                                 style.addSource(GeoJsonSource(SOURCE_PICKER_STOPS, collection))
                                 style.addLayer(
-                                    CircleLayer(LAYER_PICKER_STOPS, SOURCE_PICKER_STOPS)
-                                        .withProperties(
-                                            PropertyFactory.circleColor(if (isDarkTheme) "#34D399" else "#15803D"),
-                                            PropertyFactory.circleRadius(6.0f),
-                                            PropertyFactory.circleStrokeWidth(2.0f),
-                                            PropertyFactory.circleStrokeColor(if (isDarkTheme) "#0B1215" else "#FFFFFF")
-                                        ).apply { minZoom = 13.0f }
+                                    PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                                        layerId = LAYER_PICKER_STOPS,
+                                        sourceId = SOURCE_PICKER_STOPS,
+                                        minZoomLevel = 13.0f,
+                                        emphasized = false
+                                    )
                                 )
                             }
                         }
@@ -845,17 +845,13 @@ fun TimetableStopsMapView(
                         val existingStops = style.getSourceAs<GeoJsonSource>(SOURCE_TIMETABLE_STOPS)
                         if (existingStops != null) {
                             existingStops.setGeoJson(stopCollection)
-                            style.getLayerAs<CircleLayer>(LAYER_TIMETABLE_STOPS)?.setProperties(
-                                PropertyFactory.circleStrokeColor(lineColorHex)
-                            )
                         } else {
                             style.addSource(GeoJsonSource(SOURCE_TIMETABLE_STOPS, stopCollection))
                             style.addLayer(
-                                CircleLayer(LAYER_TIMETABLE_STOPS, SOURCE_TIMETABLE_STOPS).withProperties(
-                                    PropertyFactory.circleColor("#FFFFFF"),
-                                    PropertyFactory.circleRadius(6.0f),
-                                    PropertyFactory.circleStrokeWidth(2.6f),
-                                    PropertyFactory.circleStrokeColor(lineColorHex)
+                                PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                                    layerId = LAYER_TIMETABLE_STOPS,
+                                    sourceId = SOURCE_TIMETABLE_STOPS,
+                                    emphasized = true
                                 )
                             )
                         }

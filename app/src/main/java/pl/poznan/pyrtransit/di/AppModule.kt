@@ -53,9 +53,16 @@ val appModule = module {
     single { LocationProvider(androidContext()) }
     single { OfflineAddressDatabase(androidContext()) }
     single { ReverseGeocoder(androidContext(), get()) }
-    single { AddressSearchProvider(androidContext(), get(), get()) }
+    single {
+        AddressSearchProvider(
+            context = androidContext(),
+            baseHttpClient = get(),
+            offlineAddressDatabase = get(),
+            geocodedAddressDao = get<UserNavigationDatabase>().geocodedAddressDao()
+        )
+    }
     single { WalkingRouteProvider(get()) }
-    single { PedestrianRouter(androidContext(), get()) }
+    single { PedestrianRouter(androidContext(), get<WalkingRouteProvider>()) }
     single { MapDownloader(androidContext(), get(), get()) }
     single {
         PrebuiltDbDownloader(
@@ -90,7 +97,7 @@ val appModule = module {
     viewModel { RouteResultsViewModel(get(), get(), get(), get(), get(), get(), get()) }
     viewModel { RouteDetailsViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { LiveNavigationViewModel(get(), get(), get(), get(), get(), get()) }
-    viewModel { SettingsViewModel(get(), get(), get()) }
+    viewModel { SettingsViewModel(get(), get(), get(), get(), get()) }
     viewModel { FavoriteTransfersViewModel(get(), get(), get(), get(), get()) }
     viewModel { TimetablesViewModel(get(), get(), get(), get(), get(), get()) }
     viewModel { LiveMapViewModel(get(), get(), get(), get(), get()) }

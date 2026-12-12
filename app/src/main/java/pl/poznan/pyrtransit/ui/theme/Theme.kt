@@ -13,6 +13,8 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import pl.poznan.pyrtransit.domain.model.AppVisualStyle
+import pl.poznan.pyrtransit.ui.designsystem.LocalPyrTokens
+import pl.poznan.pyrtransit.ui.designsystem.pyrTokensFor
 
 // PyrTransit Adaptive Brand Palette
 // Тёмная тема: сочный изумрудно-мятный (#34D399 / #4ADE80), тёплый янтарный (#FBBF24), небесно-голубой (#38BDF8)
@@ -352,10 +354,12 @@ fun OffDojadeTheme(
         AppVisualStyle.BIMBA_BUS -> if (darkTheme) ZtmPoznanDarkColors else ZtmPoznanLightColors
     }
     val glassPalette = if (darkTheme) DarkLiquidGlassPalette else LightLiquidGlassPalette
+    val pyrTokens = pyrTokensFor(darkTheme = darkTheme, visualStyle = visualStyle)
 
     CompositionLocalProvider(
         LocalAppVisualStyle provides visualStyle,
-        LocalLiquidGlassPalette provides glassPalette
+        LocalLiquidGlassPalette provides glassPalette,
+        LocalPyrTokens provides pyrTokens
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

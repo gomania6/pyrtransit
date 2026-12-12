@@ -67,6 +67,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Warning
@@ -186,6 +187,17 @@ import pl.poznan.pyrtransit.ui.components.VehicleFleetNumberPill
 import pl.poznan.pyrtransit.ui.components.drawTransitVectorIconOnCanvas
 import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
 import pl.poznan.pyrtransit.ui.components.transitVehicleVectorIcon
+import pl.poznan.pyrtransit.ui.designsystem.PyrButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrButtonVariant
+import pl.poznan.pyrtransit.ui.designsystem.PyrHintBanner
+import pl.poznan.pyrtransit.ui.designsystem.PyrHintTone
+import pl.poznan.pyrtransit.ui.designsystem.PyrIconButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrLoadingIndicator
+import pl.poznan.pyrtransit.ui.designsystem.PyrOnDemandBadge
+import pl.poznan.pyrtransit.ui.designsystem.PyrSheetCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrStopRow
+import pl.poznan.pyrtransit.ui.designsystem.PyrStopZoneBadge
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.domain.routing.VehicleBearingResolver
 import pl.poznan.pyrtransit.ui.localization.earlyDepartureBadge
@@ -195,6 +207,7 @@ import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
 import pl.poznan.pyrtransit.ui.map.GeoJsonSourceTracker
 import pl.poznan.pyrtransit.ui.map.MapGeoJsonDeduplicator
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
+import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
 import pl.poznan.pyrtransit.ui.localization.navGoButton
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
@@ -411,6 +424,7 @@ fun RouteDetailsScreen(
     val liveVehicles by viewModel.liveVehicles.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
     val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
+    val isRefreshingRealtime by viewModel.isRefreshingRealtime.collectAsStateWithLifecycle()
     val vehicleDictionaryVersion by viewModel.vehicleDictionaryVersion.collectAsStateWithLifecycle()
     val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
     val considerRushHourTraffic by viewModel.considerRushHourTraffic.collectAsStateWithLifecycle()
@@ -438,6 +452,17 @@ fun RouteDetailsScreen(
                 val nowMs = System.currentTimeMillis()
                 val msToNextBoundary = 5_000L - (nowMs % 5_000L)
                 delay(msToNextBoundary.coerceAtLeast(250L))
+            }
+        }
+    }
+
+    // Автообновление позиций транспорта и задержек GTFS-RT каждые 15 с во время просмотра маршрута
+    LaunchedEffect(lifecycleOwner, journey?.id, journey?.isFutureDay) {
+        if (journey == null || journey.isFutureDay) return@LaunchedEffect
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(15_000L)
+                viewModel.refreshRealtimeNow(silent = true)
             }
         }
     }
@@ -503,45 +528,27 @@ fun RouteDetailsScreen(
                     actions = {
                         if (journey != null) {
                             val isTrackingThis = trackedJourneyId == journey.id
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isTrackingThis) LiveGreen else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(end = 4.dp)
-                                    .clickable {
-                                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                            !OffDojadeNotifications.canPostNotifications(context)
-                                        ) {
-                                            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        } else {
-                                            TripTrackingService.start(context)
-                                        }
-                                        onStartLiveNavigation()
+                            PyrButton(
+                                text = s.navGoButton,
+                                leadingIcon = if (isTrackingThis) {
+                                    Icons.Default.NotificationsActive
+                                } else {
+                                    Icons.Default.NotificationsNone
+                                },
+                                variant = PyrButtonVariant.Primary,
+                                compact = true,
+                                onClick = {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        !OffDojadeNotifications.canPostNotifications(context)
+                                    ) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        TripTrackingService.start(context)
                                     }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = if (isTrackingThis) {
-                                            Icons.Default.NotificationsActive
-                                        } else {
-                                            Icons.Default.NotificationsNone
-                                        },
-                                        contentDescription = s.navGoButton,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = s.navGoButton,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White
-                                    )
-                                }
-                            }
+                                    onStartLiveNavigation()
+                                },
+                                modifier = Modifier.padding(end = 4.dp)
+                            )
                             IconButton(onClick = { isPanelExpanded = !isPanelExpanded }) {
                                 Icon(
                                     imageVector = if (isPanelExpanded) Icons.Rounded.ChevronRight else Icons.Rounded.ChevronLeft,
@@ -764,25 +771,58 @@ fun RouteDetailsScreen(
                         .clickable { isPanelExpanded = false }
                 )
             } else {
-                // Левый верхний угол карты: бейдж офлайн-карты + кнопка сброса масштаба ко всему маршруту
+                // Левый верхний угол карты: бейдж офлайн-карты + кнопка обновления + сброс масштаба ко всему маршруту
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .padding(top = glassTopClearance + 10.dp, start = 10.dp, end = 10.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    GlassSurface(
-                        originalShape = RoundedCornerShape(8.dp),
-                        glassShape = RoundedCornerShape(50),
-                        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                        variant = GlassSurfaceVariant.ELEVATED
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = if (state.localMapFile != null) s.pmTilesOffline else s.baseMap,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        GlassSurface(
+                            originalShape = RoundedCornerShape(8.dp),
+                            glassShape = RoundedCornerShape(50),
+                            originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            variant = GlassSurfaceVariant.ELEVATED
+                        ) {
+                            Text(
+                                text = if (state.localMapFile != null) s.pmTilesOffline else s.baseMap,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (!journey.isFutureDay) {
+                            if (isRefreshingRealtime) {
+                                GlassSurface(
+                                    originalShape = CircleShape,
+                                    glassShape = CircleShape,
+                                    originalColor = PyrTokens.current.surfaceElevated.copy(alpha = 0.94f),
+                                    originalShadowElevation = 6.dp,
+                                    originalBorder = BorderStroke(1.dp, PyrTokens.current.borderSubtle),
+                                    variant = GlassSurfaceVariant.ELEVATED,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        PyrLoadingIndicator(size = 16.dp, strokeWidth = 2.dp)
+                                    }
+                                }
+                            } else {
+                                PyrIconButton(
+                                    icon = Icons.Default.Refresh,
+                                    contentDescription = s.refresh,
+                                    onClick = { viewModel.refreshRealtimeNow(silent = false) },
+                                    size = 34.dp,
+                                    iconSize = 18.dp,
+                                    tint = PyrTokens.current.accentPrimary,
+                                    containerColor = PyrTokens.current.surfaceElevated.copy(alpha = 0.94f),
+                                    elevated = true
+                                )
+                            }
+                        }
                     }
                     AnimatedVisibility(
                         visible = isMapFocusedOnPart,
@@ -1033,19 +1073,15 @@ private fun VehicleInfoPopupCard(
     }
 
     val accent = parseHexColor(popup.colorHex)
+    val tokens = PyrTokens.current
 
-    GlassSurface(
+    PyrSheetCard(
         modifier = modifier,
-        originalShape = RoundedCornerShape(16.dp),
-        glassShape = RoundedCornerShape(22.dp),
-        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        originalShadowElevation = 8.dp,
-        originalBorder = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
-        variant = GlassSurfaceVariant.ELEVATED,
-        glassAccentColor = accent
+        accentBorderColor = accent,
+        showDragHandle = true,
+        contentPadding = PaddingValues(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -1092,19 +1128,18 @@ private fun VehicleInfoPopupCard(
                     Text(
                         text = updatedAgoText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = tokens.textSecondary
                     )
                 }
-                IconButton(
+                PyrIconButton(
+                    icon = Icons.Default.Close,
+                    contentDescription = s.close,
                     onClick = onDismiss,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = s.close,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                    size = 30.dp,
+                    iconSize = 16.dp,
+                    containerColor = tokens.surfaceInput,
+                    borderColor = tokens.borderSubtle
+                )
             }
             if (VehicleEquipmentMask.isKnown(popup.equipmentMask)) {
                 VehicleEquipmentChipsRow(
@@ -1389,11 +1424,6 @@ private fun JourneyHeaderSummary(
                         borderColor = DelayAmber.copy(alpha = 0.72f),
                         modifier = Modifier.align(Alignment.CenterVertically)
                     )
-                    EarlyDepartureBadge(
-                        earlyMinutes = -liveDelayMins,
-                        compact = true,
-                        modifier = Modifier.align(Alignment.CenterVertically)
-                    )
                 } else {
                     SmallTimePill(
                         text = TimeFormatUtils.formatClock(busDepSec),
@@ -1612,42 +1642,13 @@ private fun TrafficDetailsInfoCard(
         }
     }.distinct()
 
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        color = DelayAmber.copy(alpha = if (isDark) 0.14f else 0.10f),
-        border = BorderStroke(0.9.dp, DelayAmber.copy(alpha = 0.45f))
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = s.trafficDetailsTitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = accent
-                )
-            }
-            lines.forEach { msg ->
-                Text(
-                    text = msg,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
-    }
+    PyrHintBanner(
+        title = s.trafficDetailsTitle,
+        text = lines.joinToString("\n"),
+        tone = PyrHintTone.Warning,
+        icon = Icons.Default.Warning,
+        maxLines = 6
+    )
 }
 
 @Composable
@@ -2017,56 +2018,19 @@ private fun JakdojadeWalkOrWaitRow(
 
                     // Плашка предупреждения при высоком риске срыва пересадки из-за пробок (< 6 мин) или короткой пересадке (<= 2 мин)
                     if (item.isHighTrafficTransferRisk) {
-                        val riskColor = if (isDark) Color(0xFFF87171) else DelayRed
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = riskColor.copy(alpha = 0.14f),
-                            border = BorderStroke(0.8.dp, riskColor.copy(alpha = 0.55f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = null,
-                                    tint = riskColor,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = s.trafficTightTransferRiskWarning,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    color = riskColor
-                                )
-                            }
-                        }
+                        PyrHintBanner(
+                            text = s.trafficTightTransferRiskWarning,
+                            tone = PyrHintTone.Danger,
+                            icon = Icons.Default.Warning,
+                            maxLines = 3
+                        )
                     } else if (isTightTransfer) {
-                        val warnColor = if (isDark) DelayAmber else Color(0xFF9A5B00)
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = DelayAmber.copy(alpha = 0.14f),
-                            border = BorderStroke(0.7.dp, DelayAmber.copy(alpha = 0.45f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Warning,
-                                    contentDescription = null,
-                                    tint = warnColor,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Text(
-                                    text = s.tightTransferWarning,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = warnColor
-                                )
-                            }
-                        }
+                        PyrHintBanner(
+                            text = s.tightTransferWarning,
+                            tone = PyrHintTone.Warning,
+                            icon = Icons.Default.Warning,
+                            maxLines = 3
+                        )
                     }
                 }
                 HorizontalDivider(
@@ -2426,35 +2390,12 @@ private fun JakdojadeTransitLegBlock(
 
                 // Предупреждение о возможных задержках автобуса из-за пробок (лаконично, без дефисных диапазонов)
                 if (trafficWarning != null) {
-                    val warnColor = if (isDark) DelayAmber else Color(0xFF9A5B00)
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
-                        color = DelayAmber.copy(alpha = if (isDark) 0.16f else 0.13f),
-                        border = BorderStroke(0.75.dp, DelayAmber.copy(alpha = 0.50f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = warnColor,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = s.trafficSegmentWarningShort,
-                                fontSize = 11.5.sp,
-                                lineHeight = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = warnColor,
-                                softWrap = true,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
+                    PyrHintBanner(
+                        text = s.trafficSegmentWarningShort,
+                        tone = PyrHintTone.Warning,
+                        icon = Icons.Default.Warning,
+                        maxLines = 3
+                    )
                 }
 
                 // Примерная частота отправлений и альтернативные линии
@@ -2760,60 +2701,19 @@ private fun StopTicketIconBadge(
 }
 
 /**
- * Круглый бейдж тарифной зоны (B / C / D) в стиле Jakdojade.
- * Зона A не отображается таким кружком.
+ * Делегирует в единый компонент UI Kit [PyrStopZoneBadge] (зоны B / C / D; зона A скрыта в компактном таймлайне).
  */
 @Composable
 private fun ZoneCircleBadge(zoneId: String) {
-    val zone = zoneId.trim().uppercase()
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val (bgColor, fgColor) = when (zone) {
-        "B" -> if (isDark) Color(0xFF34D399) to Color(0xFF0B1215) else Color(0xFF15803D) to Color.White
-        "C" -> if (isDark) Color(0xFF38BDF8) to Color(0xFF0B1215) else Color(0xFF0284C7) to Color.White
-        "D" -> if (isDark) Color(0xFFFBBF24) to Color(0xFF0B1215) else Color(0xFFD97706) to Color.White
-        else -> return
-    }
-    Box(
-        modifier = Modifier
-            .size(21.dp)
-            .clip(CircleShape)
-            .background(bgColor),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = zone,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Bold,
-            color = fgColor
-        )
-    }
+    PyrStopZoneBadge(zoneId = zoneId, showZoneA = false, size = 21.dp)
 }
 
 /**
- * Круглый бейдж остановки по требованию (ПТ / NŻ — Przystanek na żądanie) в стиле Jakdojade.
+ * Делегирует в единый компонент UI Kit [PyrOnDemandBadge].
  */
 @Composable
 private fun OnDemandBadge() {
-    val s = LocalStrings.current
-    Box(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 22.dp, minHeight = 21.dp)
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xFFD5D9E0))
-            .padding(horizontal = 4.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = s.onDemandBadge,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 9.sp,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color(0xFF1A1E26),
-            maxLines = 1,
-            softWrap = false
-        )
-    }
+    PyrOnDemandBadge()
 }
 
 @Composable
@@ -2823,75 +2723,33 @@ private fun StopInfoPopupCard(
     modifier: Modifier = Modifier
 ) {
     val s = LocalStrings.current
-    val accent = parseHexColor(popup.colorHex)
+    val tokens = PyrTokens.current
 
-    GlassSurface(
+    PyrSheetCard(
         modifier = modifier,
-        originalShape = RoundedCornerShape(14.dp),
-        glassShape = RoundedCornerShape(22.dp),
-        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
-        originalShadowElevation = 8.dp,
-        originalBorder = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
-        variant = GlassSurfaceVariant.ELEVATED,
-        glassAccentColor = accent
+        showDragHandle = true,
+        contentPadding = PaddingValues(start = 14.dp, end = 12.dp, top = 4.dp, bottom = 12.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(14.dp)
-                    .clip(CircleShape)
-                    .background(Color.White),
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(accent)
-                )
-            }
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    ZoneCircleBadge(zoneId = popup.zoneId)
-                    if (popup.isOnDemand) {
-                        OnDemandBadge()
-                    }
-                    Text(
-                        text = popup.stopName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-                Text(
-                    text = "${popup.routeName} • ${popup.timeText}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Close,
+        PyrStopRow(
+            stopName = popup.stopName,
+            subtitle = "${popup.routeName} • ${popup.timeText}",
+            zones = listOfNotNull(popup.zoneId.takeIf { it.isNotBlank() }),
+            isOnDemand = popup.isOnDemand,
+            showZoneA = true,
+            showStopMarkerDot = true,
+            emphasized = true,
+            trailingContent = {
+                PyrIconButton(
+                    icon = Icons.Default.Close,
                     contentDescription = s.close,
-                    modifier = Modifier.size(16.dp)
+                    onClick = onDismiss,
+                    size = 30.dp,
+                    iconSize = 16.dp,
+                    containerColor = tokens.surfaceInput,
+                    borderColor = tokens.borderSubtle
                 )
             }
-        }
+        )
     }
 }
 
@@ -2974,6 +2832,7 @@ private fun OfflineRouteMapView(
     }
 
     var mapInstance by remember(mapView) { mutableStateOf<org.maplibre.android.maps.MapLibreMap?>(null) }
+    var activeStyle by remember(mapView) { mutableStateOf<Style?>(null) }
     val listenerRefs = remember(mapView) {
         object {
             var moveStarted: org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener? = null
@@ -2985,6 +2844,7 @@ private fun OfflineRouteMapView(
         mapView = mapView,
         lifecycleOwner = lifecycleOwner,
         onBeforeDestroy = {
+            activeStyle = null
             val m = mapInstance
             if (m != null) {
                 listenerRefs.moveStarted?.let { runCatching { m.removeOnCameraMoveStartedListener(it) } }
@@ -3014,7 +2874,79 @@ private fun OfflineRouteMapView(
     val routeOverlayTracker = remember(mapView) { GeoJsonSourceTracker() }
 
     val relevantTripIds = remember(journey) {
-        journey.transitLegs.map { it.tripId }.toSet()
+        buildSet {
+            journey.transitLegs.forEach { leg ->
+                add(leg.tripId)
+                val core = leg.tripId.substringAfter('_', "")
+                if (core.isNotEmpty()) add(core)
+            }
+        }
+    }
+
+    val computeOverlaySig: (List<LiveVehicle>, TransitJourney, Long) -> Long = { vehicles, j, feedTs ->
+        val matched = if (j.isFutureDay) {
+            emptyList()
+        } else {
+            val used = HashSet<String>()
+            j.transitLegs.mapNotNull { leg ->
+                DepartureStatusResolver.findVehicleForRouteMap(
+                    leg = leg,
+                    vehicles = vehicles,
+                    excludeVehicleIds = used
+                )?.also { used.add(it.vehicleId) }
+            }
+        }
+        MapGeoJsonDeduplicator.rawLiveVehiclesSignature(
+            vehicles = matched,
+            isDarkTheme = isDarkTheme,
+            extraTag = "${j.id}|$feedTs|${polylines.size}|${outsidePolylines.size}|${walkPolylines.size}|${salesPoints.size}|${selectedSalesPointId ?: -1}|${salesPointWalkPolyline.size}"
+        )
+    }
+
+    // Реактивное обновление живых маркеров транспорта и слоёв маршрута при каждом новом пакете GTFS-RT
+    LaunchedEffect(
+        activeStyle,
+        mapInstance,
+        liveVehicles,
+        fallbackFeedUpdatedMs,
+        journey,
+        polylines,
+        outsidePolylines,
+        walkPolylines,
+        salesPoints,
+        selectedSalesPointId,
+        salesPointWalkPolyline,
+        isDarkTheme
+    ) {
+        val style = activeStyle ?: return@LaunchedEffect
+        val map = mapInstance ?: return@LaunchedEffect
+        if (lifecycleState.isDestroyed || !style.isFullyLoaded) return@LaunchedEffect
+        val sig = computeOverlaySig(liveVehicles, journey, fallbackFeedUpdatedMs)
+        val hasSource = style.getSource(SOURCE_LIVE_VEHICLES) != null
+        if (routeOverlayTracker.needsUpdate(sig, hasSource)) {
+            renderRouteOverlay(
+                style = style,
+                isDarkTheme = isDarkTheme,
+                journey = journey,
+                polylines = polylines,
+                outsidePolylines = outsidePolylines,
+                walkPolylines = walkPolylines,
+                salesPoints = salesPoints,
+                selectedSalesPointId = selectedSalesPointId,
+                salesPointWalkPolyline = salesPointWalkPolyline,
+                salesPointsCache = salesPointsCache,
+                liveVehicles = liveVehicles,
+                relevantTripIds = relevantTripIds,
+                fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
+                getTripDelaySec = getTripDelaySec,
+                resolveVehicleTelemetry = resolveVehicleTelemetry,
+                startPinLabel = startPinLabel,
+                metaPinLabel = metaPinLabel,
+                density = density.density
+            )
+            routeOverlayTracker.markApplied(sig)
+            MapLibrePowerHelper.requestDirtyRepaint(mapView, map)
+        }
     }
 
     LaunchedEffect(cameraCommand, mapInstance, polylines, walkPolylines) {
@@ -3188,22 +3120,17 @@ private fun OfflineRouteMapView(
                     map.addOnMapClickListener(clickListener)
                 }
 
-                val overlaySig = MapGeoJsonDeduplicator.rawLiveVehiclesSignature(
-                    vehicles = liveVehicles.filter { v ->
-                        val t = v.tripId
-                        t != null && (t in relevantTripIds || t.substringAfter('_', "") in relevantTripIds)
-                    },
-                    isDarkTheme = isDarkTheme,
-                    extraTag = "${journey.id}|${polylines.size}|${outsidePolylines.size}|${walkPolylines.size}|${salesPoints.size}|${selectedSalesPointId ?: -1}|${salesPointWalkPolyline.size}"
-                )
+                val overlaySig = computeOverlaySig(liveVehicles, journey, fallbackFeedUpdatedMs)
 
                 val currentStyle = map.style
                 if (appliedStyleJson != styleKey) {
                     appliedStyleJson = styleKey
+                    activeStyle = null
                     salesPointsCache.reset()
                     routeOverlayTracker.reset()
                     map.setStyle(Style.Builder().fromJson(styleJson)) { loadedStyle ->
                         if (lifecycleState.isDestroyed) return@setStyle
+                        activeStyle = loadedStyle
                         if (latestShowLandmarks) {
                             OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, latestIsDarkTheme, density.density)
                         }
@@ -3227,7 +3154,9 @@ private fun OfflineRouteMapView(
                             metaPinLabel = metaPinLabel,
                             density = density.density
                         )
-                        routeOverlayTracker.markApplied(overlaySig)
+                        routeOverlayTracker.markApplied(
+                            computeOverlaySig(latestLiveVehicles, latestJourney, latestFallbackFeedUpdatedMs)
+                        )
                         fitCameraToJourney(
                             map = map,
                             journey = latestJourney,
@@ -3239,6 +3168,9 @@ private fun OfflineRouteMapView(
                         MapLibrePowerHelper.requestDirtyRepaint(mv, map)
                     }
                 } else if (currentStyle != null && currentStyle.isFullyLoaded) {
+                    if (activeStyle !== currentStyle) {
+                        activeStyle = currentStyle
+                    }
                     val hasSource = currentStyle.getSource(SOURCE_LIVE_VEHICLES) != null
                     if (routeOverlayTracker.needsUpdate(overlaySig, hasSource)) {
                         renderRouteOverlay(
@@ -3449,30 +3381,12 @@ private fun renderRouteOverlay(
     } else {
         style.addSource(GeoJsonSource(SOURCE_ROUTE_STOPS, midStopCollection))
         style.addLayer(
-            CircleLayer(LAYER_ROUTE_STOPS, SOURCE_ROUTE_STOPS)
-                .withProperties(
-                    PropertyFactory.circleRadius(
-                        Expression.interpolate(
-                            Expression.linear(),
-                            Expression.zoom(),
-                            Expression.stop(11.5, 2.4f),
-                            Expression.stop(13.2, 3.8f),
-                            Expression.stop(15.0, 5.0f),
-                            Expression.stop(17.0, 6.2f)
-                        )
-                    ),
-                    PropertyFactory.circleColor("#FFFFFF"),
-                    PropertyFactory.circleStrokeColor(Expression.get("color")),
-                    PropertyFactory.circleStrokeWidth(
-                        Expression.interpolate(
-                            Expression.linear(),
-                            Expression.zoom(),
-                            Expression.stop(11.5, 1.4f),
-                            Expression.stop(14.5, 2.4f),
-                            Expression.stop(17.0, 2.8f)
-                        )
-                    )
-                ).apply { minZoom = 11.5f }
+            PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                layerId = LAYER_ROUTE_STOPS,
+                sourceId = SOURCE_ROUTE_STOPS,
+                minZoomLevel = 11.5f,
+                emphasized = false
+            )
         )
     }
     val endpointCollection = FeatureCollection.fromFeatures(endpointStopFeatures)
@@ -3482,16 +3396,15 @@ private fun renderRouteOverlay(
     } else {
         style.addSource(GeoJsonSource(SOURCE_ROUTE_ENDPOINTS, endpointCollection))
         style.addLayer(
-            CircleLayer(LAYER_ROUTE_ENDPOINTS, SOURCE_ROUTE_ENDPOINTS).withProperties(
-                PropertyFactory.circleRadius(6.5f),
-                PropertyFactory.circleColor("#FFFFFF"),
-                PropertyFactory.circleStrokeColor(Expression.get("color")),
-                PropertyFactory.circleStrokeWidth(3.2f)
+            PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                layerId = LAYER_ROUTE_ENDPOINTS,
+                sourceId = SOURCE_ROUTE_ENDPOINTS,
+                emphasized = true
             )
         )
     }
 
-    // 4b. Чёткие пины Start (зелёный) и Meta (янтарный/золотой) на концах построенного маршрута
+    // 4b. Единые строгие белые пины Start и Meta (#FFFFFF + контур #0D1512) на концах построенного маршрута
     val startPoint: Pair<Double, Double>? = when (val first = journey.legs.firstOrNull()) {
         is JourneyLeg.WalkLeg -> first.fromLat to first.fromLon
         is JourneyLeg.TransitLeg -> first.boardingStop.latitude to first.boardingStop.longitude
@@ -3503,16 +3416,15 @@ private fun renderRouteOverlay(
         null -> null
     }
     val startMetaFeatures = ArrayList<Feature>(2)
-    val startPinIconId = "route_pin_start_${if (isDarkTheme) "d" else "l"}_$startPinLabel"
-    val metaPinIconId = "route_pin_meta_${if (isDarkTheme) "d" else "l"}_$metaPinLabel"
+    val startPinIconId = "route_pin_white_start_$startPinLabel"
+    val metaPinIconId = "route_pin_white_meta_$metaPinLabel"
     if (startPoint != null) {
         if (style.getImage(startPinIconId) == null) {
             style.addImage(
                 startPinIconId,
-                createRouteEndpointPinBitmap(
+                PyrMapMarkerHelper.createRouteEndpointPinBitmap(
                     label = startPinLabel,
                     isStart = true,
-                    isDarkTheme = isDarkTheme,
                     density = density
                 )
             )
@@ -3527,10 +3439,9 @@ private fun renderRouteOverlay(
         if (style.getImage(metaPinIconId) == null) {
             style.addImage(
                 metaPinIconId,
-                createRouteEndpointPinBitmap(
+                PyrMapMarkerHelper.createRouteEndpointPinBitmap(
                     label = metaPinLabel,
                     isStart = false,
-                    isDarkTheme = isDarkTheme,
                     density = density
                 )
             )
@@ -3779,88 +3690,6 @@ private fun createVehicleCircleBitmap(
     }
     canvas.drawText(label, cx, size - 14.5f * scale, textPaint)
 
-    return bitmap
-}
-
-/**
- * Генерирует компактный пин `Start` (изумрудно-зелёный) или `Meta` (тёплый янтарно-золотой)
- * с треугольным хвостиком-указателем внизу (`iconAnchor = BOTTOM`).
- */
-private fun createRouteEndpointPinBitmap(
-    label: String,
-    isStart: Boolean,
-    isDarkTheme: Boolean,
-    density: Float = 2.5f
-): Bitmap {
-    val scale = (density / 2.5f).coerceIn(0.8f, 1.45f)
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = if (isStart) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#111827")
-        textSize = 24f * scale
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
-    }
-    val textWidth = textPaint.measureText(label)
-    val padH = 18f * scale
-    val pillW = (textWidth + padH * 2f).coerceAtLeast(84f * scale)
-    val pillH = 44f * scale
-    val tailH = 14f * scale
-    val strokeW = 3.5f * scale
-    val margin = 4f * scale
-
-    val width = (pillW + margin * 2f).toInt().coerceAtLeast(92)
-    val height = (pillH + tailH + margin * 2f).toInt().coerceAtLeast(64)
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-
-    val bgColor = when {
-        isStart && isDarkTheme -> android.graphics.Color.parseColor("#10B981")
-        isStart -> android.graphics.Color.parseColor("#15803D")
-        isDarkTheme -> android.graphics.Color.parseColor("#F59E0B")
-        else -> android.graphics.Color.parseColor("#D97706")
-    }
-    if (!isStart && !isDarkTheme) {
-        textPaint.color = android.graphics.Color.WHITE
-    }
-
-    val left = (width - pillW) / 2f
-    val top = margin
-    val right = left + pillW
-    val bottom = top + pillH
-    val cornerR = pillH / 2f
-    val cx = width / 2f
-    val tipY = bottom + tailH
-
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = bgColor
-        style = Paint.Style.FILL
-    }
-    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
-        style = Paint.Style.STROKE
-        strokeWidth = strokeW
-        strokeJoin = Paint.Join.ROUND
-    }
-
-    // Треугольный хвостик пина
-    val tailPath = Path().apply {
-        moveTo(cx - 11f * scale, bottom - 4f * scale)
-        lineTo(cx, tipY)
-        lineTo(cx + 11f * scale, bottom - 4f * scale)
-        close()
-    }
-    canvas.drawPath(tailPath, borderPaint)
-    canvas.drawPath(tailPath, bgPaint)
-
-    // Капсула пина
-    val pillRect = RectF(left, top, right, bottom)
-    canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
-    canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
-    // Перекрываем шов между капсулой и хвостиком
-    canvas.drawRect(cx - 8f * scale, bottom - strokeW, cx + 8f * scale, bottom + 1.5f * scale, bgPaint)
-
-    val fm = textPaint.fontMetrics
-    val textY = top + pillH / 2f - (fm.ascent + fm.descent) / 2f
-    canvas.drawText(label, cx, textY, textPaint)
     return bitmap
 }
 

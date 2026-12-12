@@ -133,6 +133,16 @@ import pl.poznan.pyrtransit.ui.components.SalesPointsMapLayerHelper
 import pl.poznan.pyrtransit.ui.components.VehicleEquipmentChipsRow
 import pl.poznan.pyrtransit.ui.components.VehicleFleetNumberPill
 import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
+import pl.poznan.pyrtransit.ui.designsystem.PyrIconButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentOption
+import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentedRow
+import pl.poznan.pyrtransit.ui.designsystem.PyrSheetCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrTextField
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastBanner
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastMessage
+import pl.poznan.pyrtransit.ui.designsystem.PyrToastTone
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
+import pl.poznan.pyrtransit.ui.designsystem.PyrTooltip
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.earlyDepartureBadge
 import pl.poznan.pyrtransit.ui.localization.liveMapTapStopOrVehicleHint
@@ -182,6 +192,8 @@ fun LiveMapScreen(
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
     var mapRef by remember { mutableStateOf<MapLibreMap?>(null) }
+    var toastMessage by remember { mutableStateOf<PyrToastMessage?>(null) }
+    val tokens = PyrTokens.current
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Полноэкранная оффлайн-карта со всем живым транспортом, объединёнными остановками и полупрозрачной линией маршрута
@@ -204,7 +216,7 @@ fun LiveMapScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // 2. Верхняя панель: поиск по линии, статус Live и фильтры (Все / Трамваи / Автобусы)
+        // 2. Верхняя панель: поиск по линии (`PyrTextField`), статус Live и фильтры (`PyrSegmentedRow`)
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -213,68 +225,15 @@ fun LiveMapScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            GlassSurface(
-                originalShape = RoundedCornerShape(14.dp),
-                glassShape = RoundedCornerShape(24.dp),
-                originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                originalShadowElevation = 6.dp,
-                originalBorder = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
-                variant = GlassSurfaceVariant.ELEVATED,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        if (state.lineQuery.isEmpty()) {
-                            Text(
-                                text = s.liveMapSearchHint,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        BasicTextField(
-                            value = state.lineQuery,
-                            onValueChange = viewModel::onLineQueryChange,
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Medium
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (state.lineQuery.isNotEmpty()) {
-                        IconButton(
-                            onClick = { viewModel.onLineQueryChange("") },
-                            modifier = Modifier.size(26.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = s.clear,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
+            PyrTextField(
+                value = state.lineQuery,
+                onValueChange = viewModel::onLineQueryChange,
+                placeholder = s.liveMapSearchHint,
+                elevated = true,
+                trailingContent = {
                     RealtimeStatusBadge(status = realtimeStatus)
                 }
-            }
+            )
 
             AnimatedVisibility(
                 visible = state.lineQuery.isNotBlank() && state.lineSuggestions.isNotEmpty(),
@@ -343,143 +302,81 @@ fun LiveMapScreen(
                 }
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val chipColors = FilterChipDefaults.filterChipColors(
-                    containerColor = if (isGlass) glassPalette.glassSurfaceElevated else MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
-                )
-                val allCount = if (state.lineQuery.isBlank()) {
-                    state.allVehicles.size
-                } else {
-                    state.queryMatchedAllModesCount
-                }
-                FilterChip(
-                    selected = state.filter == LiveMapVehicleFilter.ALL,
-                    onClick = { viewModel.setFilter(LiveMapVehicleFilter.ALL) },
-                    label = {
-                        Text(
-                            text = "${s.filterAll} ($allCount)",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = chipColors
-                )
-                FilterChip(
-                    selected = state.filter == LiveMapVehicleFilter.TRAMS,
-                    onClick = { viewModel.setFilter(LiveMapVehicleFilter.TRAMS) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Tram, contentDescription = null, modifier = Modifier.size(15.dp))
-                    },
-                    label = {
-                        Text(
-                            text = s.filterTrams,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = chipColors
-                )
-                FilterChip(
-                    selected = state.filter == LiveMapVehicleFilter.BUSES,
-                    onClick = { viewModel.setFilter(LiveMapVehicleFilter.BUSES) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.DirectionsBus, contentDescription = null, modifier = Modifier.size(15.dp))
-                    },
-                    label = {
-                        Text(
-                            text = s.filterBuses,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    },
-                    colors = chipColors
-                )
+            val allCount = if (state.lineQuery.isBlank()) {
+                state.allVehicles.size
+            } else {
+                state.queryMatchedAllModesCount
             }
+            PyrSegmentedRow(
+                options = listOf(
+                    PyrSegmentOption(
+                        value = LiveMapVehicleFilter.ALL,
+                        label = "${s.filterAll} ($allCount)"
+                    ),
+                    PyrSegmentOption(
+                        value = LiveMapVehicleFilter.TRAMS,
+                        label = s.filterTrams,
+                        icon = Icons.Rounded.Tram
+                    ),
+                    PyrSegmentOption(
+                        value = LiveMapVehicleFilter.BUSES,
+                        label = s.filterBuses,
+                        icon = Icons.Rounded.DirectionsBus
+                    )
+                ),
+                selected = state.filter,
+                onSelect = viewModel::setFilter,
+                scrollable = true,
+                elevated = true,
+                modifier = Modifier.fillMaxWidth()
+            )
         }
 
-        // 3. Правые кнопки: Моя геопозиция и Обновить
+        // 3. Правые кнопки (`PyrIconButton`): Моя геопозиция и Обновить
         Column(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .padding(end = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            if (isGlass) {
-                GlassSurface(
-                    onClick = {
-                        viewModel.refreshUserLocation { loc ->
-                            mapRef?.animateCamera(
-                                CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder()
-                                        .target(LatLng(loc.latitude, loc.longitude))
-                                        .zoom(14.5)
-                                        .build()
-                                ),
-                                450
-                            )
-                        }
-                    },
-                    glassShape = CircleShape,
-                    variant = GlassSurfaceVariant.ELEVATED,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.MyLocation,
-                            contentDescription = s.myLocation,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(21.dp)
+            PyrIconButton(
+                icon = Icons.Default.MyLocation,
+                contentDescription = s.myLocation,
+                onClick = {
+                    viewModel.refreshUserLocation { loc ->
+                        mapRef?.animateCamera(
+                            CameraUpdateFactory.newCameraPosition(
+                                CameraPosition.Builder()
+                                    .target(LatLng(loc.latitude, loc.longitude))
+                                    .zoom(14.5)
+                                    .build()
+                            ),
+                            450
                         )
                     }
-                }
-                GlassSurface(
-                    onClick = { viewModel.refreshNow() },
-                    glassShape = CircleShape,
-                    variant = GlassSurfaceVariant.ELEVATED,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Default.Refresh,
-                            contentDescription = s.refresh,
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                }
-            } else {
-                SmallFloatingActionButton(
-                    onClick = {
-                        viewModel.refreshUserLocation { loc ->
-                            mapRef?.animateCamera(
-                                CameraUpdateFactory.newCameraPosition(
-                                    CameraPosition.Builder()
-                                        .target(LatLng(loc.latitude, loc.longitude))
-                                        .zoom(14.5)
-                                        .build()
-                                ),
-                                450
-                            )
-                        }
-                    },
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) {
-                    Icon(Icons.Default.MyLocation, contentDescription = s.myLocation)
-                }
-                SmallFloatingActionButton(
-                    onClick = { viewModel.refreshNow() },
-                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ) {
-                    Icon(Icons.Default.Refresh, contentDescription = s.refresh)
-                }
-            }
+                },
+                size = 44.dp,
+                iconSize = 21.dp,
+                tint = tokens.accentPrimary,
+                containerColor = tokens.surfaceElevated.copy(alpha = 0.95f),
+                elevated = true
+            )
+            PyrIconButton(
+                icon = Icons.Default.Refresh,
+                contentDescription = s.refresh,
+                onClick = {
+                    viewModel.refreshNow()
+                    toastMessage = PyrToastMessage(
+                        text = s.refresh,
+                        tone = PyrToastTone.Info
+                    )
+                },
+                size = 44.dp,
+                iconSize = 21.dp,
+                tint = tokens.textPrimary,
+                containerColor = tokens.surfaceElevated.copy(alpha = 0.95f),
+                elevated = true
+            )
         }
 
         // 4. Нижняя карточка выбранного транспорта (куда едет, остановка, задержка) или подсказка
@@ -523,31 +420,31 @@ fun LiveMapScreen(
         }
 
         if (selected == null && state.selectedStopBoard == null && selectedSalesPoint == null) {
-            GlassSurface(
+            PyrTooltip(
+                text = if (state.allVehicles.isEmpty() && state.allStopClusters.isEmpty() && realtimeStatus is RealtimeStatus.Offline) {
+                    s.liveMapNoVehicles
+                } else {
+                    s.liveMapTapStopOrVehicleHint
+                },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier)
-                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + floatingBottom),
-                originalShape = RoundedCornerShape(50),
-                glassShape = RoundedCornerShape(50),
-                originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
-                originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
-                variant = GlassSurfaceVariant.ELEVATED
-            ) {
-                Text(
-                    text = if (state.allVehicles.isEmpty() && state.allStopClusters.isEmpty() && realtimeStatus is RealtimeStatus.Offline) {
-                        s.liveMapNoVehicles
-                    } else {
-                        s.liveMapTapStopOrVehicleHint
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
-                )
-            }
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp + floatingBottom)
+            )
         }
+
+        PyrToastBanner(
+            message = toastMessage,
+            onDismiss = { toastMessage = null },
+            bottomOffset = if (selected != null || selectedSalesPoint != null) {
+                128.dp + floatingBottom
+            } else {
+                64.dp + floatingBottom
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier)
+        )
 
         // 5. Интерактивное виртуальное табло остановки
         val stopBoard = state.selectedStopBoard
@@ -627,30 +524,16 @@ private fun SelectedLiveVehicleCard(
     val accent = Color(android.graphics.Color.parseColor(accentHex))
     val isLightAccent = accent.luminance() > 0.42f
 
-    GlassSurface(
-        modifier = modifier.fillMaxWidth(),
-        originalShape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
-        glassShape = RoundedCornerShape(24.dp),
-        originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.98f),
-        originalShadowElevation = 10.dp,
-        originalBorder = BorderStroke(1.1.dp, accent.copy(alpha = 0.72f)),
-        variant = GlassSurfaceVariant.ELEVATED,
-        glassAccentColor = accent
+    PyrSheetCard(
+        modifier = modifier,
+        accentBorderColor = accent,
+        showDragHandle = true,
+        contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 12.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterHorizontally)
-                    .width(34.dp)
-                    .height(3.5.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.outlineVariant)
-            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1553,30 +1436,12 @@ private fun applyPreparedLiveMapOverlay(
         } else {
             style.addSource(GeoJsonSource(SOURCE_ALL_STOPS, prepared.stopsCollection))
             style.addLayer(
-                CircleLayer(LAYER_ALL_STOPS, SOURCE_ALL_STOPS).withProperties(
-                    PropertyFactory.circleRadius(
-                        Expression.interpolate(
-                            Expression.linear(),
-                            Expression.zoom(),
-                            Expression.stop(12.0, 4.2f),
-                            Expression.stop(14.0, 6.2f),
-                            Expression.stop(16.5, 8.0f)
-                        )
-                    ),
-                    PropertyFactory.circleColor(if (isDarkTheme) "#0F172A" else "#FFFFFF"),
-                    PropertyFactory.circleOpacity(0.96f),
-                    PropertyFactory.circleStrokeColor(Expression.get("color")),
-                    PropertyFactory.circleStrokeWidth(
-                        Expression.interpolate(
-                            Expression.linear(),
-                            Expression.zoom(),
-                            Expression.stop(12.0, 1.8f),
-                            Expression.stop(14.5, 2.6f)
-                        )
-                    )
-                ).apply {
-                    minZoom = 12.0f
-                }
+                PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                    layerId = LAYER_ALL_STOPS,
+                    sourceId = SOURCE_ALL_STOPS,
+                    minZoomLevel = 12.0f,
+                    emphasized = false
+                )
             )
             if (hasGlyphs) {
                 style.addLayer(
@@ -1628,12 +1493,10 @@ private fun applyPreparedLiveMapOverlay(
         } else {
             style.addSource(GeoJsonSource(SOURCE_SELECTED_STOPS, prepared.selectedStopsCollection))
             style.addLayer(
-                CircleLayer(LAYER_SELECTED_STOPS, SOURCE_SELECTED_STOPS).withProperties(
-                    PropertyFactory.circleRadius(4.2f),
-                    PropertyFactory.circleColor("#FFFFFF"),
-                    PropertyFactory.circleOpacity(0.85f),
-                    PropertyFactory.circleStrokeColor(Expression.get("color")),
-                    PropertyFactory.circleStrokeWidth(2.2f)
+                PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                    layerId = LAYER_SELECTED_STOPS,
+                    sourceId = SOURCE_SELECTED_STOPS,
+                    emphasized = false
                 )
             )
         }
@@ -1648,18 +1511,16 @@ private fun applyPreparedLiveMapOverlay(
         } else {
             style.addSource(GeoJsonSource(SOURCE_SELECTED_STOP_PIN, prepared.selectedStopPinCollection))
             style.addLayer(
-                CircleLayer(LAYER_SELECTED_STOP_HALO, SOURCE_SELECTED_STOP_PIN).withProperties(
-                    PropertyFactory.circleRadius(14.0f),
-                    PropertyFactory.circleColor("#FBBF24"),
-                    PropertyFactory.circleOpacity(0.28f)
+                PyrMapMarkerHelper.createSelectedStopHaloLayer(
+                    layerId = LAYER_SELECTED_STOP_HALO,
+                    sourceId = SOURCE_SELECTED_STOP_PIN,
+                    accentHex = if (isDarkTheme) "#34D399" else "#15803D"
                 )
             )
             style.addLayer(
-                CircleLayer(LAYER_SELECTED_STOP_DOT, SOURCE_SELECTED_STOP_PIN).withProperties(
-                    PropertyFactory.circleRadius(7.8f),
-                    PropertyFactory.circleColor("#FBBF24"),
-                    PropertyFactory.circleStrokeColor("#FFFFFF"),
-                    PropertyFactory.circleStrokeWidth(2.6f)
+                PyrMapMarkerHelper.createSelectedStopDotLayer(
+                    layerId = LAYER_SELECTED_STOP_DOT,
+                    sourceId = SOURCE_SELECTED_STOP_PIN
                 )
             )
         }

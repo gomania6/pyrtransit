@@ -53,6 +53,13 @@ import org.koin.androidx.compose.koinViewModel
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
+import pl.poznan.pyrtransit.ui.designsystem.PyrButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrButtonVariant
+import pl.poznan.pyrtransit.ui.designsystem.PyrCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrHintBanner
+import pl.poznan.pyrtransit.ui.designsystem.PyrHintTone
+import pl.poznan.pyrtransit.ui.designsystem.PyrLinearProgress
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.onboardingSetupTitle
 import pl.poznan.pyrtransit.ui.localization.onboardingStepDone
@@ -147,16 +154,7 @@ fun OnboardingScreen(
             },
             bottomBar = {
                 Surface(color = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background) {
-                Button(
-                    onClick = { viewModel.markOnboardingDone(onFinished) },
-                    enabled = state.canContinue,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 16.dp)
-                        .height(52.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(
+                    PyrButton(
                         text = if (showBackButton) {
                             s.doneLabel
                         } else if (state.canContinue) {
@@ -164,14 +162,16 @@ fun OnboardingScreen(
                         } else {
                             s.goToHome
                         },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        variant = PyrButtonVariant.Primary,
+                        enabled = state.canContinue,
+                        onClick = { viewModel.markOnboardingDone(onFinished) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                            .height(52.dp)
                     )
                 }
             }
-        }
     ) { padding ->
         Column(
             modifier = Modifier
@@ -248,12 +248,8 @@ fun OnboardingScreen(
                 OnboardingStep.COMPLETED -> resolvedGtfsError ?: resolvedMapError
             }
 
-            Card(
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
+            PyrCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -263,7 +259,7 @@ fun OnboardingScreen(
                         Icon(
                             imageVector = if (isCompleted) Icons.Default.CheckCircle else Icons.Default.CloudDownload,
                             contentDescription = null,
-                            tint = if (isCompleted) LiveGreen else MaterialTheme.colorScheme.primary,
+                            tint = if (isCompleted) PyrTokens.current.liveActive else PyrTokens.current.accentPrimary,
                             modifier = Modifier.size(24.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
@@ -276,12 +272,12 @@ fun OnboardingScreen(
                                 text = stepSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
-                                color = if (isCompleted) LiveGreen else MaterialTheme.colorScheme.primary
+                                color = if (isCompleted) PyrTokens.current.liveActive else PyrTokens.current.accentPrimary
                             )
                             Text(
                                 text = detailSubtitle,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = PyrTokens.current.textSecondary,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -289,20 +285,18 @@ fun OnboardingScreen(
                     }
 
                     if (state.currentStep == OnboardingStep.MAP && state.mapDownloading && state.mapTotalMb <= 0) {
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        PyrLinearProgress(progress = null)
                     } else {
-                        LinearProgressIndicator(
-                            progress = { state.overallProgress },
-                            modifier = Modifier.fillMaxWidth(),
-                            color = if (isCompleted) LiveGreen else MaterialTheme.colorScheme.primary
+                        PyrLinearProgress(
+                            progress = state.overallProgress,
+                            color = if (isCompleted) PyrTokens.current.liveActive else PyrTokens.current.accentPrimary
                         )
                     }
 
                     if (activeError != null) {
-                        Text(
+                        PyrHintBanner(
                             text = activeError,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.error
+                            tone = PyrHintTone.Danger
                         )
                     }
 
@@ -312,46 +306,43 @@ fun OnboardingScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         if (!state.mapDownloaded && !state.mapSkipped) {
-                            TextButton(onClick = viewModel::skipMapForNow) {
-                                Text(s.skipForNow, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
+                            PyrButton(
+                                text = s.skipForNow,
+                                variant = PyrButtonVariant.Ghost,
+                                compact = true,
+                                onClick = viewModel::skipMapForNow
+                            )
                         }
                         when (state.currentStep) {
                             OnboardingStep.MAP -> {
-                                OutlinedButton(
-                                    onClick = { viewModel.startMapDownload() },
-                                    enabled = !state.mapDownloading
-                                ) {
-                                    Text(
-                                        text = if (resolvedMapError != null) s.retry else s.downloadMap,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                PyrButton(
+                                    text = if (resolvedMapError != null) s.retry else s.downloadMap,
+                                    variant = PyrButtonVariant.Secondary,
+                                    compact = true,
+                                    loading = state.mapDownloading,
+                                    enabled = !state.mapDownloading,
+                                    onClick = { viewModel.startMapDownload() }
+                                )
                             }
                             OnboardingStep.GTFS -> {
-                                OutlinedButton(
-                                    onClick = { viewModel.startGtfsSync(alsoDownloadMapIfMissing = false, forceDownload = false) },
-                                    enabled = !state.gtfsSyncing
-                                ) {
-                                    Text(
-                                        text = s.retryDownload,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                PyrButton(
+                                    text = s.retryDownload,
+                                    variant = PyrButtonVariant.Secondary,
+                                    compact = true,
+                                    loading = state.gtfsSyncing,
+                                    enabled = !state.gtfsSyncing,
+                                    onClick = { viewModel.startGtfsSync(alsoDownloadMapIfMissing = false, forceDownload = false) }
+                                )
                             }
                             OnboardingStep.COMPLETED -> {
-                                OutlinedButton(
-                                    onClick = { viewModel.startGtfsSync(alsoDownloadMapIfMissing = false, forceDownload = true) },
-                                    enabled = !state.gtfsSyncing
-                                ) {
-                                    Text(
-                                        text = s.updateSchedule,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                PyrButton(
+                                    text = s.updateSchedule,
+                                    variant = PyrButtonVariant.Secondary,
+                                    compact = true,
+                                    loading = state.gtfsSyncing,
+                                    enabled = !state.gtfsSyncing,
+                                    onClick = { viewModel.startGtfsSync(alsoDownloadMapIfMissing = false, forceDownload = true) }
+                                )
                             }
                         }
                     }

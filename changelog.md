@@ -9,6 +9,105 @@
 
 ---
 
+## [1.0.22.121226] (`versionCode = 23`) — 2026-12-12
+
+### Устранение 3.9-секундной задержки на ночных/пригородных маршрутах (`DualSlot` после 22:00)
+- **Оптимизация `findCrossMidnightBridgedJourneys` и `searchUpcomingDualSlot` (`RaptorEngine.kt`):**
+  - В `findCrossMidnightBridgedJourneys` лимит пересадочных узлов через полночь снижен с `10` до `3` (с ранним выходом при `>= 2` стыковках), а оба этапа (`stage1` / `stage2`) переведены на 1-пробный `fastFirstPass = true, maxRangeProbesOverride = 1` (вместо 20 полных многопроходных поисков).
+  - Для сегодняшнего плеча `searchUpcomingDualSlot` после 22:00 ограничено число проб (`maxRangeProbesOverride = 6`, `maxStage2IterationsOverride = 2`), чтобы не тратить десятки прогонов на тупиковые вечерние подвозы.
+- **Мгновенный `Pass 1` с фоллбэком на завтрашнее утро (`RouteResultsViewModel.kt`):**
+  - Если после 22:00 на сегодня рейсов уже нет (`quickRaw.isEmpty()`), `Pass 1` сразу выполняет 1-пробный `fastFirstPass` по `tomorrowGraphForMidnight` (с `00:00`) и немедленно отдаёт первые утренние карточки в UI (~120 мс вместо ожидания полного `DualSlot`).
+- **Тесты и релизная сборка:** добавлен тест `dualSlotLateEvening_suburbanNoNightRoutes_runsUnder450Ms` (`PoznanScaleRaptorBenchmarkTest`), **249/249 passed**, собран подписанный релизный `app-release.apk` (R8 + `lintVitalRelease`).
+
+---
+
+## [1.0.21.121226] (`versionCode = 22`) — 2026-12-12
+
+### Немедленный `emit` после `RAPTOR Pass 1` (~115–145 мс) и ускорение `Full` поиска
+- **Устранение отложенного `emit` на пригородных маршрутах (`RaptorEngine.kt`, `RouteResultsViewModel.kt`):**
+  - В `fastFirstPass = true` снят жёсткий дневной лимит ожидания пересадки 20 мин (`relaxBestTransferWait = true`), увеличен шаг стартовых срезов до 15 мин (`t0`, `t0 + 15 мин`) и добавлена 1 резервная проба `t0 + 45 мин` для редких пригородных линий.
+  - В `RouteResultsViewModel` добавлен 1-пробный быстрый фоллбэк по пешему радиусу прямо в `Pass 1` (`relaxed15Settings` / `allowExtendedAccessWalkFallback = true`) с передачей результата в `Full` (исключает повторный пустой прогон), добавлен `yield()` после публикации первых карточек и разрешён `firstPaintEligible` после 22:00.
+- **Ускорение `Full` поиска (`RoutingConfig.kt`, `RaptorEngine.kt`):**
+  - `MAX_RANGE_PROBES` оптимизирован до `14`, `MAX_TIMELINE_ITERATIONS` до `10` (вечером `12`), добавлен ранний выход из Stage 2 при 3 подряд стагнирующих итерациях.
+- **Тесты и релизная сборка:** добавлен регрессионный тест `fastFirstPass_findsSuburbanRouteWithLongTransferWait_withoutDeferringToFull` (`PoznanScaleRaptorBenchmarkTest`), **248/248 passed**, собран подписанный релизный `app-release.apk` (R8 + `lintVitalRelease`).
+
+---
+
+## [1.0.20.121226] (`versionCode = 21`) — 2026-12-12
+
+### Оптимизация `RaptorEngine` (устранение 10-секундной задержки), чистая шапка результатов и скрытый «Режим разработчика»
+- **Устранение CPU-ботлнека в `RaptorEngine` (`StopSpatialGrid.kt`, `RaptorData.kt`, `MmapRaptorSchedule.kt`, `RoutingConfig.kt`, `RaptorEngine.kt`, `RouteResultsViewModel.kt`):**
+  - Добавлена 2D CSR пространственная сетка `StopSpatialGrid` (~500 м ячейки) для `forEachStopWithinRadius` без аллокаций на запросе.
+  - Введён настоящий быстрый первый проход `fastFirstPass = true` (строго 2 стартовых среза `t0` и `t0 + 10 мин`, `maxStage2Iterations = 0`, лимит `FAST_PASS_MAX_ACCESS_STOP_GROUPS = 12`), чтобы первые карточки мгновенно улетали в UI даже при активных фильтрах и 15-мин пешем радиусе.
+  - В полном поиске `MAX_TIMELINE_ITERATIONS` снижен с 48 до 16 (вечером 20) с ускоренным шагом (+15 мин) при стагнации, а в `collectRangeDepartureProbes` / `RaptorScratch.prepareMasks` устранены повторные строковые аллокации.
+  - На стресс-бенчмарке масштаба Познани (3 500 остановок, 120 маршрутов, 40 000 рейсов, 15 мин ходьбы + активные фильтры): `Pass 1` ускорен с `34.7 ms` до **`7.5 ms`** (`< 120 ms`), `Full` — **`65.7 ms`** (`< 600 ms`).
+- **Очистка шапки `RouteResultsScreen` (`AppStrings.kt`, `DeveloperModeStrings.kt`, `RouteResultsScreen.kt`):**
+  - Полностью убраны упоминания `RAPTOR` и миллисекунд из пользовательского заголовка во всех 5 языках (`PL / EN / RU / UK / DE`), оставлено чистое количество найденных вариантов и компактный индикатор `Live` / `Offline`.
+- **Скрытый «Режим разработчика» и телеметрия `RouteTimeline` (`AppSettings.kt`, `PreferencesRepository.kt`, `RouteTimeline.kt`, `SettingsScreen.kt`, `SettingsViewModel.kt`, `RouteResultsScreen.kt`, `AppModule.kt`):**
+  - Активация по 7 нажатиям на версию в «О приложении» (обратный отсчёт с 4-го нажатия в `PyrToastBanner`), хранение в DataStore (`isDeveloperModeEnabled = false` по умолчанию).
+  - Раздел «Режим разработчика» в Настройках: тумблер `PyrSwitchRow`, очистка сессионного кэша (`routeCache.invalidateAll()`), сводка офлайн-баз (GTFS, остановки, борта ZTM, точки продаж) и журнал последних 5 замеров `RouteTimeline` с копированием отчёта.
+  - На экране результатов при включённом режиме разработчика отображается сворачиваемая моноширинная плашка `PyrCard` с полной разбивкой `Total / Prep / Pass 1 / Full / Post / OSRM / GTFS-RT / Cache / Filters` и кнопкой копирования лога.
+- **Тесты и релизная сборка:** добавлены `PoznanScaleRaptorBenchmarkTest` и `DeveloperModeAndHeaderTest`; **247/247 passed** (37 классов), собран подписанный релизный `app-release.apk` (R8 + `lintVitalRelease`).
+
+---
+
+## 1.0.19.121226 (versionCode 20) — 2026-12-12
+- Профилирование поиска маршрутов: новый `RouteTimeline` (logcat-тег `RouteTimeline`), метки этапов, Time to First Routes / First Render.
+- `RouteResultsViewModel`: быстрая первая отрисовка (limit=4) с последующей заменой полным результатом без спиннера; GPS-старт не ждёт новый fix при известной позиции; защита от устаревших фоновых ответов OSRM.
+- `RaptorRouteCache`: лимит 10 записей, single-flight для одинаковых запросов.
+- `TransitGraphRepository.buildGraphForDate`: быстрый путь без mutex.
+- Тесты: 241/241 passed (+11 в `Stage5RouteLatencyTest`).
+- Не подтверждено на устройстве: реальное время до первых карточек.
+
+## [1.0.18.121226] (`versionCode = 19`) — 2026-12-12
+
+### Сессионный In-Memory LRU-кэш маршрутов (Stale-While-Revalidate), локальный кэш геокодера и мгновенная Offline-First выдача (< 150 мс)
+- **Сессионный In-Memory LRU-кэш с Stale-While-Revalidate (`RaptorRouteCache.kt`, `TransitGraphRepository.kt`, `RouteResultsViewModel.kt`, `RouteResultsScreen.kt`):**
+  - В `RouteCacheKey` введено округление координат до ~15 м (`LAT_QUANT_PER_DEG = 7_400.0`, `LON_QUANT_PER_DEG = 4_500.0`) и стабильный sentinel-бакет `TIME_BUCKET_NOW = -1` для режима «Сейчас», исключающий промахи кэша при переходе через границу минуты.
+  - Добавлен `RaptorRouteCache.lookupSession(...)` (`Fresh` < 2 мин -> 0 мс без пересчёта RAPTOR/OSRM; `Stale` >= 2 мин или принудительное обновление -> мгновенный показ кэшированных карточек с фоновой ревалидацией и тонким `LinearProgressIndicator` без сброса экрана в `Loading`; полная очистка при обновлении версии GTFS).
+  - Убрана принудительная очистка `cachedRouteResults` в `TransitGraphRepository.setActiveSearchRequest`, а `RouteResultsViewModel` теперь синхронно подхватывает кэшированные GPS-координаты (`LocationProvider.getLastKnownLocationSync()`), обеспечивая 0 мс восстановление маршрута при «Назад» → повторном выборе плитки.
+- **Прямая передача локальных координат и БД-кэш геокодера (`HomeViewModel.kt`, `HomeScreen.kt`, `AddressSearchProvider.kt`, `UserNavigationDatabase.kt`, `AppModule.kt`):**
+  - В `HomeViewModel` добавлен O(1) резолвинг координат остановок из графа для быстрых плиток, истории и остановочных маршрутов; в `HomeScreen` устранён лишний асинхронный IPC-вызов `checkLocationSettings()` при уже активном GPS и выданном разрешении.
+  - В `UserNavigationDatabase` добавлена таблица `geocoded_address_cache` (`MIGRATION_1_2` без сброса `walk_shortcuts`); в `AddressSearchProvider` онлайн-цепочка (`Photon` -> `Nominatim` -> `Android Geocoder`) обёрнута в единый жёсткий таймаут `1500 мс` с отменой HTTP-вызовов и сохранением найденных координат в локальную БД.
+- **Неблокирующий двухэтапный конвейер и прогрев графа тротуаров (`OfflineFirstRouteSearchPipeline.kt`, `WalkingRouteProvider.kt`, `PedestrianRouter.kt`, `PedestrianGraph.kt`, `OffDojadeApp.kt`):**
+  - Выделен чистый тестируемый `OfflineFirstRouteSearchPipeline` (Session LRU Cache + SWR + Stage 0 локальные подходы 0 мс сети + Stage 1 фоновый OSRM с таймаутом `2000 мс` + неблокирующий GTFS-RT).
+  - `WalkingRouteProvider` переведён на отменяемый `enqueue` (`call.cancel()` при таймауте), в `OffDojadeApp` добавлен фоновый прогрев `pedestrian_graph.bin` и `edgeCellIndex`, в `PedestrianRouter` ограничено число A*-ретраев (`MAX_ASTAR_FALLBACK_RETRIES = 4`) для пригородных адресов.
+- **Тесты и сборка:** добавлен `OfflineFirstRouteSearchTest.kt` (5 тестов: 5000 мс задержка OSRM/геокодера/RT не блокирует Stage 0 emit < 150 мс, фоновое уточнение OSRM без очистки списка, сессионный LRU-кэш < 2 мин + SWR > 2 мин + инвалидация по GTFS, ~15 м округление и LRU-вытеснение, жёсткий таймаут геокодера 1500 мс), **230/230 passed** (35 классов), собраны debug APK и подписанный релизный `app-release.apk` (~25.24 МБ, R8 + `lintVitalRelease`).
+
+---
+
+## [1.0.17.121226] (`versionCode = 18`) — 2026-12-12
+
+### Мгновенный Offline-First рендер списка маршрутов (< 100 мс, устранение 11-секундной задержки) и белые индикаторы Start/Meta в шапке
+- **Устранение блокирующего OSRM перед рендером маршрутов (`RouteResultsViewModel.kt`, `WalkingRouteProvider.kt`):**
+  - Выявлена и устранена причина 11-секундной загрузки при `RAPTOR 25 ms`: `reconcileJourneysWithPedestrianRouter` до снятия `isLoading = true` синхронно ждал сетевые ответы OSRM (`callTimeout = 3500 ms` × очереди на хост) по всем уникальным пешим подходам.
+  - Переведён на двухэтапный Offline-First конвейер: Этап 0 (0 мс сети) мгновенно считает пешие подходы локально (`PedestrianRouter.routeFastSync`: кэш -> офлайн OSM A* -> `haversine * 1.25`) и сразу рендерит карточки в UI (также для `loadEarlierJourneys`, `loadLaterJourneys`, ночного пешего маршрута и проверки близости); Этап 1 фоново и неблокирующе уточняет непокрытые участки через OSRM (`launchBackgroundOsrmRefinement`, строгий таймаут `2000 ms`, без повторного показа спиннера).
+- **Неблокирующий GTFS-RT и жёсткие сетевые таймауты (`RouteResultsViewModel.kt`, `LocationProvider.kt`, `ReverseGeocoder.kt`, `AddressSearchProvider.kt`):**
+  - Первичный расчёт маршрутов немедленно использует локальный кэш GTFS-RT (если моложе 3 минут / `180_000 ms`) либо статическое офлайн-расписание GTFS, а обновление `trip_updates.pb` запускается параллельно в фоне с обновлением бейджей поверх уже видимых карточек.
+  - В `LocationProvider` добавлен in-memory кэш свежей GPS-позиции и таймаут `getStrictCurrentLocation` / `getFreshOrFallbackLocation` снижен до `1500 ms` с мгновенным фоллбэком на `lastLocation`; сетевые таймауты `AddressSearchProvider` и `ReverseGeocoder` ограничены `1500 ms`.
+- **Точки маршрута в шапке и поиске (`RouteResultsScreen.kt`, `HomeScreen.kt`):** сохранены цветовые индикаторы начальной (зелёный `primary`), промежуточной (`secondary`) и конечной (янтарный `tertiary`) точек, при этом пины `Start` / `Meta` и остановки на картах остаются в строгом белом стиле `#FFFFFF` + `#0D1512`.
+- **Тесты и релизная сборка:** добавлен тест `offlineFirstInstantWalkAndTimeouts_eliminateBlockingNetworkDelays`, **225/225 passed** (34 класса), собраны debug APK и подписанный релизный `app-release.apk`.
+
+---
+
+## [1.0.16.121226] (`versionCode = 17`) — 2026-12-12
+
+### Единый UI Kit (`ui/designsystem`), унификация остановок и строгие белые пины `Start` / `Meta`
+- **Токены и визуальная иерархия (`PyrTokens.kt`, `Theme.kt`):**
+  - Введена единая семантическая палитра `PyrColorTokens` / `PyrTokens` для всех визуальных стилей (`ORIGINAL`, `LIQUID_GLASS`, `BIMBA_BUS`, Dark/Light): поверхности (`surfaceBase`, `surfaceCard`, `surfaceElevated`, `surfaceInput`, `borderSubtle` `1.dp`), семантические акценты (`accentPrimary`, `semanticWarning`, `semanticDanger`, `liveActive`) и строгий белый монохром для статической геометрии карты (`markerNeutralWhite = #FFFFFF`, `markerNeutralStroke = #0D1512`).
+- **Унификация карты (`PyrMapMarkerHelper.kt`, `RouteDetailsScreen.kt`, `LiveMapScreen.kt`, `MapLocationPickerDialog.kt`, `MapPinPickerDialog.kt`, `LiveNavigationScreen.kt`, `FavoriteTransfersScreen.kt`):**
+  - Пины `Start` и `Meta` переведены на строгий белый стиль (`#FFFFFF` заливка + контрастный контур `#0D1512` + монохромная пиктограмма старта/финиша и подпись), без зелёных и жёлтых дублей.
+  - Все слои остановок на картах (`LAYER_ROUTE_STOPS`, `LAYER_ROUTE_ENDPOINTS`, `LAYER_ALL_STOPS`, `LAYER_SELECTED_STOPS`, `LAYER_SELECTED_STOP_DOT`, `LAYER_PICKER_STOPS`, `LAYER_TIMETABLE_STOPS`, `LAYER_PIN_PICKER_STOPS`, `LYR_NAV_TRANSFER_MARKERS`, `LAYER_FT_PLATFORMS_CIRCLES`) приведены к единому стилю: белые кружки `#FFFFFF` с тёмной обводкой `#0D1512`, масштабируемые по `zoom`.
+- **10 базовых компонентов UI Kit (`ui/designsystem`) + единые компоненты остановок (`PyrStopComponents.kt`):**
+  - Созданы: `PyrButton` / `PyrIconButton` / `PyrChipButton`, `PyrCard` / `PyrLongClickableCard`, `PyrTextField`, `PyrSwitch` / `PyrSwitchRow` / `PyrSegmentedRow`, `PyrDropdownMenu` / `PyrDropdownSelector`, `PyrDialog`, `PyrBottomSheet` / `PyrSheetCard` / `PyrDragHandle`, `PyrHintBanner` / `PyrTooltip`, `PyrLoadingIndicator` / `PyrLinearProgress` / `PyrSkeleton` / `PyrCardSkeleton`, `PyrToastBanner` / `PyrSnackbarHost`, а также `PyrStopRow` / `PyrStopBadge` / `PyrStopZoneBadge` / `PyrOnDemandBadge`.
+  - Переведены ключевые экраны и общие компоненты: `HomeScreen`, `RouteResultsScreen`, `RouteDetailsScreen`, `TransitComponents` (*Bejmy*), `LiveMapScreen`, `StopBoardBottomSheet`, `SalesPointBottomCard`, `TimetablesScreen`, `SettingsScreen`, `FavoriteTransfersScreen`, `OnboardingScreen`, `LiveNavigationScreen`.
+- **Экран деталей маршрута (`RouteDetailsScreen.kt`, `RouteDetailsViewModel.kt`):**
+  - Из верхней шапки `JourneyHeaderSummary` убран длинный бейдж `(-X min (przed czasem))`, вызывавший перенос времени прибытия на вторую строку (янтарная капсула нового времени и зачёркнутое плановое время сохранены; полный бейдж опережения остаётся в таймлайне посадки).
+  - Исправлено и ускорено живое обновление карты при просмотре маршрута: устранена ошибка сигнатуры `relevantTripIds` (сопоставление теперь идёт строго через `DepartureStatusResolver.findVehicleForRouteMap` + `fallbackFeedUpdatedMs` в реактивном `LaunchedEffect` с `MapLibrePowerHelper.requestDirtyRepaint`), добавлен lifecycle-aware автоопрос GTFS-RT каждые 15 с (`refreshRealtimeNow`) и кнопка ручного обновления на карте.
+- **Тесты и сборка:** добавлен `PyrDesignSystemAndMapStyleTest.kt` (3 теста), **224/224 passed** (34 класса), debug APK (`assembleDebug`) собран без ошибок.
+
+---
+
 ## [1.0.15.121226] (`versionCode = 16`) — 2026-12-12
 
 ### Исправление дневного поиска маршрутов (отсутствие преждевременного прыжка на завтра) и линии остановок на карте

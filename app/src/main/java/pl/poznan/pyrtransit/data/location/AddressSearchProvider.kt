@@ -9,11 +9,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import pl.poznan.pyrtransit.data.local.navigation.GeocodedAddressDao
+import pl.poznan.pyrtransit.data.local.navigation.GeocodedAddressEntity
 import pl.poznan.pyrtransit.domain.model.AddressResult
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -21,20 +27,22 @@ import kotlin.coroutines.resume
 
 /**
  * Быстрый поиск адресов, улиц, домов и мест (POI) в Познани и агломерации (Зоны A–D):
- * 1. Photon (Komoot / OpenStreetMap) — мгновенный автокомплит для неполных названий улиц и номеров домов.
- * 2. OpenStreetMap Nominatim — резервный поиск в границах Познани и агломерации.
- * 3. Системный Android [Geocoder] — локальный резерв с таймаутом.
- * В офлайн-режиме безопасно возвращает пустой список без ошибок.
+ * 0. Мгновенный in-memory + локальный SQLite FTS5 (`poznan_addresses.db`) + локальный Room-кэш
+ *    ранее геокодированных адресов (`geocoded_address_cache`).
+ * 1. Онлайн-резерв (Photon -> Nominatim -> Android Geocoder) с жёстким общим таймаутом 1500 мс
+ *    и автоматическим сохранением найденных координат в локальную БД.
+ * В офлайн-режиме безопасно возвращает локальные совпадения без ошибок.
  */
 class AddressSearchProvider(
     private val context: Context,
     baseHttpClient: OkHttpClient,
-    private val offlineAddressDatabase: OfflineAddressDatabase
+    private val offlineAddressDatabase: OfflineAddressDatabase,
+    private val geocodedAddressDao: GeocodedAddressDao? = null
 ) {
     private val httpClient: OkHttpClient = baseHttpClient.newBuilder()
-        .connectTimeout(3, TimeUnit.SECONDS)
-        .readTimeout(4, TimeUnit.SECONDS)
-        .callTimeout(5, TimeUnit.SECONDS)
+        .connectTimeout(1200, TimeUnit.MILLISECONDS)
+        .readTimeout(1500, TimeUnit.MILLISECONDS)
+        .callTimeout(ONLINE_GEOCODER_TIMEOUT_MS, TimeUnit.MILLISECONDS)
         .build()
 
     private val cache = ConcurrentHashMap<String, List<AddressResult>>()
@@ -48,7 +56,8 @@ class AddressSearchProvider(
             val trimmed = query.trim()
             if (trimmed.length < 2) return@withContext emptyList()
 
-            val cacheKey = "${trimmed.lowercase()}|$limit"
+            val normalizedQuery = trimmed.lowercase(Locale.ROOT)
+            val cacheKey = "$normalizedQuery|$limit"
             cache[cacheKey]?.let { return@withContext it }
 
             // 1. Офлайн полнотекстовый поиск по SQLite FTS5 (мгновенно, без сети, с нормализацией диакритиков)
@@ -58,16 +67,57 @@ class AddressSearchProvider(
                 return@withContext fromOffline
             }
 
-            if (trimmed.length < 3) {
-                return@withContext fromOffline
+            // 2. Локальный Room-кэш ранее геокодированных текстовых адресов (0 мс сети)
+            val fromLocalCache = runCatching {
+                geocodedAddressDao?.getByQuery(normalizedQuery, limit).orEmpty().mapIndexed { idx, row ->
+                    AddressResult(
+                        id = "dbgeo_${idx}_${row.latitude}_${row.longitude}",
+                        displayName = row.displayName,
+                        subtitle = row.subtitle,
+                        latitude = row.latitude,
+                        longitude = row.longitude,
+                        isPoi = row.isPoi
+                    )
+                }
+            }.getOrDefault(emptyList())
+
+            val localMerged = (fromOffline + fromLocalCache)
+                .distinctBy { "${it.displayName.lowercase()}|${it.subtitle.lowercase()}" }
+                .take(limit)
+            if (fromLocalCache.isNotEmpty() || trimmed.length < 3) {
+                if (localMerged.isNotEmpty()) {
+                    cacheResult(cacheKey, localMerged)
+                }
+                return@withContext localMerged
             }
 
-            // 2. Если офлайн-база ещё не скачана или дала мало совпадений — дополняем онлайн-поиском
-            val onlineResults = queryPhoton(trimmed, limit)
-                .ifEmpty { queryNominatim(trimmed, limit) }
-                .ifEmpty { queryAndroidGeocoder(trimmed, limit) }
+            // 3. Онлайн-резерв с жёстким общим таймаутом не более 1500 мс (никогда не блокирует цепочку)
+            val onlineResults = withTimeoutOrNull(ONLINE_GEOCODER_TIMEOUT_MS) {
+                queryPhoton(trimmed, limit)
+                    .ifEmpty { queryNominatim(trimmed, limit) }
+                    .ifEmpty { queryAndroidGeocoder(trimmed, limit) }
+            }.orEmpty()
 
-            val merged = (fromOffline + onlineResults)
+            if (onlineResults.isNotEmpty() && geocodedAddressDao != null) {
+                val nowMs = System.currentTimeMillis()
+                runCatching {
+                    geocodedAddressDao.upsertAll(
+                        onlineResults.map { addr ->
+                            GeocodedAddressEntity(
+                                normalizedQuery = normalizedQuery,
+                                displayName = addr.displayName,
+                                subtitle = addr.subtitle,
+                                latitude = addr.latitude,
+                                longitude = addr.longitude,
+                                isPoi = addr.isPoi,
+                                cachedAtMs = nowMs
+                            )
+                        }
+                    )
+                }
+            }
+
+            val merged = (localMerged + onlineResults)
                 .distinctBy { "${it.displayName.lowercase()}|${it.subtitle.lowercase()}" }
                 .take(limit)
 
@@ -82,10 +132,30 @@ class AddressSearchProvider(
         cache[key] = results
     }
 
+    private suspend fun executeHttpGetBody(request: Request): String? =
+        suspendCancellableCoroutine { cont ->
+            val call = httpClient.newCall(request)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(null)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val body = runCatching {
+                        response.use { resp ->
+                            if (!resp.isSuccessful) null else resp.body?.string()
+                        }
+                    }.getOrNull()
+                    if (cont.isActive) cont.resume(body)
+                }
+            })
+        }
+
     /**
      * Photon (Komoot) — лучший бесплатный автокомплит по адресам OSM с приоритетом Познани и агломерации.
      */
-    private fun queryPhoton(query: String, limit: Int): List<AddressResult> {
+    private suspend fun queryPhoton(query: String, limit: Int): List<AddressResult> {
         val encoded = Uri.encode(query)
         val url = "https://photon.komoot.io/api/" +
             "?q=$encoded" +
@@ -99,67 +169,64 @@ class AddressSearchProvider(
             .header("Accept", "application/json")
             .build()
 
+        val body = executeHttpGetBody(request) ?: return emptyList()
         return runCatching {
-            httpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching emptyList()
-                val body = resp.body?.string() ?: return@runCatching emptyList()
-                val features = JSONObject(body).optJSONArray("features") ?: return@runCatching emptyList()
-                val results = ArrayList<AddressResult>(features.length())
+            val features = JSONObject(body).optJSONArray("features") ?: return@runCatching emptyList()
+            val results = ArrayList<AddressResult>(features.length())
 
-                for (i in 0 until features.length()) {
-                    val feat = features.optJSONObject(i) ?: continue
-                    val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
-                    if (coords.length() < 2) continue
-                    val lon = coords.optDouble(0, Double.NaN)
-                    val lat = coords.optDouble(1, Double.NaN)
-                    if (lat.isNaN() || lon.isNaN()) continue
-                    if (lat !in POZNAN_MIN_LAT..POZNAN_MAX_LAT || lon !in POZNAN_MIN_LON..POZNAN_MAX_LON) continue
+            for (i in 0 until features.length()) {
+                val feat = features.optJSONObject(i) ?: continue
+                val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                if (coords.length() < 2) continue
+                val lon = coords.optDouble(0, Double.NaN)
+                val lat = coords.optDouble(1, Double.NaN)
+                if (lat.isNaN() || lon.isNaN()) continue
+                if (lat !in POZNAN_MIN_LAT..POZNAN_MAX_LAT || lon !in POZNAN_MIN_LON..POZNAN_MAX_LON) continue
 
-                    val props = feat.optJSONObject("properties") ?: continue
-                    val name = props.optString("name").trim()
-                    val street = props.optString("street").trim()
-                    val house = props.optString("housenumber").trim()
-                    val district = props.optString("district").trim()
-                    val city = props.optString("city").trim()
-                        .ifEmpty { props.optString("town").trim() }
-                        .ifEmpty { props.optString("village").trim() }
-                        .ifEmpty { props.optString("locality").trim() }
+                val props = feat.optJSONObject("properties") ?: continue
+                val name = props.optString("name").trim()
+                val street = props.optString("street").trim()
+                val house = props.optString("housenumber").trim()
+                val district = props.optString("district").trim()
+                val city = props.optString("city").trim()
+                    .ifEmpty { props.optString("town").trim() }
+                    .ifEmpty { props.optString("village").trim() }
+                    .ifEmpty { props.optString("locality").trim() }
 
-                    val streetWithHouse = listOf(street, house)
-                        .filter { it.isNotEmpty() }
-                        .joinToString(" ")
+                val streetWithHouse = listOf(street, house)
+                    .filter { it.isNotEmpty() }
+                    .joinToString(" ")
 
-                    val title = when {
-                        name.isNotEmpty() && streetWithHouse.isNotEmpty() && !name.equals(street, ignoreCase = true) ->
-                            "$name ($streetWithHouse)"
-                        streetWithHouse.isNotEmpty() -> streetWithHouse
-                        name.isNotEmpty() -> name
-                        else -> continue
-                    }
-
-                    val subtitle = listOf(district, city)
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-                        .joinToString(", ")
-                        .ifEmpty { "Poznań" }
-
-                    results.add(
-                        AddressResult(
-                            id = "ph_${i}_${lat}_${lon}",
-                            displayName = title,
-                            subtitle = subtitle,
-                            latitude = lat,
-                            longitude = lon
-                        )
-                    )
+                val title = when {
+                    name.isNotEmpty() && streetWithHouse.isNotEmpty() && !name.equals(street, ignoreCase = true) ->
+                        "$name ($streetWithHouse)"
+                    streetWithHouse.isNotEmpty() -> streetWithHouse
+                    name.isNotEmpty() -> name
+                    else -> continue
                 }
 
-                results.distinctBy { "${it.displayName.lowercase()}|${it.subtitle.lowercase()}" }
+                val subtitle = listOf(district, city)
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .joinToString(", ")
+                    .ifEmpty { "Poznań" }
+
+                results.add(
+                    AddressResult(
+                        id = "ph_${i}_${lat}_${lon}",
+                        displayName = title,
+                        subtitle = subtitle,
+                        latitude = lat,
+                        longitude = lon
+                    )
+                )
             }
+
+            results.distinctBy { "${it.displayName.lowercase()}|${it.subtitle.lowercase()}" }
         }.getOrDefault(emptyList())
     }
 
-    private fun queryNominatim(query: String, limit: Int): List<AddressResult> {
+    private suspend fun queryNominatim(query: String, limit: Int): List<AddressResult> {
         val encoded = Uri.encode(query)
         val url = "https://nominatim.openstreetmap.org/search" +
             "?q=$encoded&format=json&addressdetails=1&limit=$limit" +
@@ -171,52 +238,49 @@ class AddressSearchProvider(
             .header("Accept", "application/json")
             .build()
 
+        val body = executeHttpGetBody(request) ?: return emptyList()
         return runCatching {
-            httpClient.newCall(request).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching emptyList()
-                val body = resp.body?.string() ?: return@runCatching emptyList()
-                val arr = JSONArray(body)
-                val results = ArrayList<AddressResult>(arr.length())
+            val arr = JSONArray(body)
+            val results = ArrayList<AddressResult>(arr.length())
 
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val lat = obj.optString("lat").toDoubleOrNull() ?: continue
-                    val lon = obj.optString("lon").toDoubleOrNull() ?: continue
-                    if (lat !in POZNAN_MIN_LAT..POZNAN_MAX_LAT || lon !in POZNAN_MIN_LON..POZNAN_MAX_LON) continue
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lon = obj.optString("lon").toDoubleOrNull() ?: continue
+                if (lat !in POZNAN_MIN_LAT..POZNAN_MAX_LAT || lon !in POZNAN_MIN_LON..POZNAN_MAX_LON) continue
 
-                    val addrObj = obj.optJSONObject("address")
-                    val road = addrObj?.optString("road").orEmpty().trim()
-                    val house = addrObj?.optString("house_number").orEmpty().trim()
-                    val city = addrObj?.optString("city").orEmpty().trim()
-                        .ifEmpty { addrObj?.optString("town").orEmpty().trim() }
-                        .ifEmpty { addrObj?.optString("village").orEmpty().trim() }
-                        .ifEmpty { "Poznań" }
-                    val suburb = addrObj?.optString("suburb").orEmpty().trim()
+                val addrObj = obj.optJSONObject("address")
+                val road = addrObj?.optString("road").orEmpty().trim()
+                val house = addrObj?.optString("house_number").orEmpty().trim()
+                val city = addrObj?.optString("city").orEmpty().trim()
+                    .ifEmpty { addrObj?.optString("town").orEmpty().trim() }
+                    .ifEmpty { addrObj?.optString("village").orEmpty().trim() }
+                    .ifEmpty { "Poznań" }
+                val suburb = addrObj?.optString("suburb").orEmpty().trim()
 
-                    val title = if (road.isNotEmpty()) {
-                        listOf(road, house).filter { it.isNotEmpty() }.joinToString(" ")
-                    } else {
-                        obj.optString("display_name").substringBefore(",").trim()
-                    }
-                    if (title.isEmpty()) continue
-                    val subtitle = listOf(suburb, city)
-                        .filter { it.isNotEmpty() }
-                        .distinct()
-                        .joinToString(", ")
-
-                    results.add(
-                        AddressResult(
-                            id = "nom_${i}_${lat}_${lon}",
-                            displayName = title,
-                            subtitle = subtitle,
-                            latitude = lat,
-                            longitude = lon
-                        )
-                    )
+                val title = if (road.isNotEmpty()) {
+                    listOf(road, house).filter { it.isNotEmpty() }.joinToString(" ")
+                } else {
+                    obj.optString("display_name").substringBefore(",").trim()
                 }
+                if (title.isEmpty()) continue
+                val subtitle = listOf(suburb, city)
+                    .filter { it.isNotEmpty() }
+                    .distinct()
+                    .joinToString(", ")
 
-                results.distinctBy { "${it.displayName.lowercase()}|${it.subtitle.lowercase()}" }
+                results.add(
+                    AddressResult(
+                        id = "nom_${i}_${lat}_${lon}",
+                        displayName = title,
+                        subtitle = subtitle,
+                        latitude = lat,
+                        longitude = lon
+                    )
+                )
             }
+
+            results.distinctBy { "${it.displayName.lowercase()}|${it.subtitle.lowercase()}" }
         }.getOrDefault(emptyList())
     }
 
@@ -225,7 +289,7 @@ class AddressSearchProvider(
         if (!Geocoder.isPresent()) return emptyList()
         val geocoder = Geocoder(context, Locale("pl", "PL"))
 
-        return withTimeoutOrNull(2_500L) {
+        return withTimeoutOrNull(ONLINE_GEOCODER_TIMEOUT_MS) {
             try {
                 val rawAddresses: List<Address> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     suspendCancellableCoroutine { cont ->
@@ -289,6 +353,7 @@ class AddressSearchProvider(
     }
 
     companion object {
+        const val ONLINE_GEOCODER_TIMEOUT_MS = 1_500L
         private const val POZNAN_CENTER_LAT = 52.4064
         private const val POZNAN_CENTER_LON = 16.9252
         private const val POZNAN_MIN_LAT = 52.15

@@ -1,31 +1,47 @@
 package pl.poznan.pyrtransit.data.location
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import org.json.JSONObject
+import java.io.IOException
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
 
 data class WalkingRouteResult(
     val points: List<Pair<Double, Double>>,
     val distanceMeters: Int?
 )
 
+fun interface OnlineWalkingRouteFetcher {
+    suspend fun getWalkingRoute(
+        fromLat: Double,
+        fromLon: Double,
+        toLat: Double,
+        toLon: Double
+    ): WalkingRouteResult
+}
+
 /**
  * Строит пешие маршруты по реальным дорогам и тротуарам через OSRM Foot Routing API
  * (OpenStreetMap) и возвращает реальную длину пешего пути в метрах.
- * При отсутствии интернета или таймауте мгновенно возвращает прямую линию.
+ * При отсутствии интернета или таймауте мгновенно возвращает прямую линию и немедленно
+ * отменяет HTTP-запрос при отмене корутины.
  */
 class WalkingRouteProvider(
     baseHttpClient: OkHttpClient
-) {
+) : OnlineWalkingRouteFetcher {
     private val client: OkHttpClient = baseHttpClient.newBuilder()
-        .connectTimeout(2500, TimeUnit.MILLISECONDS)
-        .readTimeout(3000, TimeUnit.MILLISECONDS)
-        .callTimeout(3500, TimeUnit.MILLISECONDS)
+        .connectTimeout(1200, TimeUnit.MILLISECONDS)
+        .readTimeout(1800, TimeUnit.MILLISECONDS)
+        .callTimeout(2000, TimeUnit.MILLISECONDS)
         .build()
 
     private val cache = ConcurrentHashMap<String, WalkingRouteResult>()
@@ -37,7 +53,7 @@ class WalkingRouteProvider(
         toLon: Double
     ): List<Pair<Double, Double>> = getWalkingRoute(fromLat, fromLon, toLat, toLon).points
 
-    suspend fun getWalkingRoute(
+    override suspend fun getWalkingRoute(
         fromLat: Double,
         fromLon: Double,
         toLat: Double,
@@ -60,15 +76,33 @@ class WalkingRouteProvider(
             fromLon, fromLat, toLon, toLat
         )
 
-        val routed = runCatching {
-            val req = Request.Builder()
-                .url(url)
-                .header("User-Agent", "PyrTransit-Poznan/1.0")
-                .build()
-            client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                val body = resp.body?.string() ?: return@runCatching null
-                val root = JSONObject(body)
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "PyrTransit-Poznan/1.0")
+            .build()
+
+        val body = suspendCancellableCoroutine<String?> { cont ->
+            val call = client.newCall(req)
+            cont.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    if (cont.isActive) cont.resume(null)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val text = runCatching {
+                        response.use { resp ->
+                            if (!resp.isSuccessful) null else resp.body?.string()
+                        }
+                    }.getOrNull()
+                    if (cont.isActive) cont.resume(text)
+                }
+            })
+        }
+
+        val routed = body?.let { jsonText ->
+            runCatching {
+                val root = JSONObject(jsonText)
                 val routes = root.optJSONArray("routes") ?: return@runCatching null
                 if (routes.length() == 0) return@runCatching null
                 val route0 = routes.getJSONObject(0)
@@ -88,8 +122,8 @@ class WalkingRouteProvider(
                     points = points,
                     distanceMeters = if (osrmDist > 0.0) osrmDist.toInt() else null
                 )
-            }
-        }.getOrNull()
+            }.getOrNull()
+        }
 
         if (routed != null && routed.points.size >= 2) {
             if (cache.size > 200) cache.clear()

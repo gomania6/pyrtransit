@@ -76,39 +76,15 @@ class UiMetaCache(
         DoubleArray(idxs.size) { stopLons[idxs[it]] }
     }
 
+    private val spatialGrid: StopSpatialGrid = StopSpatialGrid(stopLats, stopLons)
+
     fun forEachStopWithinRadius(
         lat: Double,
         lon: Double,
         maxMeters: Double,
         action: (stopIdx: Int, distMeters: Double) -> Unit
     ) {
-        val n = latSortedLats.size
-        if (n == 0 || maxMeters < 0.0) return
-        val latDelta = maxMeters / GeoUtils.METERS_PER_DEG_LAT
-        val minLat = lat - latDelta
-        val maxLat = lat + latDelta
-        val maxDistSq = maxMeters * maxMeters
-
-        var lo = 0
-        var hi = n
-        while (lo < hi) {
-            val mid = (lo + hi) ushr 1
-            if (latSortedLats[mid] < minLat) lo = mid + 1 else hi = mid
-        }
-
-        val sortedIdx = latSortedIndices
-        var pos = lo
-        while (pos < n) {
-            val candLat = latSortedLats[pos]
-            if (candLat > maxLat) break
-            val candLon = latSortedLons[pos]
-            val distSq = GeoUtils.fastFlatDistanceSqMeters(lat, lon, candLat, candLon)
-            if (distSq <= maxDistSq) {
-                val origStopIdx = sortedIdx?.get(pos) ?: pos
-                action(origStopIdx, sqrt(distSq))
-            }
-            pos++
-        }
+        spatialGrid.forEachStopWithinRadius(lat, lon, maxMeters, action)
     }
 }
 

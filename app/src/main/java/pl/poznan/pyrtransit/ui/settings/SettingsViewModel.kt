@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.map.MapDownloader
+import pl.poznan.pyrtransit.data.realtime.VehicleDictionaryRepository
+import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.domain.model.AppLanguage
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.AppVisualStyle
@@ -20,6 +22,8 @@ import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.WalkingPace
 import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
+import pl.poznan.pyrtransit.domain.routing.RouteTimeline
+import pl.poznan.pyrtransit.domain.routing.RouteTimelineSnapshot
 import pl.poznan.pyrtransit.domain.routing.ScheduleSlotKind
 import pl.poznan.pyrtransit.domain.routing.ScheduleSlotStatus
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
@@ -42,17 +46,23 @@ data class StorageStatusInfo(
     val cacheSizeMb: String = "0.0",
     val totalStorageMb: String = "0.0",
     val isRebuildingCache: Boolean = false,
-    val cacheRebuiltNotice: Boolean = false
+    val cacheRebuiltNotice: Boolean = false,
+    val vehicleDictionaryCount: Int = 0,
+    val salesPointsCount: Int = 0
 )
 
 class SettingsViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val transitGraphRepository: TransitGraphRepository,
-    private val mapDownloader: MapDownloader
+    private val mapDownloader: MapDownloader,
+    private val vehicleDictionaryRepository: VehicleDictionaryRepository,
+    private val salesPointsRepository: SalesPointsRepository
 ) : ViewModel() {
 
     val appSettings: StateFlow<AppSettings> = preferencesRepository.appSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
+
+    val recentTimelines: StateFlow<List<RouteTimelineSnapshot>> = RouteTimeline.recentHistory
 
     private val _storageStatus = MutableStateFlow(StorageStatusInfo())
     val storageStatus: StateFlow<StorageStatusInfo> = _storageStatus.asStateFlow()
@@ -135,7 +145,9 @@ class SettingsViewModel(
                     mapUpdatedDate = mapDate,
                     scheduleSizeMb = schedMb,
                     cacheSizeMb = cacheMb,
-                    totalStorageMb = totalMb
+                    totalStorageMb = totalMb,
+                    vehicleDictionaryCount = vehicleDictionaryRepository.getLoadedCount(),
+                    salesPointsCount = salesPointsRepository.salesPoints.value.size
                 )
             }
         }
@@ -246,6 +258,14 @@ class SettingsViewModel(
 
     fun setAutoUpdateWifiOnly(wifiOnly: Boolean) {
         viewModelScope.launch { preferencesRepository.setAutoUpdateWifiOnly(wifiOnly) }
+    }
+
+    fun setDeveloperModeEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setDeveloperModeEnabled(enabled) }
+    }
+
+    fun clearSessionRouteCache() {
+        transitGraphRepository.routeCache.invalidateAll()
     }
 
     fun setShowMapLandmarks(show: Boolean) {

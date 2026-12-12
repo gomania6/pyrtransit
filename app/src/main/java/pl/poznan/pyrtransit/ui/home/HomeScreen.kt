@@ -21,6 +21,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
@@ -166,6 +167,15 @@ import pl.poznan.pyrtransit.ui.components.MapPinPickerDialog
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
 import pl.poznan.pyrtransit.ui.components.adaptiveModalScrimColor
+import pl.poznan.pyrtransit.ui.designsystem.PyrBottomSheet
+import pl.poznan.pyrtransit.ui.designsystem.PyrButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrButtonVariant
+import pl.poznan.pyrtransit.ui.designsystem.PyrCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrDialog
+import pl.poznan.pyrtransit.ui.designsystem.PyrLoadingIndicator
+import pl.poznan.pyrtransit.ui.designsystem.PyrLongClickableCard
+import pl.poznan.pyrtransit.ui.designsystem.PyrTextField
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.navActiveTripBannerTitle
 import pl.poznan.pyrtransit.ui.localization.navCountdownText
@@ -237,6 +247,14 @@ fun HomeScreen(
 
     fun proceedWithGpsCheck(needsGps: Boolean, onReady: () -> Unit) {
         if (!needsGps) {
+            onReady()
+            return
+        }
+        // Мгновенный синхронный путь (0 мс): если разрешение выдано и системный GPS включён,
+        // не блокируем переход на экран результатов лишним IPC-запросом в Play Services.
+        if (viewModel.hasLocationPermission() && viewModel.isLocationEnabled()) {
+            gpsDialogReadiness = null
+            pendingGpsAction = null
             onReady()
             return
         }
@@ -469,78 +487,30 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        // Поле 1: Откуда (зелёная точка)
-                        GlassSurface(
-                            onClick = { fromFocusRequester.requestFocus() },
-                            originalShape = RoundedCornerShape(12.dp),
-                            glassShape = RoundedCornerShape(16.dp),
-                            originalColor = MaterialTheme.colorScheme.surfaceVariant,
-                            variant = GlassSurfaceVariant.SUBTLE,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 40.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                        // Поле 1: Откуда (`PyrTextField`)
+                        PyrTextField(
+                            value = state.fromQuery,
+                            onValueChange = viewModel::onFromQueryChange,
+                            placeholder = s.myLocationGps,
+                            showSearchIcon = false,
+                            minHeight = 40.dp,
+                            focusRequester = fromFocusRequester,
+                            onFocusChange = { focused ->
+                                if (focused) viewModel.onFieldFocused(ActiveStopField.FROM)
+                            },
+                            showClearButton = state.fromQuery.isNotEmpty() || state.fromEndpoint != null,
+                            onClear = viewModel::resetFromToGps,
+                            clearContentDescription = s.resetToGpsTooltip,
+                            leadingContent = {
                                 Box(
                                     modifier = Modifier
                                         .size(10.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary)
                                 )
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (state.fromQuery.isEmpty()) {
-                                        Text(
-                                            text = s.myLocationGps,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = state.fromQuery,
-                                        onValueChange = viewModel::onFromQueryChange,
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 14.5.sp,
-                                            lineHeight = 19.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.Medium
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .focusRequester(fromFocusRequester)
-                                            .onFocusChanged { focusState ->
-                                                if (focusState.isFocused) {
-                                                    viewModel.onFieldFocused(ActiveStopField.FROM)
-                                                }
-                                            }
-                                    )
-                                }
-                                if (state.fromQuery.isNotEmpty() || state.fromEndpoint != null) {
-                                    IconButton(
-                                        onClick = viewModel::resetFromToGps,
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = s.resetToGpsTooltip,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                if (state.activeField == ActiveStopField.FROM) {
+                            },
+                            trailingContent = if (state.activeField == ActiveStopField.FROM) {
+                                {
                                     IconButton(
                                         onClick = {
                                             focusManager.clearFocus()
@@ -555,12 +525,14 @@ fun HomeScreen(
                                             imageVector = Icons.Outlined.Map,
                                             contentDescription = s.pickOnMapLabel,
                                             modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.primary
+                                            tint = PyrTokens.current.accentPrimary
                                         )
                                     }
                                 }
+                            } else {
+                                null
                             }
-                        }
+                        )
 
                         // Поле «Через» (Via) между Откуда и Куда — плавно появляется по нажатию «+»
                         AnimatedVisibility(
@@ -568,77 +540,28 @@ fun HomeScreen(
                             enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(180)),
                             exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
                         ) {
-                            GlassSurface(
-                                onClick = { viaFocusRequester.requestFocus() },
-                                originalShape = RoundedCornerShape(12.dp),
-                                glassShape = RoundedCornerShape(16.dp),
-                                originalColor = MaterialTheme.colorScheme.surfaceVariant,
-                                variant = GlassSurfaceVariant.SUBTLE,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 40.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
+                            PyrTextField(
+                                value = state.viaQuery,
+                                onValueChange = viewModel::onViaQueryChange,
+                                placeholder = s.viaPlaceholder,
+                                showSearchIcon = false,
+                                minHeight = 40.dp,
+                                focusRequester = viaFocusRequester,
+                                onFocusChange = { focused ->
+                                    if (focused) viewModel.onFieldFocused(ActiveStopField.VIA)
+                                },
+                                showClearButton = state.viaQuery.isNotEmpty() || state.viaEndpoint != null,
+                                onClear = viewModel::clearViaStop,
+                                leadingContent = {
                                     Box(
                                         modifier = Modifier
                                             .size(10.dp)
                                             .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.secondary)
+                                            .background(PyrTokens.current.accentInfo)
                                     )
-                                    Box(
-                                        modifier = Modifier.weight(1f),
-                                        contentAlignment = Alignment.CenterStart
-                                    ) {
-                                        if (state.viaQuery.isEmpty()) {
-                                            Text(
-                                                text = s.viaPlaceholder,
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp),
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        BasicTextField(
-                                            value = state.viaQuery,
-                                            onValueChange = viewModel::onViaQueryChange,
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = 14.5.sp,
-                                                lineHeight = 19.sp,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                fontWeight = FontWeight.Medium
-                                            ),
-                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .focusRequester(viaFocusRequester)
-                                                .onFocusChanged { focusState ->
-                                                    if (focusState.isFocused) {
-                                                        viewModel.onFieldFocused(ActiveStopField.VIA)
-                                                    }
-                                                }
-                                        )
-                                    }
-                                    if (state.viaQuery.isNotEmpty() || state.viaEndpoint != null) {
-                                        IconButton(
-                                            onClick = viewModel::clearViaStop,
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Default.Close,
-                                                contentDescription = s.clear,
-                                                modifier = Modifier.size(16.dp),
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                    if (state.activeField == ActiveStopField.VIA) {
+                                },
+                                trailingContent = if (state.activeField == ActiveStopField.VIA) {
+                                    {
                                         IconButton(
                                             onClick = {
                                                 focusManager.clearFocus()
@@ -653,86 +576,39 @@ fun HomeScreen(
                                                 imageVector = Icons.Outlined.Map,
                                                 contentDescription = s.pickOnMapLabel,
                                                 modifier = Modifier.size(18.dp),
-                                                tint = MaterialTheme.colorScheme.primary
+                                                tint = PyrTokens.current.accentPrimary
                                             )
                                         }
                                     }
+                                } else {
+                                    null
                                 }
-                            }
+                            )
                         }
 
-                        // Поле 2: Куда (янтарная точка) + иконка карты (в режиме поиска)
-                        GlassSurface(
-                            onClick = { toFocusRequester.requestFocus() },
-                            originalShape = RoundedCornerShape(12.dp),
-                            glassShape = RoundedCornerShape(16.dp),
-                            originalColor = MaterialTheme.colorScheme.surfaceVariant,
-                            variant = GlassSurfaceVariant.SUBTLE,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 40.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                        // Поле 2: Куда (`PyrTextField`) + иконка карты (в режиме поиска)
+                        PyrTextField(
+                            value = state.toQuery,
+                            onValueChange = viewModel::onToQueryChange,
+                            placeholder = s.chooseStopPlaceholder,
+                            showSearchIcon = false,
+                            minHeight = 40.dp,
+                            focusRequester = toFocusRequester,
+                            onFocusChange = { focused ->
+                                if (focused) viewModel.onFieldFocused(ActiveStopField.TO)
+                            },
+                            showClearButton = state.toQuery.isNotEmpty() || state.toEndpoint != null,
+                            onClear = viewModel::clearToStop,
+                            leadingContent = {
                                 Box(
                                     modifier = Modifier
                                         .size(10.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.tertiary)
                                 )
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    if (state.toQuery.isEmpty()) {
-                                        Text(
-                                            text = s.chooseStopPlaceholder,
-                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.5.sp, lineHeight = 19.sp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = state.toQuery,
-                                        onValueChange = viewModel::onToQueryChange,
-                                        singleLine = true,
-                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                            fontSize = 14.5.sp,
-                                            lineHeight = 19.sp,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            fontWeight = FontWeight.SemiBold
-                                        ),
-                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .focusRequester(toFocusRequester)
-                                            .onFocusChanged { focusState ->
-                                                if (focusState.isFocused) {
-                                                    viewModel.onFieldFocused(ActiveStopField.TO)
-                                                }
-                                            }
-                                    )
-                                }
-                                if (state.toQuery.isNotEmpty() || state.toEndpoint != null) {
-                                    IconButton(
-                                        onClick = viewModel::clearToStop,
-                                        modifier = Modifier.size(24.dp)
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Close,
-                                            contentDescription = s.clear,
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                if (state.activeField == ActiveStopField.TO) {
+                            },
+                            trailingContent = if (state.activeField == ActiveStopField.TO) {
+                                {
                                     IconButton(
                                         onClick = {
                                             focusManager.clearFocus()
@@ -747,12 +623,14 @@ fun HomeScreen(
                                             imageVector = Icons.Outlined.Map,
                                             contentDescription = s.pickOnMapLabel,
                                             modifier = Modifier.size(18.dp),
-                                            tint = MaterialTheme.colorScheme.primary
+                                            tint = PyrTokens.current.accentPrimary
                                         )
                                     }
                                 }
+                            } else {
+                                null
                             }
-                        }
+                        )
                     }
 
                     Spacer(Modifier.width(8.dp))
@@ -950,9 +828,12 @@ fun HomeScreen(
                     enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
                     exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(140))
                 ) {
-                    Button(
+                    PyrButton(
+                        text = s.buildRoute,
+                        leadingIcon = Icons.Default.Directions,
+                        variant = PyrButtonVariant.Primary,
                         onClick = {
-                            val target = state.toEndpoint ?: return@Button
+                            val target = state.toEndpoint ?: return@PyrButton
                             focusManager.clearFocus()
                             proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
                                 viewModel.prepareRouteSearch(target)
@@ -961,25 +842,8 @@ fun HomeScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Directions,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = s.buildRoute,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontSize = 15.sp,
-                                lineHeight = 19.sp
-                            ),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                            .height(44.dp)
+                    )
                 }
                 }
             }
@@ -1045,17 +909,12 @@ fun HomeScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Button(
-                            onClick = onResumeLiveNavigation,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = s.navResumeTripAction,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
+                        PyrButton(
+                            text = s.navResumeTripAction,
+                            variant = PyrButtonVariant.Primary,
+                            compact = true,
+                            onClick = onResumeLiveNavigation
+                        )
                     }
                 }
             }
@@ -1367,24 +1226,14 @@ fun HomeScreen(
 
                 if (state.isSearchingAddresses) {
                     item(key = "addr_loading_row") {
-                        Row(
+                        PyrLoadingIndicator(
+                            size = 16.dp,
+                            strokeWidth = 2.dp,
+                            label = s.addressesSectionTitle,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Text(
-                                text = s.addressesSectionTitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                                .padding(horizontal = 16.dp, vertical = 12.dp)
+                        )
                     }
                 }
             }
@@ -1416,15 +1265,12 @@ fun HomeScreen(
                                     onLongClick = { viewModel.openQuickDestinationEditor(dest.slot) }
                                 )
                             }
-                            GlassSurface(
+                            PyrCard(
                                 onClick = {
                                     editingCustomPlace = null
                                     showAddCustomPlaceDialog = true
                                 },
-                                originalShape = RoundedCornerShape(14.dp),
-                                glassShape = RoundedCornerShape(22.dp),
-                                originalColor = MaterialTheme.colorScheme.surface,
-                                originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant),
+                                contentPadding = PaddingValues(0.dp),
                                 modifier = Modifier
                                     .width(42.dp)
                                     .fillMaxHeight()
@@ -1436,7 +1282,7 @@ fun HomeScreen(
                                     Icon(
                                         imageVector = Icons.Default.Add,
                                         contentDescription = s.addSavedPlaceTitle,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = PyrTokens.current.accentPrimary,
                                         modifier = Modifier.size(22.dp)
                                     )
                                 }
@@ -1450,12 +1296,9 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         rowItems.forEach { place ->
-                                            GlassCombinedClickableSurface(
-                                                originalShape = RoundedCornerShape(14.dp),
-                                                glassShape = RoundedCornerShape(22.dp),
-                                                originalColor = MaterialTheme.colorScheme.surface,
-                                                originalBorder = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant),
+                                            PyrLongClickableCard(
                                                 modifier = Modifier.weight(1f),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                                                 onClick = {
                                                     val endpoint = viewModel.resolveSavedPlaceEndpoint(place)
                                                     proceedWithGpsCheck(needsGps = state.fromEndpoint == null) {
@@ -1469,7 +1312,6 @@ fun HomeScreen(
                                                 }
                                             ) {
                                                 Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                                 ) {
@@ -1530,11 +1372,8 @@ fun HomeScreen(
                                     Text(s.clearHistory)
                                 }
                             }
-                            GlassSurface(
-                                originalShape = RoundedCornerShape(16.dp),
-                                glassShape = RoundedCornerShape(24.dp),
-                                originalColor = MaterialTheme.colorScheme.surface,
-                                originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+                            PyrCard(
+                                contentPadding = PaddingValues(0.dp)
                             ) {
                                 Column {
                                     tripHistory.forEachIndexed { idx, item ->
@@ -1629,30 +1468,27 @@ fun HomeScreen(
                 // Если база расписаний ещё не загружена или устарела — показываем подсказку синхронизации
                 if (state.scheduleCheckCompleted && !state.graphReady) {
                     item {
-                        GlassSurface(
-                            originalShape = RoundedCornerShape(16.dp),
-                            glassShape = RoundedCornerShape(24.dp),
-                            originalColor = MaterialTheme.colorScheme.surface,
-                            originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
-                        ) {
+                        PyrCard(modifier = Modifier.fillMaxWidth()) {
                             Column(
-                                modifier = Modifier.padding(16.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
                                     text = s.scheduleNotLoadedTitle,
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    color = PyrTokens.current.textPrimary
                                 )
                                 Text(
                                     text = s.scheduleNotLoadedBody,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = PyrTokens.current.textSecondary
                                 )
-                                TextButton(onClick = onOpenSyncSettings) {
-                                    Text(s.openSync)
-                                }
+                                PyrButton(
+                                    text = s.openSync,
+                                    onClick = onOpenSyncSettings,
+                                    variant = PyrButtonVariant.Ghost,
+                                    compact = true
+                                )
                             }
                         }
                     }
@@ -1726,86 +1562,64 @@ fun HomeScreen(
             is GpsReadiness.SettingsResolvable, GpsReadiness.Disabled -> s.gpsDisabledBody
             GpsReadiness.Ready -> s.gpsUnavailableBody
         }
-        AlertDialog(
+        PyrDialog(
+            title = s.gpsRequiredTitle,
+            message = bodyText,
+            icon = Icons.Default.LocationOn,
+            confirmText = if (activeGpsDialog == GpsReadiness.PermissionMissing && permissionDeniedOnce) {
+                s.openAppSettingsAction
+            } else {
+                s.enableGpsAction
+            },
+            dismissText = s.enterStartStopManually,
             onDismissRequest = {
                 gpsDialogReadiness = null
                 pendingGpsAction = null
             },
-            containerColor = adaptiveDialogContainerColor(),
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            shape = RoundedCornerShape(28.dp),
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.LocationOn,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
+            onDismissAction = {
+                gpsDialogReadiness = null
+                pendingGpsAction = null
+                fromFocusRequester.requestFocus()
             },
-            title = { Text(s.gpsRequiredTitle, fontWeight = FontWeight.Bold) },
-            text = { Text(bodyText, style = MaterialTheme.typography.bodyMedium) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        when (activeGpsDialog) {
-                            GpsReadiness.PermissionMissing -> {
-                                if (permissionDeniedOnce) {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                Uri.fromParts("package", context.packageName, null)
-                                            )
-                                        )
-                                    }
-                                    gpsDialogReadiness = null
-                                } else {
-                                    gpsPermissionLauncher.launch(
-                                        arrayOf(
-                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                        )
+            onConfirm = {
+                when (activeGpsDialog) {
+                    GpsReadiness.PermissionMissing -> {
+                        if (permissionDeniedOnce) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.fromParts("package", context.packageName, null)
                                     )
-                                }
+                                )
                             }
-                            is GpsReadiness.SettingsResolvable -> {
-                                runCatching {
-                                    gpsResolutionLauncher.launch(
-                                        IntentSenderRequest.Builder(activeGpsDialog.exception.resolution).build()
-                                    )
-                                }.onFailure {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                                    }
-                                }
-                            }
-                            GpsReadiness.Disabled, GpsReadiness.Ready -> {
-                                runCatching {
-                                    context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                                }
-                                gpsDialogReadiness = null
-                            }
-                        }
-                    }
-                ) {
-                    Text(
-                        text = if (activeGpsDialog == GpsReadiness.PermissionMissing && permissionDeniedOnce) {
-                            s.openAppSettingsAction
+                            gpsDialogReadiness = null
                         } else {
-                            s.enableGpsAction
+                            gpsPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
                         }
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        gpsDialogReadiness = null
-                        pendingGpsAction = null
-                        fromFocusRequester.requestFocus()
                     }
-                ) {
-                    Text(s.enterStartStopManually)
+                    is GpsReadiness.SettingsResolvable -> {
+                        runCatching {
+                            gpsResolutionLauncher.launch(
+                                IntentSenderRequest.Builder(activeGpsDialog.exception.resolution).build()
+                            )
+                        }.onFailure {
+                            runCatching {
+                                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                            }
+                        }
+                    }
+                    GpsReadiness.Disabled, GpsReadiness.Ready -> {
+                        runCatching {
+                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                        }
+                        gpsDialogReadiness = null
+                    }
                 }
             }
         )
@@ -1970,18 +1784,10 @@ private fun PlanTimeDialog(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    val isGlass = isLiquidGlassTheme
-    ModalBottomSheet(
+    PyrBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = adaptiveDialogContainerColor(),
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        scrimColor = adaptiveModalScrimColor(),
-        shape = RoundedCornerShape(
-            topStart = if (isGlass) 28.dp else 24.dp,
-            topEnd = if (isGlass) 28.dp else 24.dp
-        ),
-        dragHandle = null
+        containerColor = adaptiveDialogContainerColor()
     ) {
         Column(
             modifier = Modifier
@@ -2375,17 +2181,13 @@ private fun QuickDestinationCard(
         QuickDestinationSlot.WORK -> Icons.Default.Work
     }
 
-    GlassCombinedClickableSurface(
+    PyrLongClickableCard(
         modifier = modifier,
         onClick = onClick,
         onLongClick = onLongClick,
-        originalShape = RoundedCornerShape(14.dp),
-        glassShape = RoundedCornerShape(22.dp),
-        originalColor = MaterialTheme.colorScheme.surface,
-        originalBorder = BorderStroke(0.6.dp, MaterialTheme.colorScheme.outlineVariant)
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp)
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(

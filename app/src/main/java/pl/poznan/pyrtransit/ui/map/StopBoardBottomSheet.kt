@@ -67,6 +67,12 @@ import pl.poznan.pyrtransit.ui.components.EarlyDepartureBadge
 import pl.poznan.pyrtransit.ui.components.LineBadge
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
+import pl.poznan.pyrtransit.ui.designsystem.PyrBottomSheet
+import pl.poznan.pyrtransit.ui.designsystem.PyrChipButton
+import pl.poznan.pyrtransit.ui.designsystem.PyrLoadingIndicator
+import pl.poznan.pyrtransit.ui.designsystem.PyrOnDemandBadge
+import pl.poznan.pyrtransit.ui.designsystem.PyrStopRow
+import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.stopBoardAllLinesChip
 import pl.poznan.pyrtransit.ui.localization.stopBoardLocateVehicleHint
@@ -133,11 +139,11 @@ fun StopBoardBottomSheet(
         board.zones.ifEmpty { listOf(board.zoneId.ifBlank { "A" }) }
     }
 
-    ModalBottomSheet(
+    val tokens = PyrTokens.current
+
+    PyrBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.onSurface
+        sheetState = sheetState
     ) {
         Column(
             modifier = Modifier
@@ -145,75 +151,39 @@ fun StopBoardBottomSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
         ) {
-            // 1. Чистая шапка: название остановки, иконки транспорта и кружок зоны (A — серый, B/C/D — зелёный)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Text(
-                    text = board.stopName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (board.hasTram) {
-                        Icon(
-                            imageVector = Icons.Rounded.Tram,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    if (board.hasBus) {
-                        Icon(
-                            imageVector = Icons.Rounded.DirectionsBus,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    if (board.hasRail) {
-                        Icon(
-                            imageVector = Icons.Rounded.Train,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    displayZones.forEach { zone ->
-                        ZoneCircleBadge(zone = zone)
-                    }
+            // 1. Единая шапка остановки PyrStopRow: белый маркер, название, иконки транспорта и бейджи зон A/B/C/D
+            PyrStopRow(
+                stopName = board.stopName,
+                zones = displayZones,
+                hasTram = board.hasTram,
+                hasBus = board.hasBus,
+                hasRail = board.hasRail,
+                showZoneA = true,
+                showStopMarkerDot = true,
+                emphasized = true,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                trailingContent = {
                     IconButton(
                         onClick = onForceRefresh,
                         enabled = !isRefreshing,
                         modifier = Modifier.size(32.dp)
                     ) {
                         if (isRefreshing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
+                            PyrLoadingIndicator(
+                                size = 16.dp,
                                 strokeWidth = 2.dp
                             )
                         } else {
                             Icon(
                                 imageVector = Icons.Default.Refresh,
                                 contentDescription = s.refresh,
-                                tint = MaterialTheme.colorScheme.primary,
+                                tint = tokens.accentPrimary,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
                     }
                 }
-            }
+            )
 
             // 2. Горизонтальная лента линий остановки с быстрым фильтром
             if (board.routes.isNotEmpty()) {
@@ -226,13 +196,11 @@ fun StopBoardBottomSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     item(key = "all_lines_chip") {
-                        FilterChip(
+                        PyrChipButton(
+                            label = s.stopBoardAllLinesChip,
                             selected = selectedLineFilter == null,
                             onClick = { onSelectLineFilter(null) },
-                            label = { Text(s.stopBoardAllLinesChip, fontWeight = FontWeight.SemiBold) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
-                            )
+                            height = 34.dp
                         )
                     }
                     items(
@@ -470,20 +438,9 @@ private fun VirtualBoardDepartureRow(
                 }
 
                 if (dep.isOnDemand) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterVertically)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MaterialTheme.colorScheme.tertiaryContainer)
-                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                    ) {
-                        Text(
-                            text = s.stopBoardOnDemandBadge,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    PyrOnDemandBadge(
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
                 }
             }
         }

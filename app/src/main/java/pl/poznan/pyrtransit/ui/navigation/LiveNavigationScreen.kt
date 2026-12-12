@@ -88,7 +88,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import pl.poznan.pyrtransit.ui.designsystem.PyrBottomSheet
+import pl.poznan.pyrtransit.ui.designsystem.PyrButtonVariant
+import pl.poznan.pyrtransit.ui.designsystem.PyrDialog
 import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
+import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
 import pl.poznan.pyrtransit.ui.map.GeoJsonSourceTracker
 import pl.poznan.pyrtransit.ui.map.MapGeoJsonDeduplicator
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
@@ -440,7 +444,7 @@ fun LiveNavigationScreen(
 
     // Нижнее меню с полным маршрутом (по нажатию на конечный пункт)
     if (showFullRouteSheet && navState.journey != null) {
-        ModalBottomSheet(
+        PyrBottomSheet(
             onDismissRequest = { showFullRouteSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
@@ -461,7 +465,7 @@ fun LiveNavigationScreen(
 
     // Компактный BottomSheet перестроения маршрута поверх карты
     if (rerouteSheet.isVisible) {
-        ModalBottomSheet(
+        PyrBottomSheet(
             onDismissRequest = viewModel::closeRerouteSheet,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ) {
@@ -475,27 +479,18 @@ fun LiveNavigationScreen(
 
     // Диалог подтверждения завершения поездки (трасса не сбрасывается случайно)
     if (showStopConfirmDialog) {
-        AlertDialog(
+        PyrDialog(
+            title = s.navStopDialogTitle,
+            message = s.navStopDialogBody,
+            confirmText = s.navStopShort,
+            dismissText = s.navContinueTripAction,
+            confirmVariant = PyrButtonVariant.Danger,
             onDismissRequest = { showStopConfirmDialog = false },
-            title = { Text(s.navStopDialogTitle) },
-            text = { Text(s.navStopDialogBody) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showStopConfirmDialog = false
-                        viewModel.stopTrip()
-                        TripTrackingService.stop(context)
-                        onBack()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text(s.navStopShort)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showStopConfirmDialog = false }) {
-                    Text(s.navContinueTripAction)
-                }
+            onConfirm = {
+                showStopConfirmDialog = false
+                viewModel.stopTrip()
+                TripTrackingService.stop(context)
+                onBack()
             }
         )
     }
@@ -503,33 +498,19 @@ fun LiveNavigationScreen(
     // Мягкий диалог оптимизации батареи ОС (HyperOS / MIUI / OneUI) при первом запуске
     if (showBatteryOptDialog) {
         val firmware = remember { BatteryOptimizationHelper.firmwareHintName() }
-        AlertDialog(
+        PyrDialog(
+            title = s.navBatteryDialogTitle,
+            message = s.navBatteryDialogBody(firmware),
+            confirmText = s.navConfigureAction,
+            dismissText = s.navLaterAction,
             onDismissRequest = {
                 showBatteryOptDialog = false
                 viewModel.markBatteryOptimizationPromptShown()
             },
-            title = { Text(s.navBatteryDialogTitle) },
-            text = { Text(s.navBatteryDialogBody(firmware)) },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showBatteryOptDialog = false
-                        viewModel.markBatteryOptimizationPromptShown()
-                        BatteryOptimizationHelper.openBatteryOptimizationSettings(context)
-                    }
-                ) {
-                    Text(s.navConfigureAction)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showBatteryOptDialog = false
-                        viewModel.markBatteryOptimizationPromptShown()
-                    }
-                ) {
-                    Text(s.navLaterAction)
-                }
+            onConfirm = {
+                showBatteryOptDialog = false
+                viewModel.markBatteryOptimizationPromptShown()
+                BatteryOptimizationHelper.openBatteryOptimizationSettings(context)
             }
         )
     }
@@ -2091,11 +2072,10 @@ private fun addNavigationLayers(style: Style, density: Float) {
     if (style.getSource(SRC_NAV_TRANSFER_MARKERS) == null) {
         style.addSource(GeoJsonSource(SRC_NAV_TRANSFER_MARKERS))
         style.addLayer(
-            CircleLayer(LYR_NAV_TRANSFER_MARKERS, SRC_NAV_TRANSFER_MARKERS).withProperties(
-                PropertyFactory.circleRadius(8.0f),
-                PropertyFactory.circleColor("#FFFFFF"),
-                PropertyFactory.circleStrokeWidth(3.6f),
-                PropertyFactory.circleStrokeColor(Expression.get("color"))
+            PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                layerId = LYR_NAV_TRANSFER_MARKERS,
+                sourceId = SRC_NAV_TRANSFER_MARKERS,
+                emphasized = true
             )
         )
     }

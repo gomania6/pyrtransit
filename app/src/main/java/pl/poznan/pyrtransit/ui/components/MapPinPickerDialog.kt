@@ -115,6 +115,7 @@ import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
+import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import java.io.File
 import java.util.Locale
@@ -356,13 +357,12 @@ fun MapPinPickerDialog(
                             } else {
                                 style.addSource(GeoJsonSource(SOURCE_PIN_PICKER_STOPS, collection))
                                 style.addLayer(
-                                    CircleLayer(LAYER_PIN_PICKER_STOPS, SOURCE_PIN_PICKER_STOPS)
-                                        .withProperties(
-                                            PropertyFactory.circleColor(if (isDarkTheme) "#34D399" else "#15803D"),
-                                            PropertyFactory.circleRadius(5.8f),
-                                            PropertyFactory.circleStrokeWidth(2.0f),
-                                            PropertyFactory.circleStrokeColor(if (isDarkTheme) "#0B1215" else "#FFFFFF")
-                                        ).apply { minZoom = 13.0f }
+                                    PyrMapMarkerHelper.createUnifiedStopCircleLayer(
+                                        layerId = LAYER_PIN_PICKER_STOPS,
+                                        sourceId = SOURCE_PIN_PICKER_STOPS,
+                                        minZoomLevel = 13.0f,
+                                        emphasized = false
+                                    )
                                 )
                             }
                         }
