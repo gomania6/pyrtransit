@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_tile_home">Dom</string>
+    <string name="quick_tile_work">Praca</string>
+    <string name="quick_tile_center">Centrum</string>
+    <string name="schedules_search_placeholder">Szukaj linii lub przystanku (np. 12, Śródka)…</string>
+    <string name="schedules_section_lines">Linie</string>
+    <string name="schedules_section_stops">Przystanki</string>
+    <string name="schedules_no_results">Nie znaleziono linii ani przystanków</string>
+</resources>

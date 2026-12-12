@@ -9,6 +9,117 @@
 
 ---
 
+## [1.0.15.121226] (`versionCode = 16`) — 2026-12-12
+
+### Исправление дневного поиска маршрутов (отсутствие преждевременного прыжка на завтра) и линии остановок на карте
+- **Защита от преждевременного перехода на завтрашние сутки (`RaptorEngine.kt`, `RouteResultsViewModel.kt`):**
+  - В `RaptorEngine.findNearbyAccesses` добавлено сохранение встречных платформ той же остановочной группы (`stopGroupId`, запас до `+120 с` / `+120 м`), если хотя бы одна сторона остановки прошла пользовательский пеший лимит — больше не теряется нужное направление при пограничных адресах (например, при лимите 5/10 мин).
+  - В `RaptorEngine.searchUpcomingJourneys` исправлен переход между Этапом 1 и Этапом 2: если Этап 1 (`useRangeBestPruning = true`, где не включается ослабление `CONVENIENT` / `BEST_MAX_TRANSFER_WAIT_SEC`) вернул 0 маршрутов, Этап 2 теперь стартует с `departureTimeSec`, а не перепрыгивает `+3.5 ч` за `rangeWindowEnd`.
+  - В `RouteResultsViewModel` перед переходом на завтра (`00:00`) добавлен каскад fallback-попыток на **сегодняшнем графе**: (1) ослабление пешего лимита до 15 мин в `queryTimeSec`, (2) расширенный пригородный пеший fallback (`allowExtendedAccessWalkFallback = true`) в `queryTimeSec` для адресов, где ближайшая остановка неактивна в выходные, (3) сканирование более поздних окон сегодняшнего дня (аналогично и в `loadLaterJourneys`).
+- **Сплошная вертикальная линия в списке предстоящих остановок борта (`LiveMapScreen.kt`):**
+  - Убраны межстрочные разрывы (`Arrangement.spacedBy(0.dp)`, убран внешний `vertical` padding у `Row`, добавлены `height(IntrinsicSize.Min)` и `fillMaxHeight()` / `fillMaxHeight(0.5f)` для верхней и нижней половинок направляющей, вертикальный padding перенесён внутрь текстовых колонок) — вертикальная линия между точками остановок в `SelectedLiveVehicleCard` теперь полностью непрерывна.
+- **Тесты и релизная сборка:** добавлены 3 регрессионных теста в `Stage1RangeRaptorEnhancementsTest.kt` (встречная платформа через дорогу, пригородный адрес с неактивной ближней остановкой, восстановление дневного рейса в Этапе 2 при `CONVENIENT`), **221/221 passed**, подписанный релизный APK `app-release.apk`.
+
+---
+
+## [1.0.14.121226] (`versionCode = 15`) — 2026-12-12
+
+### Этап 4: Локализация плиток быстрого доступа, офлайн-поиск остановок в расписаниях и финальная регрессия
+- **Единая локализация плиток быстрого доступа (`QuickDestinationLabelResolver.kt`, `PreferencesRepository.kt`, `AppStrings.kt`, `HomeScreen.kt`, `res/values*/strings.xml`):**
+  - Удалены захардкоженные русские подписи (`"Домой"`, `"В центр"`, `"На работу"`) из `PreferencesRepository`; добавлены согласованные строковые ресурсы во всех локалях (`values`, `values-pl`, `values-en`, `values-ru`, `values-uk`) и синхронизированы с `AppStrings` (`Dom / Praca / Centrum`, `Home / Work / Center`, `Дом / Работа / Центр`, `Дім / Робота / Центр`).
+  - Введён `QuickDestinationLabelResolver` и поле `customLabel: String? = null` (обратная совместимость JSON сохранена): при смене языка стандартные системные плитки мгновенно обновляются на новый язык, а пользовательские места и переименованные плитки (`Uczelnia`, `Бабушка`, `Siłownia`) сохраняют своё название без изменений.
+- **Нормализация диакритиков и офлайн-поиск остановок в `Rozkłady` (`TextSearchUtils.kt`, `TimetablesSearchEngine.kt`, `TimetablesViewModel.kt`, `TimetablesScreen.kt`, `StopBoardBottomSheet.kt`, `MapStopAndSyncStrings.kt`):**
+  - Добавлена чистая функция `TextSearchUtils.normalizePolishQuery(text)` (`ą/ć/ę/ł/ń/ó/ś/ź/ż -> a/c/e/l/n/o/s/z/z`, `Locale.ROOT`), применяемая только для индексации и сравнения без изменения оригинального польского `displayName`.
+  - Реализован `TimetablesSearchEngine`: одновременный офлайн-поиск линий (приоритет точного совпадения `"1"`, затем префиксные `"10"`, `"11"`, `"12"`...) и дедуплицированных остановочных узлов (группировка всех платформ с одинаковым `stop_name` в 1 карточку, топ-15 наиболее релевантных результатов).
+  - По тапу на найденную остановку в разделе `Rozkłady` открывается живое виртуальное табло (`StopBoardBottomSheet`) с 15-секундным lifecycle-автообновлением, фильтрами по линиям и отображением `przed czasem` / задержек.
+- **Чистота сборки и тесты:** устранены все предупреждения компиляции (`Icons.AutoMirrored.Filled.*` в `TransitComponents.kt`, `FavoriteTransfersScreen.kt`, `SettingsScreen.kt`, `TimetablesScreen.kt`), добавлен `Stage4LocalizationAndScheduleSearchTest.kt` (3 теста), **218/218 passed** (33 класса), финальная сборка `assembleDebug` с 0 ошибок и 0 предупреждений.
+
+---
+
+## [1.0.13.121226] (`versionCode = 14`) — 2026-12-12
+
+### Этап 3: Стрелки направления (`bearing`), список следующих остановок борта и пины `Start` / `Meta`
+- **Трёхуровневое определение `bearing` и стрелки направления (`VehicleBearingResolver.kt`, `TransitGraphRepository.kt`, `LiveMapViewModel.kt`, `LiveMapScreen.kt`, `RouteDetailsScreen.kt`):**
+  - Исправлена обработка `bearing == 0f` (строго на север): в Wire proto2 наличие поля `pos.bearing != null` (включая `0f`) трактуется как валидный азимут `0°`.
+  - Реализован `VehicleBearingResolver` + `VehiclePositionHistoryTracker`: (1) GTFS-RT `bearing` (включая `0°`), (2) проекция на направленный сегмент геометрии `shape_id` (`shape_pt_sequence`, с кэшем в `TransitGraphRepository.shapeCoordsCache`) либо вектор смещения от предыдущей позиции этого же `vehicleId` (`>= 15 м`), (3) `null` (фиктивная стрелка не рисуется).
+  - На карте (`LiveMapScreen` и `RouteDetailsScreen`) добавлен отдельный `SymbolLayer` внешнего направленного указателя (`iconRotate = bearing`, `iconRotationAlignment = MAP`) под круглым значком линии, благодаря чему стрелка точно указывает по ходу движения, а номер линии всегда остаётся горизонтальным.
+- **Список предстоящих остановок в карточке борта (`VehicleUpcomingStopsResolver.kt`, `TransitGraphRepository.kt`, `LiveMapViewModel.kt`, `LiveMapScreen.kt`, `MapStopAndSyncStrings.kt`):**
+  - Реализована строгая выборка предстоящих остановок **исключительно по `trip_id`** (без fallback на `route_id`, исключая путаницу направлений и укороченных рейсов *kurs skrócony / zjazd do zajezdni*). При отсутствии `trip_id` в офлайн-расписании секция скрывается.
+  - Отсекаются уже пройденные остановки, разделяются плановое время расписания и live-прогноз с задержкой/опережением из `trip_updates.pb`; в `SelectedLiveVehicleCard` добавлен раскрывающийся список с относительным временем (`za X min`), точным временем (`16:42`) и бейджем конечной (`Meta • Koniec trasy`).
+- **Пины `Start` / `Meta` и масштабируемые остановки на маршруте (`RouteDetailsScreen.kt`, `MapStopAndSyncStrings.kt`):**
+  - На экране `Szczegóły trasy` добавлены контрастные пины **`Start`** (изумрудно-зелёный) и **`Meta`** (тёплый янтарно-золотой) с привязкой `ICON_ANCHOR_BOTTOM` и плавным масштабированием радиуса промежуточных остановок по `zoom` (`11.5..17.0`).
+- **Тесты и сборка:** добавлен `Stage3BearingStopsAndPinsTest.kt` (4 теста: `bearing = 0f`, расчёт по `shape_id` / смещению `>= 15 м` / `null`, строгая выборка остановок по `trip_id` с отсечением пройденных и задержками `trip_updates.pb`, локализация), **215/215 passed**, успешная сборка `assembleDebug`.
+
+---
+
+## [1.0.12.121226] (`versionCode = 13`) — 2026-12-12
+
+### Этап 2: Оптимизация энергопотребления MapLibre, дедупликация GeoJSON и строгий lifecycle карты
+- **Режим рендеринга по требованию (`MapLibrePowerHelper.kt`, `LiveMapScreen.kt`, `LiveNavigationScreen.kt`, `RouteDetailsScreen.kt`, `MapLocationPickerDialog.kt`, `MapPinPickerDialog.kt`, `FavoriteTransfersScreen.kt`):**
+  - Подтверждено по байткоду установленного `org.maplibre.gl:android-sdk:11.13.5`: `SurfaceViewMapRenderer` нативно поддерживает `MapView.setRenderingRefreshMode(MapRenderer.RenderingRefreshMode.WHEN_DIRTY)` + `MapLibreMap.triggerRepaint()`, тогда как `TextureViewMapRenderer` (используется при `textureMode(true)` в фоновом Liquid Glass) бросает `RuntimeException`.
+  - Для всех `SurfaceView`-карт включён `WHEN_DIRTY` через `MapLibrePowerHelper.enableOnDemandRendering(mapView)` с гарантированным `requestDirtyRepaint(mapView, map)` при изменении GeoJSON-источников, стиля, выделения, геометрии маршрута или камеры.
+- **Фоновая подготовка и дедупликация GeoJSON (`MapLibrePowerHelper.kt`, `LiveMapScreen.kt`, `LiveNavigationScreen.kt`, `RouteDetailsScreen.kt`):**
+  - Сборка `FeatureCollection` на экране живой карты перенесена на `Dispatchers.Default`, а на Main/GL-поток передаётся только готовый иммутабельный результат.
+  - Введён 64-битный FNV-1a дедупликатор сигнатур (`MapGeoJsonDeduplicator` + `GeoJsonSourceTracker`) по `vehicleId`, округлённым координатам, `bearing`, фильтру, выделению и теме: повторные рекомпозиции или тики без фактических изменений полностью пропускают пересборку `FeatureCollection` и вызов `source.setGeoJson(...)`.
+  - В `LiveNavigationScreen` цикл интерполяции бортов обёрнут в `repeatOnLifecycle(Lifecycle.State.STARTED)` и дедуплицирован по координатам/иконке.
+- **Безопасный Viewport Culling (`MapViewportCuller`, `LiveMapScreen.kt`):**
+  - При `zoom >= 13.5` маркеры транспорта фильтруются по `VisibleRegion` с запасом **+18%** по краям экрана (выбранный борт сохраняется всегда), с обновлением области по `onCameraIdle` и `onCameraMove` (debounce `120 мс`), что гарантирует возврат всех ранее скрытых маркеров при обратном сдвиге или отдалении карты.
+- **Строгий контроль жизненного цикла (`MapViewLifecycleStateMachine`, `LiveMapViewModel.kt`, `MainActivity.kt`):**
+  - Все `MapView` переведены на `BindMapViewLifecycle` (точный порядок `onStart`/`onResume`/`onPause`/`onStop`/`onDestroy`, отписка слушателей камеры и кликов перед `onDestroy`).
+  - В `LiveMapViewModel` добавлен `setScreenActive(active)`: при `ON_PAUSE`/`ON_STOP`/закрытии экрана немедленно отменяется тикер виртуального табло и приостанавливается пересчёт маркеров; при возврате подписки мгновенно возобновляются.
+  - В `MainActivity` синхронизирован флаг `realtimeRepository.isUiForeground` вместе с `isAppInForeground` внутри `repeatOnLifecycle(STARTED)` (при этом фоновый режим «Еду» / `TripTrackingService` продолжает работать независимо).
+- **Тесты и сборка:** добавлен `Stage2MapPowerAndLifecycleTest.kt` (4 теста: дедупликация GeoJSON, `VisibleRegion` culling + восстановление, автомат lifecycle `MapView`, отмена корутин при `ON_PAUSE`/`ON_STOP`), **211/211 passed**, успешная сборка `assembleDebug`.
+
+---
+
+## [1.0.11.121226] (`versionCode = 12`) — 2026-12-12
+
+### Этап 1: Доработка маршрутизации Range-RAPTOR (пешие лимиты, прямые рейсы, время до двери, кэш)
+- **Независимые пешие лимиты `5 / 10 / 15 мин` и строгий лимит пересадок `<= 400 м` (`RoutingConfig.kt`, `AppSettings.kt`, `PreferencesRepository.kt`, `SettingsViewModel.kt`, `SettingsScreen.kt`, `RaptorEngine.kt`):**
+  - В `TripSettings` и настройках приложения добавлен выбор пресета пешего подхода/отхода **5 / 10 / 15 мин** (по умолчанию `10 мин`, обратная совместимость с `maxOriginWalkMeters` сохранена).
+  - Начальный (`origin → первая остановка`) и финальный (`последняя остановка → destination`) пешие участки фильтруются по расчётному времени перехода (`walkDurationSeconds`, откалиброванному под `~417 / ~833 / ~1250 м` при ~5 км/ч с учётом уличной сети) с ограничением числа предфильтруемых остановок (`MAX_ACCESS_PREFILTER_STOPS = 72`, ж/д станции сохраняются).
+  - Внутренние пересадки между остановками внутри `Range-RAPTOR` жёстко ограничены `<= 400 м` (`MAX_INTERNAL_TRANSFER_WALK_METERS`) независимо от выбранного лимита подхода.
+- **Сохранение прямых рейсов (`Bezpośrednio`) через постобработку (`RaptorEngine.kt`, `GeneralizedCostRanker.kt`, `AppStrings.kt`, `RouteResultsScreen.kt`):**
+  - Без изменения базового правила Парето-доминирования добавлен шаг постобработки (`findBestDirectRawCandidate` + `GeneralizedCostRanker.preserveDirectAlternativePostProcess`): если существует действительно беспересадочный рейс (1 транспортный сегмент), не вошедший в Парето-набор и проигрывающий лучшему пересадочному не более **20 минут**, он добавляется без дублей с тегом `JourneyAlternativeTag.DIRECT` и отображается с бейджем **`Bezpośrednio`** в `MinimalJourneyCard`.
+- **Точное время прибытия «до двери» и структурированный кэш RAPTOR (`JourneyModels.kt`, `RaptorSchedule.kt`, `MmapRaptorSchedule.kt`, `RaptorData.kt`, `RaptorRouteCache.kt`, `TransitGraphRepository.kt`, `RouteResultsViewModel.kt`, `RouteResultsScreen.kt`, `RouteDetailsScreen.kt`):**
+  - Исправлено отбрасывание финального пешего участка при `targetName == null` в `RaptorEngine.reconstructRawCandidate`, введены канонические свойства `TransitJourney.doorArrivalTimeSec` / `totalDurationSeconds` (единичный учёт финальной ходьбы без двойного суммирования).
+  - Реализован `RaptorRouteCache` с ключом `RouteCacheKey` (origin, destination, via, дата/время, пеший лимит `5/10/15 мин`, активные ограничения, `gtfsGraphVersionHash`), полной инвалидацией при обновлении бинарного расписания и 30-секундным TTL + проверкой метки времени GTFS-RT.
+- **Тесты и сборка:** добавлен `Stage1RangeRaptorEnhancementsTest.kt` (6 тестов + бенчмарк `median = 5.973 ms`, `p95 = 7.822 ms` на графе 2500 остановок / 300 паттернов / 15 000 рейсов), **207/207 passed**, успешная сборка `assembleDebug`.
+
+---
+
+## [1.0.10.121226] (`versionCode = 11`) — 2026-12-12
+
+### Фикс ложного «przed czasem» у транспорта, стоящего на конечной (pętla)
+- **Подавление отрицательных задержек на конечной (`RealtimeRepository.kt`, `StopVirtualBoard.kt`, `LiveMapViewModel.kt`, `DepartureStatusResolver.kt`):**
+  - Исправлен баг, при котором автобусы и трамваи, заранее залогиненные на следующий рейс в отстое на конечной (напр. *Górczyn PKM* в `15:49` для рейса `16:02`/`16:15` или трамвай на кольце перед стартом), отображались с ложным бейджем `-12 min / -15 min / -2 min (przed czasem)`.
+  - Добавлена проверка `isBeforeScheduledTripStart(firstDepartureSec, nowSec)` (по `RaptorBinaryStore.tripFirstDepartureSec`), подавление отрицательных задержек на начальной остановке (`pos == 0` / `stop_sequence == 1` / совпадение текущей остановки борта с первой остановкой маршрута `sanitizeVehicleDelayAtTerminus`).
+  - Аномальные отрицательные выбросы GTFS-RT (`< -5 мин`, характерные для стоянки на конечной) сбрасываются в `0` вместо обрезки в `-15 мин`, при этом реальное опережение на линии (`-1..-5 мин` после старта рейса) сохраняется.
+- **Тесты и сборка:** расширен `LiveMapSearchAndEarlyDelayTest.kt` (5 тестов, **201/201 passed**), подписанный `assembleRelease`.
+
+---
+
+## [1.0.9.121226] (`versionCode = 10`) — 2026-12-12
+
+### Умный поиск линии на карте, живое автообновление виртуального табло и отображение опережения («przed czasem»)
+- **Умный поиск маршрутов на карте и чипы-подсказки (`LiveMapViewModel.kt`, `LiveMapScreen.kt`):**
+  - Исправлена фильтрация транспорта и остановок по строке поиска `query`: сначала проверяется **точное совпадение** (`routeShortName.equals(query.trim(), ignoreCase = true)`) — при вводе `"1"` или `"11"` на карте показывается строго выбранная линия, а не `10`, `11`, `163`, `190`; при отсутствии точного маршрута (напр. `"16"` или `"N2"`) применяется **префиксный поиск** (`startsWith`), без `contains`.
+  - Под строкой поиска (при непустом `query`) добавлен горизонтальный ряд кликабельных чипов-подсказок (первым — точное совпадение, далее по префиксу в естественном числовом порядке `1`, `10`, `11`, `12`, `13`...) со счётчиком активных бортов и обновлением счётчика на чипе «Все».
+- **Живое автообновление виртуального табло остановки (`StopVirtualBoard.kt`, `TransitGraphRepository.kt`, `LiveMapViewModel.kt`, `StopBoardBottomSheet.kt`):**
+  - В `LiveMapViewModel` запущен 15-секундный тикер автообновления (пока открыт BottomSheet остановки) + подписка на свежие пакеты `trip_updates.pb` / `vehicle_positions.pb`.
+  - Устранено зависание ушедших рейсов со статусом `< 1 min`: на каждом тике оставшееся время пересчитывается относительно `System.currentTimeMillis()`, а рейсы с `effectiveDepartureEpochMs < now - 30_000L` (включая ушедшие с живым бортом и ушедшие раньше расписания) автоматически удаляются из списка.
+  - В шапку табло остановки добавлена кнопка принудительного обновления с индикатором загрузки, а выбранный чип линии (`1`, `3`, `5`, `6`...) сохраняется и учитывается при каждом обновлении (до 40 ближайших рейсов выбранной линии).
+- **Знаковые задержки GTFS-RT и опережение графика «przed czasem» (`RealtimeRepository.kt`, `DepartureStatusResolver.kt`, `LiveRerouteEngine.kt`, `TransitComponents.kt`, `MapStopAndSyncStrings.kt`, `StopBoardBottomSheet.kt`, `RouteResultsScreen.kt`, `RouteDetailsScreen.kt`, `LiveNavigationScreen.kt`, `LiveMapScreen.kt`):**
+  - В парсере `trip_updates.pb` убрана обрезка `coerceAtLeast(0)`: `TripUpdate.delay` и `StopTimeEvent.delay` (и вычисленная по GPS задержка) считываются как знаковые целые `Int` с сохранением отрицательных значений (`delay <= -60` с).
+  - При опережении на 1 минуту и более (`delaySeconds <= -60`) в виртуальном табло остановки, списке маршрутов, деталях поездки, карточке борта и режиме «Еду» отображаются перечёркнутое плановое время, фактическое раннее время и янтарный предупреждающий бейдж `-X min (przed czasem)` (локализация на 5 языков: `PL / EN / RU / UK / DE`), а также янтарная индикация живого сигнала.
+  - Фактическое раннее время (`scheduled + delay`) используется при отсечении ушедших рейсов (`StopVirtualBoardBuilder`, `GeneralizedCostRanker`, `DepartureStatusResolver`) и при расчёте темпа ходьбы (`TripNavigationStateMachine` в режиме «Еду» / `Jadę`).
+
+### Тесты и сборка
+- Добавлен набор тестов `LiveMapSearchAndEarlyDelayTest.kt` (4 теста: точный/префиксный поиск и чипы-подсказки, 30-секундное отсечение и фильтр линии на табло, парсинг отрицательных задержек `TripUpdate` и локализация бейджа, фильтрация ушедших ранних рейсов и темп ходьбы в режиме «Еду»).
+- Проверено: `testDebugUnitTest` — **200/200 passed** (29 классов), подписанный `assembleRelease` (`app/build/outputs/apk/release/app-release.apk`).
+
+---
+
 ## [1.0.8.111226] (`versionCode = 9`) — 2026-12-11
 
 ### Словарь транспортных средств ZTM Poznań (Vehicle Dictionary) и значки оснащения борта

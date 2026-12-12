@@ -55,8 +55,32 @@ class RaptorData(
     val footpathOffsets: IntArray,
     val footpathToStop: IntArray,
     val footpathWalkSec: IntArray,
-    val footpathDistanceMeters: IntArray
+    val footpathDistanceMeters: IntArray,
+    /** Пользовательская версия/хэш графа (опционально для тестов и инвалидации кэша) */
+    val customGraphVersionHash: Long? = null
 ) : RaptorSchedule {
+    override val graphVersionHash: Long by lazy {
+        customGraphVersionHash ?: run {
+            var h = 1125899906842597L
+            h = 31L * h + serviceDateYyyymmdd
+            h = 31L * h + stopCount
+            h = 31L * h + patternCount
+            h = 31L * h + tripCount
+            h = 31L * h + arrivalTimesSec.size
+            h = 31L * h + footpathToStop.size
+            if (stopCount > 0) {
+                h = 31L * h + stopIds[0].hashCode()
+                h = 31L * h + stopIds[stopCount - 1].hashCode()
+            }
+            if (tripCount > 0) {
+                h = 31L * h + tripIds[0].hashCode()
+                h = 31L * h + tripIds[tripCount - 1].hashCode()
+                h = 31L * h + departureTimesSec[0]
+                h = 31L * h + arrivalTimesSec[arrivalTimesSec.lastIndex]
+            }
+            h
+        }
+    }
     override fun patternShapeId(patternIdx: Int): String {
         val tStart = patternTripOffsets[patternIdx]
         val tEnd = patternTripOffsets[patternIdx + 1]

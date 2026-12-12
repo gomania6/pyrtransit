@@ -138,8 +138,14 @@ class TransitGraphRepository(
     @Volatile
     private var cachedActiveTripIdsForDate: Pair<Int, Set<String>>? = null
 
+    /** Лёгкий in-memory кэш геометрий `shape_id -> List<(lat, lon)>` для мгновенного расчёта азимута движения */
+    private val shapeCoordsCache = java.util.concurrent.ConcurrentHashMap<String, List<Pair<Double, Double>>>()
+
     @Volatile
     var cachedRouteResults: CachedRouteResults? = null
+
+    /** Структурированный LRU-кэш маршрутов Range-RAPTOR с учётом версии GTFS и TTL для GTFS-RT. */
+    val routeCache: RaptorRouteCache = RaptorRouteCache()
 
     /**
      * Возвращает кэшированный набор активных `trip_id` на текущие календарные сутки.
@@ -180,6 +186,11 @@ class TransitGraphRepository(
     }
 
     private fun updateGraphState(schedule: RaptorSchedule?) {
+        if (schedule == null) {
+            routeCache.invalidateAll()
+        } else {
+            routeCache.invalidateIfGraphVersionChanged(schedule.graphVersionHash)
+        }
         _graph.value = schedule
         _isReady.value = schedule != null && schedule.stopCount > 0
     }
@@ -200,7 +211,9 @@ class TransitGraphRepository(
         cachedStopPlatforms = null
         cachedAlternateDayGraph = null
         cachedActiveTripIdsForDate = null
+        shapeCoordsCache.clear()
         cachedRouteResults = null
+        routeCache.invalidateAll()
         _graph.value = null
         _isReady.value = false
         _localScheduleStatus.value = null
@@ -577,7 +590,9 @@ class TransitGraphRepository(
         cachedStopPlatforms = null
         cachedAlternateDayGraph = null
         cachedActiveTripIdsForDate = null
+        shapeCoordsCache.clear()
         cachedRouteResults = null
+        routeCache.invalidateAll()
         _graph.value = null
         _isReady.value = false
         val today = LocalDate.now(WARSAW_ZONE)
@@ -718,6 +733,7 @@ class TransitGraphRepository(
                     cachedStopGroups = groupStopsFromRaptorData(mmapSchedule)
                     cachedAlternateDayGraph = null
                     cachedRouteResults = null
+                    routeCache.invalidateIfGraphVersionChanged(mmapSchedule.graphVersionHash)
                     todayUncoveredByHybrid = false
                     updateGraphState(mmapSchedule)
                     return@withContext mmapSchedule
@@ -1426,6 +1442,7 @@ class TransitGraphRepository(
         databaseHolder.clearGraphCaches()
         cachedAlternateDayGraph = null
         cachedRouteResults = null
+        routeCache.invalidateAll()
         return reloadForToday()
     }
 
@@ -2266,7 +2283,7 @@ class TransitGraphRepository(
                     }
                 }
                 var penalty = nearestDist
-                if (bearing != null && bearing > 0f) {
+                if (bearing != null && bearing.isFinite() && bearing in 0f..360f) {
                     val aIdx = g.patternStopAt(p, nearestPos.coerceAtMost(pStopCount - 2))
                     val bIdx = g.patternStopAt(p, (nearestPos + 1).coerceAtMost(pStopCount - 1))
                     val segBearing = computeBearing(g.stopLats[aIdx], g.stopLons[aIdx], g.stopLats[bIdx], g.stopLons[bIdx])
@@ -2332,6 +2349,69 @@ class TransitGraphRepository(
         )
     }
 
+    /**
+     * Возвращает кэшированную геометрию трассы (`shape_pt_sequence`) для конкретного `trip_id`
+     * (используется для вычисления направления движения, если GTFS-RT не передаёт `bearing`).
+     */
+    suspend fun resolveShapePointsForTrip(tripId: String?): List<Pair<Double, Double>> {
+        if (tripId.isNullOrBlank()) return emptyList()
+        val g = _graph.value ?: return emptyList()
+        val tripIdx = VehicleUpcomingStopsResolver.findExactTripIndex(g, tripId)
+        if (tripIdx < 0) return emptyList()
+        val shapeId = g.tripShapeId(tripIdx)
+        if (shapeId.isNotBlank()) {
+            shapeCoordsCache[shapeId]?.let { cached ->
+                if (cached.size >= 2) return cached
+            }
+            val loaded = getShapePoints(shapeId).map { it.lat to it.lon }
+            if (loaded.size >= 2) {
+                if (shapeCoordsCache.size > 512) shapeCoordsCache.clear()
+                shapeCoordsCache[shapeId] = loaded
+                return loaded
+            }
+        }
+        val patternIdx = g.tripPatternIndex(tripIdx)
+        if (patternIdx !in 0 until g.patternCount) return emptyList()
+        val count = g.patternStopCount(patternIdx)
+        if (count < 2) return emptyList()
+        return List(count) { pos ->
+            val sIdx = g.patternStopAt(patternIdx, pos)
+            g.stopLats[sIdx] to g.stopLons[sIdx]
+        }
+    }
+
+    /**
+     * Возвращает список предстоящих остановок СТРОГО для конкретного [tripId] (без fallback на `route_id`),
+     * с отсечением уже пройденных остановок и применением задержки/опережения из `trip_updates.pb`.
+     * Если [tripId] не сопоставлен с офлайн-расписанием — возвращает пустой список.
+     */
+    fun resolveUpcomingStopsForTrip(
+        tripId: String?,
+        currentStopId: String?,
+        currentStopSequence: Int?,
+        vehicleLat: Double,
+        vehicleLon: Double,
+        nowTimeSec: Int = LocalTime.now(WARSAW_ZONE).toSecondOfDay()
+    ): List<VehicleUpcomingStop> {
+        if (tripId.isNullOrBlank()) return emptyList()
+        val g = _graph.value ?: return emptyList()
+        val rt = realtimeRepository
+        val fallbackTripDelay = rt?.getDelayForStop(tripId = tripId, stopId = null, stopSequence = null)
+        return VehicleUpcomingStopsResolver.resolveForTrip(
+            schedule = g,
+            tripId = tripId,
+            currentStopId = currentStopId,
+            currentStopSequence = currentStopSequence,
+            vehicleLat = vehicleLat,
+            vehicleLon = vehicleLon,
+            nowTimeSec = nowTimeSec,
+            delayForStop = { stopId, stopSeq ->
+                rt?.getDelayForStop(tripId = tripId, stopId = stopId, stopSequence = stopSeq)
+            },
+            fallbackTripDelaySec = fallbackTripDelay
+        )
+    }
+
     private fun findTripIdxInGraph(g: RaptorSchedule, tripId: String): Int {
         val direct = g.findTripIndex(tripId)
         if (direct >= 0) return direct
@@ -2355,7 +2435,8 @@ class TransitGraphRepository(
         includeAllSiblingPlatforms: Boolean = true,
         targetStopIdsOverride: List<String>? = null,
         windowMinutes: Int = StopVirtualBoardBuilder.DEFAULT_WINDOW_MINUTES,
-        maxDepartures: Int = StopVirtualBoardBuilder.DEFAULT_MAX_DEPARTURES
+        maxDepartures: Int = StopVirtualBoardBuilder.DEFAULT_MAX_DEPARTURES,
+        routeShortNameFilter: String? = null
     ): StopVirtualBoard? = withContext(Dispatchers.Default) {
         val schedule = ensureLoadedForToday() ?: return@withContext null
         val allPlatforms = getAllStopPlatforms()
@@ -2411,7 +2492,8 @@ class TransitGraphRepository(
             overnightSchedule = overnightComplement,
             windowMinutes = windowMinutes,
             maxDepartures = maxDepartures,
-            zonesOverride = mergedZones
+            zonesOverride = mergedZones,
+            routeShortNameFilter = routeShortNameFilter
         )
     }
 
@@ -2532,5 +2614,9 @@ data class CachedRouteResults(
     val noMoreEarlier: Boolean,
     val noMoreLater: Boolean,
     val originLat: Double,
-    val originLon: Double
+    val originLon: Double,
+    val gtfsGraphVersionHash: Long = 0L,
+    val cachedAtEpochMs: Long = System.currentTimeMillis(),
+    val realtimeFeedTimestampMs: Long = 0L,
+    val containsRealtimeData: Boolean = false
 )

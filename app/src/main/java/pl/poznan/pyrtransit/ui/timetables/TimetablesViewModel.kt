@@ -5,12 +5,14 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
@@ -22,10 +24,13 @@ import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmServiceAlert
 import java.io.File
+import pl.poznan.pyrtransit.domain.routing.ScheduleStopSearchItem
 import pl.poznan.pyrtransit.domain.routing.StaticDirectionTimetable
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
-import pl.poznan.pyrtransit.domain.routing.TextSearchUtils
+import pl.poznan.pyrtransit.domain.routing.StopVirtualBoard
+import pl.poznan.pyrtransit.domain.routing.StopVirtualBoardBuilder
 import pl.poznan.pyrtransit.domain.routing.TimetableDayType
+import pl.poznan.pyrtransit.domain.routing.TimetablesSearchEngine
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
 
@@ -39,6 +44,7 @@ enum class LineCategoryFilter {
 data class TimetablesUiState(
     val isLoadingRoutes: Boolean = true,
     val allRoutes: List<RouteEntity> = emptyList(),
+    val allSearchStops: List<ScheduleStopSearchItem> = emptyList(),
     val recentLineRefs: List<RecentTimetableLine> = emptyList(),
     val isRefreshingAlerts: Boolean = false,
     val searchQuery: String = "",
@@ -49,28 +55,41 @@ data class TimetablesUiState(
     val isLoadingTimetable: Boolean = false,
     val directions: List<StaticDirectionTimetable> = emptyList(),
     val selectedDirectionIdx: Int = 0,
-    val selectedStop: StaticStopTimetable? = null
+    val selectedStop: StaticStopTimetable? = null,
+
+    val selectedVirtualStopItem: ScheduleStopSearchItem? = null,
+    val selectedVirtualStopBoard: StopVirtualBoard? = null,
+    val selectedVirtualStopLineFilter: String? = null,
+    val isLoadingVirtualStopBoard: Boolean = false,
+    val isRefreshingVirtualStopBoard: Boolean = false
 ) {
     val filteredRoutes: List<RouteEntity>
         get() {
-            val q = TextSearchUtils.foldDiacritics(searchQuery)
+            if (searchQuery.isNotBlank()) {
+                return TimetablesSearchEngine.searchLines(allRoutes, searchQuery)
+            }
             return allRoutes.filter { route ->
-                if (q.isNotEmpty()) {
-                    // При поиске ищем по всем линиям сразу, чтобы не переключать вкладку вручную
-                    TextSearchUtils.foldDiacritics(route.shortName).contains(q) ||
-                        TextSearchUtils.foldDiacritics(route.longName).contains(q)
-                } else {
-                    val isRailType = route.routeType == 2 ||
-                        route.routeType == 100 ||
-                        route.routeType == 109 ||
-                        route.routeId.startsWith("rail_")
-                    when (categoryFilter) {
-                        LineCategoryFilter.TRAMS -> route.routeType == 0
-                        LineCategoryFilter.BUSES -> route.routeType != 0 && !isRailType
-                        LineCategoryFilter.RAIL -> isRailType
-                    }
+                val isRailType = route.routeType == 2 ||
+                    route.routeType == 100 ||
+                    route.routeType == 109 ||
+                    route.routeId.startsWith("rail_")
+                when (categoryFilter) {
+                    LineCategoryFilter.TRAMS -> route.routeType == 0
+                    LineCategoryFilter.BUSES -> route.routeType != 0 && !isRailType
+                    LineCategoryFilter.RAIL -> isRailType
                 }
             }
+        }
+
+    val filteredStops: List<ScheduleStopSearchItem>
+        get() = if (searchQuery.isBlank()) {
+            emptyList()
+        } else {
+            TimetablesSearchEngine.searchStops(
+                stops = allSearchStops,
+                rawQuery = searchQuery,
+                limit = TimetablesSearchEngine.MAX_STOP_RESULTS
+            )
         }
 
     val routesByShortName: Map<String, RouteEntity>
@@ -126,6 +145,24 @@ class TimetablesViewModel(
         realtimeRepository.corridorTrafficSnapshot
 
     private var timetableJob: Job? = null
+    private var virtualBoardJob: Job? = null
+    private var virtualBoardTickerJob: Job? = null
+    private var isScreenActive: Boolean = false
+
+    fun setScreenActive(active: Boolean) {
+        if (isScreenActive == active) return
+        isScreenActive = active
+        if (!active) {
+            virtualBoardTickerJob?.cancel()
+            virtualBoardTickerJob = null
+        } else {
+            val openStop = _uiState.value.selectedVirtualStopItem
+            if (openStop != null) {
+                refreshVirtualStopBoard(silent = true)
+                startVirtualBoardAutoRefresh(openStop)
+            }
+        }
+    }
 
     init {
         loadRoutes()
@@ -135,11 +172,19 @@ class TimetablesViewModel(
                 _uiState.update { it.copy(recentLineRefs = refs) }
             }
         }
-        // Автоматически обновляем список линий, как только граф/расписание догрузилось или обновилось в фоне
+        // Автоматически обновляем список линий и офлайн-индекс остановок при загрузке/обновлении графа
         viewModelScope.launch {
             transitGraphRepository.graph.collect { graph ->
                 if (graph != null) {
                     loadRoutes()
+                }
+            }
+        }
+        // При поступлении свежих GTFS-RT пакетов обновляем открытое виртуальное табло остановки
+        viewModelScope.launch {
+            realtimeRepository.lastUpdatedTimestamp.collect { ts ->
+                if (ts > 0L && isScreenActive && _uiState.value.selectedVirtualStopBoard != null) {
+                    refreshVirtualStopBoard(silent = true)
                 }
             }
         }
@@ -148,8 +193,19 @@ class TimetablesViewModel(
     fun loadRoutes() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingRoutes = true) }
-            val routes = transitGraphRepository.getAllRoutesSorted()
-            _uiState.update { it.copy(isLoadingRoutes = false, allRoutes = routes) }
+            val (routes, searchStops) = withContext(Dispatchers.Default) {
+                val allRoutes = transitGraphRepository.getAllRoutesSorted()
+                val platforms = runCatching { transitGraphRepository.getAllStopPlatforms() }.getOrDefault(emptyList())
+                val dedupedStops = TimetablesSearchEngine.deduplicateStops(platforms)
+                allRoutes to dedupedStops
+            }
+            _uiState.update {
+                it.copy(
+                    isLoadingRoutes = false,
+                    allRoutes = routes,
+                    allSearchStops = searchStops
+                )
+            }
         }
     }
 
@@ -230,6 +286,154 @@ class TimetablesViewModel(
 
     fun clearSelectedStop() {
         _uiState.update { it.copy(selectedStop = null) }
+    }
+
+    fun openVirtualStopBoard(stopItem: ScheduleStopSearchItem) {
+        virtualBoardJob?.cancel()
+        virtualBoardTickerJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedVirtualStopItem = stopItem,
+                selectedVirtualStopLineFilter = null,
+                isLoadingVirtualStopBoard = true,
+                isRefreshingVirtualStopBoard = false
+            )
+        }
+        virtualBoardJob = viewModelScope.launch {
+            val board = runCatching {
+                transitGraphRepository.loadStopVirtualBoard(
+                    stopId = stopItem.primaryStopId,
+                    includeAllSiblingPlatforms = true,
+                    targetStopIdsOverride = stopItem.stopIds,
+                    routeShortNameFilter = null
+                )
+            }.getOrNull()
+            _uiState.update { state ->
+                if (state.selectedVirtualStopItem?.primaryStopId == stopItem.primaryStopId) {
+                    state.copy(
+                        selectedVirtualStopBoard = board,
+                        isLoadingVirtualStopBoard = false
+                    )
+                } else {
+                    state.copy(isLoadingVirtualStopBoard = false)
+                }
+            }
+        }
+        startVirtualBoardAutoRefresh(stopItem)
+    }
+
+    fun setVirtualStopBoardLineFilter(lineShortName: String?) {
+        _uiState.update { state ->
+            val next = if (lineShortName != null && state.selectedVirtualStopLineFilter.equals(lineShortName, ignoreCase = true)) {
+                null
+            } else {
+                lineShortName
+            }
+            state.copy(selectedVirtualStopLineFilter = next)
+        }
+        if (_uiState.value.selectedVirtualStopItem != null) {
+            refreshVirtualStopBoard(silent = true)
+        }
+    }
+
+    fun refreshVirtualStopBoard(silent: Boolean = false) {
+        val stopItem = _uiState.value.selectedVirtualStopItem ?: return
+        val lineFilter = _uiState.value.selectedVirtualStopLineFilter
+        virtualBoardJob?.cancel()
+        if (!silent) {
+            _uiState.update { it.copy(isLoadingVirtualStopBoard = true) }
+        }
+        virtualBoardJob = viewModelScope.launch {
+            val board = runCatching {
+                transitGraphRepository.loadStopVirtualBoard(
+                    stopId = stopItem.primaryStopId,
+                    includeAllSiblingPlatforms = true,
+                    targetStopIdsOverride = stopItem.stopIds,
+                    routeShortNameFilter = lineFilter
+                )
+            }.getOrNull()
+            _uiState.update { state ->
+                if (state.selectedVirtualStopItem?.primaryStopId == stopItem.primaryStopId) {
+                    val prunedFallback = state.selectedVirtualStopBoard?.let { existing ->
+                        existing.copy(
+                            departures = StopVirtualBoardBuilder.filterActiveDepartures(
+                                departures = existing.departures,
+                                nowEpochMs = System.currentTimeMillis(),
+                                lineFilter = state.selectedVirtualStopLineFilter
+                            )
+                        )
+                    }
+                    state.copy(
+                        selectedVirtualStopBoard = board ?: prunedFallback,
+                        isLoadingVirtualStopBoard = false,
+                        isRefreshingVirtualStopBoard = false
+                    )
+                } else {
+                    state.copy(isLoadingVirtualStopBoard = false, isRefreshingVirtualStopBoard = false)
+                }
+            }
+        }
+    }
+
+    fun forceRefreshVirtualStopBoard() {
+        val stopItem = _uiState.value.selectedVirtualStopItem ?: return
+        virtualBoardJob?.cancel()
+        _uiState.update { it.copy(isRefreshingVirtualStopBoard = true) }
+        virtualBoardJob = viewModelScope.launch {
+            runCatching { realtimeRepository.refreshOnce() }
+            val lineFilter = _uiState.value.selectedVirtualStopLineFilter
+            val board = runCatching {
+                transitGraphRepository.loadStopVirtualBoard(
+                    stopId = stopItem.primaryStopId,
+                    includeAllSiblingPlatforms = true,
+                    targetStopIdsOverride = stopItem.stopIds,
+                    routeShortNameFilter = lineFilter
+                )
+            }.getOrNull()
+            _uiState.update { state ->
+                if (state.selectedVirtualStopItem?.primaryStopId == stopItem.primaryStopId) {
+                    state.copy(
+                        selectedVirtualStopBoard = board ?: state.selectedVirtualStopBoard,
+                        isLoadingVirtualStopBoard = false,
+                        isRefreshingVirtualStopBoard = false
+                    )
+                } else {
+                    state.copy(isLoadingVirtualStopBoard = false, isRefreshingVirtualStopBoard = false)
+                }
+            }
+        }
+    }
+
+    fun closeVirtualStopBoard() {
+        virtualBoardJob?.cancel()
+        virtualBoardTickerJob?.cancel()
+        virtualBoardTickerJob = null
+        _uiState.update {
+            it.copy(
+                selectedVirtualStopItem = null,
+                selectedVirtualStopBoard = null,
+                selectedVirtualStopLineFilter = null,
+                isLoadingVirtualStopBoard = false,
+                isRefreshingVirtualStopBoard = false
+            )
+        }
+    }
+
+    private fun startVirtualBoardAutoRefresh(stopItem: ScheduleStopSearchItem) {
+        virtualBoardTickerJob?.cancel()
+        if (!isScreenActive) return
+        virtualBoardTickerJob = viewModelScope.launch {
+            while (isActive && isScreenActive) {
+                delay(15_000L)
+                if (!isScreenActive) break
+                val cur = _uiState.value.selectedVirtualStopItem
+                if (cur?.primaryStopId != stopItem.primaryStopId) break
+                if (realtimeRepository.isUiForeground || realtimeRepository.isAppInForeground) {
+                    runCatching { realtimeRepository.refreshOnce() }
+                }
+                refreshVirtualStopBoard(silent = true)
+            }
+        }
     }
 
     private fun loadTimetable(

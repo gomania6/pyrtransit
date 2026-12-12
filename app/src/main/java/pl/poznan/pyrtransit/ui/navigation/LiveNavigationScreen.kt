@@ -86,7 +86,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
+import pl.poznan.pyrtransit.ui.map.GeoJsonSourceTracker
+import pl.poznan.pyrtransit.ui.map.MapGeoJsonDeduplicator
+import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import org.koin.androidx.compose.koinViewModel
 import org.maplibre.android.camera.CameraPosition
@@ -134,6 +139,7 @@ import pl.poznan.pyrtransit.domain.routing.RouteLineOffsetCalculator
 import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
+import pl.poznan.pyrtransit.ui.components.EarlyDepartureBadge
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
 import pl.poznan.pyrtransit.ui.components.TicketRecommendationCard
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
@@ -932,6 +938,11 @@ private fun LiveNavigationBottomPanel(
                                 color = DelayRed,
                                 fontWeight = FontWeight.SemiBold
                             )
+                        } else if (navState.currentLegDelaySec <= -60) {
+                            EarlyDepartureBadge(
+                                earlyMinutes = -navState.currentLegDelaySec / 60,
+                                compact = true
+                            )
                         }
                     }
                 }
@@ -1165,6 +1176,11 @@ private fun FullRouteSheetContent(
                                             color = DelayRed,
                                             fontWeight = FontWeight.Bold
                                         )
+                                    } else if (leg.delaySeconds <= -60) {
+                                        EarlyDepartureBadge(
+                                            earlyMinutes = -leg.delaySeconds / 60,
+                                            compact = true
+                                        )
                                     }
                                 }
 
@@ -1397,6 +1413,7 @@ private fun LiveNavigationMapView(
         MapView(context).apply {
             onCreate(null)
             setMaximumFps(mapMaxFps)
+            MapLibrePowerHelper.enableOnDemandRendering(this)
         }
     }
 
@@ -1404,36 +1421,23 @@ private fun LiveNavigationMapView(
         mapView.setMaximumFps(mapMaxFps)
     }
 
-    var activeStyle by remember { mutableStateOf<Style?>(null) }
+    var mapInstance by remember(mapView) { mutableStateOf<MapLibreMap?>(null) }
+    var activeStyle by remember(mapView) { mutableStateOf<Style?>(null) }
+    val interpVehicleTracker = remember(mapView) { GeoJsonSourceTracker() }
+    val cameraListenerRef = remember(mapView) { arrayOfNulls<MapLibreMap.OnCameraMoveStartedListener>(1) }
 
-    DisposableEffect(lifecycleOwner, mapView) {
-        var destroyed = false
-        fun destroyOnce() {
-            if (!destroyed) {
-                destroyed = true
-                activeStyle = null
-                mapView.onPause()
-                mapView.onStop()
-                mapView.onDestroy()
+    val lifecycleState = BindMapViewLifecycle(
+        mapView = mapView,
+        lifecycleOwner = lifecycleOwner,
+        onBeforeDestroy = {
+            activeStyle = null
+            cameraListenerRef[0]?.let { l ->
+                mapInstance?.let { m -> runCatching { m.removeOnCameraMoveStartedListener(l) } }
             }
+            cameraListenerRef[0] = null
+            mapInstance = null
         }
-        val observer = LifecycleEventObserver { _, event ->
-            if (destroyed) return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> destroyOnce()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            destroyOnce()
-        }
-    }
+    )
 
     val styleJson = remember(mapData.localMapFile?.absolutePath, isDark) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(
@@ -1458,25 +1462,32 @@ private fun LiveNavigationMapView(
     val latestShowLandmarks by rememberUpdatedState(showLandmarks)
     val latestFollowCamera by rememberUpdatedState(followCamera)
 
-    // 60 FPS Dead Reckoning loop для плавного движения иконок транспорта по shape_id
-    LaunchedEffect(activeStyle, mapMaxFps) {
+    // Интерполяция иконок транспорта по shape_id строго в состоянии STARTED с дедупликацией GeoJSON
+    LaunchedEffect(lifecycleOwner, activeStyle, mapMaxFps) {
         val style = activeStyle ?: return@LaunchedEffect
         val minFrameMs = (1_000L / mapMaxFps.coerceIn(15, 60)).coerceAtLeast(16L)
-        var lastPushMs = 0L
-        while (true) {
-            withFrameMillis {
-                val nowMs = System.currentTimeMillis()
-                if (nowMs - lastPushMs >= minFrameMs && latestNavState.isActive) {
-                    lastPushMs = nowMs
-                    pushInterpolatedVehicleFeatures(
-                        style = style,
-                        navState = latestNavState,
-                        liveVehicles = latestLiveVehicles,
-                        isDarkTheme = latestIsDark,
-                        density = density.density,
-                        telemetryEngine = telemetryEngine,
-                        nowMillis = nowMs
-                    )
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            var lastPushMs = 0L
+            while (true) {
+                withFrameMillis {
+                    if (lifecycleState.isDestroyed) return@withFrameMillis
+                    val nowMs = System.currentTimeMillis()
+                    if (nowMs - lastPushMs >= minFrameMs && latestNavState.isActive) {
+                        lastPushMs = nowMs
+                        val updated = pushInterpolatedVehicleFeatures(
+                            style = style,
+                            navState = latestNavState,
+                            liveVehicles = latestLiveVehicles,
+                            isDarkTheme = latestIsDark,
+                            density = density.density,
+                            telemetryEngine = telemetryEngine,
+                            nowMillis = nowMs,
+                            tracker = interpVehicleTracker
+                        )
+                        if (updated) {
+                            MapLibrePowerHelper.requestDirtyRepaint(mapView, mapInstance)
+                        }
+                    }
                 }
             }
         }
@@ -1497,13 +1508,17 @@ private fun LiveNavigationMapView(
             val curFollow = followCamera
 
             mv.getMapAsync { map ->
+                if (lifecycleState.isDestroyed) return@getMapAsync
+                if (mapInstance !== map) mapInstance = map
                 if (!listenerAttached) {
                     listenerAttached = true
-                    map.addOnCameraMoveStartedListener { reason ->
+                    val listener = MapLibreMap.OnCameraMoveStartedListener { reason ->
                         if (reason == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                             onUserDragMap()
                         }
                     }
+                    cameraListenerRef[0] = listener
+                    map.addOnCameraMoveStartedListener(listener)
                 }
 
                 if (!initializedCamera) {
@@ -1524,7 +1539,9 @@ private fun LiveNavigationMapView(
                 if (appliedStyleKey != targetStyleKey) {
                     appliedStyleKey = targetStyleKey
                     activeStyle = null
+                    interpVehicleTracker.reset()
                     map.setStyle(Style.Builder().fromJson(targetStyleJson)) { loadedStyle ->
+                        if (lifecycleState.isDestroyed) return@setStyle
                         if (latestShowLandmarks) {
                             OfflineMapStyleHelper.addPoznanLandmarksLayer(
                                 style = loadedStyle,
@@ -1541,9 +1558,11 @@ private fun LiveNavigationMapView(
                             liveVehicles = latestLiveVehicles,
                             isDarkTheme = latestIsDark,
                             density = density.density,
-                            telemetryEngine = telemetryEngine
+                            telemetryEngine = telemetryEngine,
+                            interpVehicleTracker = interpVehicleTracker
                         )
                         activeStyle = loadedStyle
+                        MapLibrePowerHelper.requestDirtyRepaint(mv, map)
                     }
                 } else if (currentStyle != null) {
                     updateNavigationSources(
@@ -1554,8 +1573,10 @@ private fun LiveNavigationMapView(
                         liveVehicles = curVehicles,
                         isDarkTheme = curIsDark,
                         density = density.density,
-                        telemetryEngine = telemetryEngine
+                        telemetryEngine = telemetryEngine,
+                        interpVehicleTracker = interpVehicleTracker
                     )
+                    MapLibrePowerHelper.requestDirtyRepaint(mv, map)
                 }
 
                 val pos = curNav.estimatedPosition
@@ -1597,7 +1618,8 @@ private fun updateNavigationSources(
     liveVehicles: List<LiveVehicle>,
     isDarkTheme: Boolean,
     density: Float,
-    telemetryEngine: VehicleTelemetryEngine
+    telemetryEngine: VehicleTelemetryEngine,
+    interpVehicleTracker: GeoJsonSourceTracker? = null
 ) {
     // 0. Подсветка попутных линий в режиме ожидания (WAITING_AT_STOP)
     val corridorFeatures = if (showCorridorLines &&
@@ -1848,7 +1870,8 @@ private fun updateNavigationSources(
         isDarkTheme = isDarkTheme,
         density = density,
         telemetryEngine = telemetryEngine,
-        nowMillis = nowMillis
+        nowMillis = nowMillis,
+        tracker = interpVehicleTracker
     )
 }
 
@@ -1894,12 +1917,14 @@ private fun pushInterpolatedVehicleFeatures(
     isDarkTheme: Boolean,
     density: Float,
     telemetryEngine: VehicleTelemetryEngine,
-    nowMillis: Long
-) {
-    if (!style.isFullyLoaded) return
+    nowMillis: Long,
+    tracker: GeoJsonSourceTracker? = null
+): Boolean {
+    if (!style.isFullyLoaded) return false
     val journey = navState.journey
     val vehicleFeatures = ArrayList<Feature>()
     val arcFeatures = ArrayList<Feature>()
+    val signaturePoints = ArrayList<Triple<String, Double, Double>>()
 
     if (journey != null && !journey.isFutureDay) {
         val usedVehicleIds = HashSet<String>()
@@ -1962,6 +1987,7 @@ private fun pushInterpolatedVehicleFeatures(
                 sample.alpha
             }
             val point = Point.fromLngLat(sample.lon, sample.lat)
+            signaturePoints.add(Triple("$iconId|$speedBucket|${sample.bearingDeg?.toInt() ?: -1}", sample.lat, sample.lon))
             vehicleFeatures.add(
                 Feature.fromGeometry(point).apply {
                     addStringProperty("icon", iconId)
@@ -1980,16 +2006,23 @@ private fun pushInterpolatedVehicleFeatures(
         }
     }
 
+    val sig = MapGeoJsonDeduplicator.interpolatedPointsSignature(signaturePoints, isDarkTheme)
+    val vehiclesSource = style.getSource(SRC_NAV_VEHICLES) as? GeoJsonSource
+    if (tracker != null && !tracker.needsUpdate(sig, vehiclesSource != null)) {
+        return false
+    }
+
     (style.getSource(SRC_NAV_VEHICLE_ARCS) as? GeoJsonSource)
         ?.setGeoJson(FeatureCollection.fromFeatures(arcFeatures))
-    (style.getSource(SRC_NAV_VEHICLES) as? GeoJsonSource)
-        ?.setGeoJson(FeatureCollection.fromFeatures(vehicleFeatures))
+    vehiclesSource?.setGeoJson(FeatureCollection.fromFeatures(vehicleFeatures))
     style.getLayer(LYR_NAV_VEHICLE_ARCS)?.setProperties(
         PropertyFactory.visibility(if (arcFeatures.isEmpty()) Property.NONE else Property.VISIBLE)
     )
     style.getLayer(LYR_NAV_VEHICLES)?.setProperties(
         PropertyFactory.visibility(if (vehicleFeatures.isEmpty()) Property.NONE else Property.VISIBLE)
     )
+    tracker?.markApplied(sig)
+    return true
 }
 
 private fun addNavigationLayers(style: Style, density: Float) {

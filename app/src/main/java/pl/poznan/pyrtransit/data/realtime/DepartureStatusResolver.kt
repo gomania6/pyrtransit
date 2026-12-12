@@ -216,7 +216,9 @@ object DepartureStatusResolver {
             vehicleSec += 86_400
         }
         val diff = vehicleSec - matchedStop.scheduledTimeSec
-        return if (diff in 0..(45 * 60)) diff else null
+        val isAtOriginTerminus = vehicle.currentStopSequence != null && vehicle.currentStopSequence <= 1
+        val minAllowed = if (isAtOriginTerminus) 0 else -RealtimeRepository.MAX_INFERRED_EARLY_SEC
+        return if (diff in minAllowed..(45 * 60)) diff else null
     }
 
     fun resolve(

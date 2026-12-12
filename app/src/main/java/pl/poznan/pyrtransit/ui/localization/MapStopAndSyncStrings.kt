@@ -122,6 +122,69 @@ val AppStrings.stopBoardScheduledLabel: String
         else -> "Scheduled"
     }
 
+fun AppStrings.vehicleUpcomingStopsHeader(count: Int): String = when (localeTag) {
+    "ru" -> "Следующие остановки ($count)"
+    "uk" -> "Наступні зупинки ($count)"
+    "pl" -> "Następne przystanki ($count)"
+    "de" -> "Nächste Haltestellen ($count)"
+    else -> "Next stops ($count)"
+}
+
+val AppStrings.vehicleTerminusBadge: String
+    get() = when (localeTag) {
+        "ru" -> "Конечная"
+        "uk" -> "Кінцева"
+        "pl" -> "Meta • Koniec trasy"
+        "de" -> "Endhaltestelle"
+        else -> "Terminus"
+    }
+
+val AppStrings.routePinStartLabel: String
+    get() = "Start"
+
+val AppStrings.routePinMetaLabel: String
+    get() = when (localeTag) {
+        "pl" -> "Meta"
+        "de" -> "Ziel"
+        else -> "Meta"
+    }
+
+val AppStrings.schedulesSearchPlaceholder: String
+    get() = when (localeTag) {
+        "ru" -> "Поиск линии или остановки (напр. 12, Śródka)…"
+        "uk" -> "Пошук лінії або зупинки (напр. 12, Śródka)…"
+        "pl" -> "Szukaj linii lub przystanku (np. 12, Śródka)…"
+        "de" -> "Linie oder Haltestelle suchen (z. B. 12, Śródka)…"
+        else -> "Search line or stop (e.g. 12, Śródka)…"
+    }
+
+val AppStrings.schedulesSectionLines: String
+    get() = when (localeTag) {
+        "ru" -> "Линии"
+        "uk" -> "Лінії"
+        "pl" -> "Linie"
+        "de" -> "Linien"
+        else -> "Lines"
+    }
+
+val AppStrings.schedulesSectionStops: String
+    get() = when (localeTag) {
+        "ru" -> "Остановки"
+        "uk" -> "Зупинки"
+        "pl" -> "Przystanki"
+        "de" -> "Haltestellen"
+        else -> "Stops"
+    }
+
+val AppStrings.schedulesNoResults: String
+    get() = when (localeTag) {
+        "ru" -> "Линии и остановки не найдены"
+        "uk" -> "Ліній та зупинок не знайдено"
+        "pl" -> "Nie znaleziono linii ani przystanków"
+        "de" -> "Keine passenden Linien oder Haltestellen gefunden"
+        else -> "No matching lines or stops found"
+    }
+
 val AppStrings.stopBoardLiveLabel: String
     get() = when (localeTag) {
         "ru" -> "Онлайн GPS"
@@ -156,3 +219,17 @@ val AppStrings.stopBoardLocateVehicleHint: String
         "de" -> "Auf Karte zeigen"
         else -> "Show on map"
     }
+
+/**
+ * Компактный предупреждающий бейдж опережения расписания (`delaySeconds <= -60`).
+ */
+fun AppStrings.earlyDepartureBadge(earlyMinutes: Int): String {
+    val m = earlyMinutes.coerceAtLeast(1)
+    return when (localeTag) {
+        "pl" -> "-$m min (przed czasem)"
+        "ru" -> "-$m мин (раньше)"
+        "uk" -> "-$m хв (раніше)"
+        "de" -> "-$m Min. (zu früh)"
+        else -> "-$m min (early)"
+    }
+}

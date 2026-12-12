@@ -160,8 +160,35 @@ data class TransitJourney(
     /** Абсолютная календарная дата отправления первого транспортного сегмента (или маршрута). */
     val departureDate: LocalDate? = null
 ) {
+    /** Финальный пеший участок (от последней остановки до адреса назначения), если он присутствует. */
+    val finalWalkLeg: JourneyLeg.WalkLeg?
+        get() = if (legs.size >= 2) legs.last() as? JourneyLeg.WalkLeg else null
+
+    /** Длительность финального пешего участка в секундах (0 для маршрута строго до остановки). */
+    val finalWalkSeconds: Int
+        get() = finalWalkLeg?.durationSec ?: 0
+
+    /**
+     * Каноническое итоговое время прибытия «до двери»:
+     * `время прибытия на последнюю остановку + время финального пешего участка` (без двойного суммирования).
+     */
+    val doorArrivalTimeSec: Int
+        get() {
+            val lastTransit = transitLegs.lastOrNull() ?: return arrivalTimeSec
+            val lastLeg = legs.lastOrNull()
+            return if (lastLeg is JourneyLeg.WalkLeg) {
+                lastTransit.endTimeSec + lastLeg.durationSec
+            } else {
+                lastTransit.endTimeSec
+            }
+        }
+
+    /** Полная длительность поездки в секундах до конечной временной отметки «до двери». */
+    val totalDurationSeconds: Int
+        get() = (doorArrivalTimeSec - departureTimeSec).coerceAtLeast(0)
+
     val totalDurationMinutes: Int
-        get() = ((arrivalTimeSec - departureTimeSec).coerceAtLeast(0) + 59) / 60
+        get() = (totalDurationSeconds + 59) / 60
 
     val transitLegs: List<JourneyLeg.TransitLeg>
         get() = legs.filterIsInstance<JourneyLeg.TransitLeg>()

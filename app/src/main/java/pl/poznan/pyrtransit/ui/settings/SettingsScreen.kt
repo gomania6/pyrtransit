@@ -38,14 +38,14 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Accessible
+import androidx.compose.material.icons.automirrored.filled.Accessible
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudSync
-import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.GpsFixed
@@ -494,8 +494,11 @@ private fun SettingsRootContent(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(8.dp))
+                        val approxMeters = kotlin.math.round(
+                            trip.maxAccessWalkMinutes * 60.0 * pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_REF_SPEED_MPS
+                        ).toInt()
                         Text(
-                            text = "${trip.maxOriginWalkMeters} ${s.metersShort}",
+                            text = "${trip.maxAccessWalkMinutes} ${s.minShort} (~$approxMeters ${s.metersShort})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
@@ -503,15 +506,22 @@ private fun SettingsRootContent(
                             softWrap = false
                         )
                     }
-                    Slider(
-                        value = trip.maxOriginWalkMeters.toFloat(),
-                        onValueChange = {
-                            val snapped = ((it / 100f).roundToInt() * 100).coerceIn(300, 1200)
-                            viewModel.setMaxOriginWalkMeters(snapped)
-                        },
-                        valueRange = 300f..1200f,
-                        steps = 8
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_5_MIN,
+                            pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_10_MIN,
+                            pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_15_MIN
+                        ).forEach { limitMin ->
+                            FilterChip(
+                                selected = trip.maxAccessWalkMinutes == limitMin,
+                                onClick = { viewModel.setMaxAccessWalkMinutes(limitMin) },
+                                label = { Text("$limitMin ${s.minShort}") }
+                            )
+                        }
+                    }
 
                     HorizontalDivider()
 
@@ -558,7 +568,7 @@ private fun SettingsRootContent(
                         checked = trip.lowFloorOnly,
                         onCheckedChange = viewModel::setLowFloorOnly,
                         leadingIcon = {
-                            Icon(Icons.Default.Accessible, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.AutoMirrored.Filled.Accessible, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         }
                     )
 
@@ -636,7 +646,7 @@ private fun SettingsRootContent(
         item(key = "favorite_transfers_card") {
             val activeCount = trip.customTransfers.count { it.isEnabled }
             SettingsCategoryCard(
-                icon = Icons.Default.CompareArrows,
+                icon = Icons.AutoMirrored.Filled.CompareArrows,
                 title = s.favoriteTransfersTitle,
                 subtitle = s.favoriteTransfersCategoryDesc(activeCount),
                 badgeText = activeCount.toString(),

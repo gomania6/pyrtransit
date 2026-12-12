@@ -150,6 +150,7 @@ import pl.poznan.pyrtransit.data.local.SavedPlace
 import pl.poznan.pyrtransit.domain.model.AddressResult
 import pl.poznan.pyrtransit.domain.model.NearbyStopBoard
 import pl.poznan.pyrtransit.domain.model.PlannedTime
+import pl.poznan.pyrtransit.domain.model.QuickDestinationLabelResolver
 import pl.poznan.pyrtransit.domain.model.RouteEndpoint
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.model.TimeQueryMode
@@ -1400,11 +1401,12 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             quickDestinations.forEach { dest ->
-                                val localizedTitle = when (dest.slot) {
-                                    QuickDestinationSlot.HOME -> s.quickHome
-                                    QuickDestinationSlot.CENTER -> s.quickCenter
-                                    QuickDestinationSlot.WORK -> s.quickWork
-                                }
+                                val localizedTitle = QuickDestinationLabelResolver.resolveQuickTileTitle(
+                                    destination = dest,
+                                    localizedHome = s.quickHome,
+                                    localizedWork = s.quickWork,
+                                    localizedCenter = s.quickCenter
+                                )
                                 QuickDestinationCard(
                                     destination = dest.copy(title = localizedTitle),
                                     modifier = Modifier
@@ -1479,7 +1481,7 @@ fun HomeScreen(
                                                     )
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
-                                                            text = place.title,
+                                                            text = QuickDestinationLabelResolver.resolveCustomPlaceTitle(place),
                                                             style = MaterialTheme.typography.bodyMedium,
                                                             fontWeight = FontWeight.SemiBold,
                                                             color = MaterialTheme.colorScheme.onSurface,

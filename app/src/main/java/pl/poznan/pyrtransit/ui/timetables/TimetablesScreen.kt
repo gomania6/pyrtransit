@@ -41,12 +41,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsBus
-import androidx.compose.material.icons.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Refresh
@@ -75,6 +75,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -96,6 +97,9 @@ import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import org.koin.androidx.compose.koinViewModel
@@ -104,6 +108,7 @@ import pl.poznan.pyrtransit.data.realtime.AlertTextSegment
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmServiceAlert
 import pl.poznan.pyrtransit.domain.model.TransportMode
+import pl.poznan.pyrtransit.domain.routing.ScheduleStopSearchItem
 import pl.poznan.pyrtransit.domain.routing.StaticDepartureEntry
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.domain.routing.StaticVariantKind
@@ -111,7 +116,6 @@ import pl.poznan.pyrtransit.domain.routing.TimetableDayType
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficAnalyzer
 import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
 import pl.poznan.pyrtransit.ui.components.GlassSurface
-import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LineBadge
@@ -121,6 +125,11 @@ import pl.poznan.pyrtransit.ui.components.TimetableStopsMapView
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
 import pl.poznan.pyrtransit.ui.components.adaptiveModalScrimColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.schedulesNoResults
+import pl.poznan.pyrtransit.ui.localization.schedulesSearchPlaceholder
+import pl.poznan.pyrtransit.ui.localization.schedulesSectionLines
+import pl.poznan.pyrtransit.ui.localization.schedulesSectionStops
+import pl.poznan.pyrtransit.ui.map.StopBoardBottomSheet
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
@@ -142,7 +151,26 @@ fun TimetablesScreen(
     val ztmAlerts by viewModel.ztmAlerts.collectAsStateWithLifecycle()
     val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
     val s = LocalStrings.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var showAlertsSheet by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> viewModel.setScreenActive(true)
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.setScreenActive(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            viewModel.setScreenActive(true)
+        }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setScreenActive(false)
+        }
+    }
 
     val selectedRouteTrafficWarning: pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning? = null
 
@@ -303,6 +331,7 @@ fun TimetablesScreen(
                         onSearchChange = viewModel::onSearchQueryChange,
                         onCategoryChange = viewModel::onCategoryChange,
                         onSelectRoute = viewModel::selectRoute,
+                        onSelectStopHub = viewModel::openVirtualStopBoard,
                         onOpenSync = onOpenSync,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -326,14 +355,30 @@ fun TimetablesScreen(
             onDismiss = { showAlertsSheet = false }
         )
     }
+
+    val virtualStopBoard = state.selectedVirtualStopBoard
+    if (virtualStopBoard != null) {
+        StopBoardBottomSheet(
+            board = virtualStopBoard,
+            selectedLineFilter = state.selectedVirtualStopLineFilter,
+            isRefreshing = state.isRefreshingVirtualStopBoard,
+            onDismiss = { viewModel.closeVirtualStopBoard() },
+            onRefreshSilent = { viewModel.refreshVirtualStopBoard(silent = true) },
+            onForceRefresh = { viewModel.forceRefreshVirtualStopBoard() },
+            onSelectLineFilter = { line -> viewModel.setVirtualStopBoardLineFilter(line) },
+            onLocateVehicle = null
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LinesBrowserView(
     state: TimetablesUiState,
     onSearchChange: (String) -> Unit,
     onCategoryChange: (LineCategoryFilter) -> Unit,
     onSelectRoute: (RouteEntity) -> Unit,
+    onSelectStopHub: (ScheduleStopSearchItem) -> Unit,
     onOpenSync: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -345,7 +390,7 @@ private fun LinesBrowserView(
             onValueChange = onSearchChange,
             placeholder = {
                 Text(
-                    text = s.searchLinePlaceholder,
+                    text = s.schedulesSearchPlaceholder,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -377,84 +422,89 @@ private fun LinesBrowserView(
             )
         }
 
-        // Вкладки «Трамваи» / «Автобусы» / «Поезда» (KW / Polregio)
-        val isGlass = isLiquidGlassTheme
-        val tabContainerColor = if (isGlass) {
-            LocalLiquidGlassPalette.current.glassSurfaceSubtle
-        } else {
-            MaterialTheme.colorScheme.surface
-        }
-        val selectedTab = when (state.categoryFilter) {
-            LineCategoryFilter.TRAMS -> 0
-            LineCategoryFilter.BUSES -> 1
-            LineCategoryFilter.RAIL -> 2
-        }
-        TabRow(
-            selectedTabIndex = selectedTab,
-            containerColor = tabContainerColor,
-            contentColor = MaterialTheme.colorScheme.onSurface
-        ) {
-            Tab(
-                selected = selectedTab == 0,
-                onClick = { onCategoryChange(LineCategoryFilter.TRAMS) },
-                selectedContentColor = MaterialTheme.colorScheme.primary,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                text = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(Icons.Default.Tram, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = s.filterTrams,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+        // Вкладки «Трамваи» / «Автобусы» / «Поезда» скрываются при активном поиске (ищем сразу по всем линиям и остановкам)
+        if (state.searchQuery.isBlank()) {
+            val isGlass = isLiquidGlassTheme
+            val tabContainerColor = if (isGlass) {
+                LocalLiquidGlassPalette.current.glassSurfaceSubtle
+            } else {
+                MaterialTheme.colorScheme.surface
+            }
+            val selectedTab = when (state.categoryFilter) {
+                LineCategoryFilter.TRAMS -> 0
+                LineCategoryFilter.BUSES -> 1
+                LineCategoryFilter.RAIL -> 2
+            }
+            TabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = tabContainerColor,
+                contentColor = MaterialTheme.colorScheme.onSurface
+            ) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { onCategoryChange(LineCategoryFilter.TRAMS) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Default.Tram, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = s.filterTrams,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                }
-            )
-            Tab(
-                selected = selectedTab == 1,
-                onClick = { onCategoryChange(LineCategoryFilter.BUSES) },
-                selectedContentColor = MaterialTheme.colorScheme.primary,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                text = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(Icons.Default.DirectionsBus, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = s.filterBuses,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { onCategoryChange(LineCategoryFilter.BUSES) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Default.DirectionsBus, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = s.filterBuses,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                }
-            )
-            Tab(
-                selected = selectedTab == 2,
-                onClick = { onCategoryChange(LineCategoryFilter.RAIL) },
-                selectedContentColor = MaterialTheme.colorScheme.primary,
-                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                text = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(Icons.Default.Train, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = s.filterRail,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { onCategoryChange(LineCategoryFilter.RAIL) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(Icons.Default.Train, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = s.filterRail,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                }
-            )
+                )
+            }
         }
+
+        val matchingRoutes = state.filteredRoutes
+        val matchingStops = state.filteredStops
 
         when {
             state.isLoadingRoutes -> {
@@ -498,7 +548,95 @@ private fun LinesBrowserView(
                 }
             }
 
-            state.filteredRoutes.isEmpty() -> {
+            state.searchQuery.isNotBlank() -> {
+                if (matchingRoutes.isEmpty() && matchingStops.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = s.schedulesNoResults,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        if (matchingRoutes.isNotEmpty()) {
+                            item(key = "search_section_lines_header") {
+                                Text(
+                                    text = "${s.schedulesSectionLines} (${matchingRoutes.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            item(key = "search_section_lines_grid") {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    matchingRoutes.take(24).forEach { route ->
+                                        val isNightBus = TransportMode.isNightLine(route.shortName)
+                                        Surface(
+                                            onClick = { onSelectRoute(route) },
+                                            modifier = Modifier.defaultMinSize(minWidth = 54.dp, minHeight = 36.dp),
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isNightBus) NightBusWhite else MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (isNightBus) {
+                                                    NightBusWhite
+                                                } else {
+                                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                                }
+                                            )
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            ) {
+                                                Text(
+                                                    text = route.shortName,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isNightBus) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (matchingStops.isNotEmpty()) {
+                            item(key = "search_section_stops_header") {
+                                Text(
+                                    text = "${s.schedulesSectionStops} (${matchingStops.size})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(top = if (matchingRoutes.isNotEmpty()) 4.dp else 0.dp)
+                                )
+                            }
+                            items(
+                                items = matchingStops,
+                                key = { "stop_hub_${it.primaryStopId}" }
+                            ) { stopHub ->
+                                ScheduleStopSearchCard(
+                                    stop = stopHub,
+                                    onClick = { onSelectStopHub(stopHub) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            matchingRoutes.isEmpty() -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
                         text = s.noLinesFound,
@@ -516,7 +654,7 @@ private fun LinesBrowserView(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(state.filteredRoutes, key = { it.routeId }) { route ->
+                    items(matchingRoutes, key = { it.routeId }) { route ->
                         val isNightBus = TransportMode.isNightLine(route.shortName)
                         Surface(
                             onClick = { onSelectRoute(route) },
@@ -552,6 +690,101 @@ private fun LinesBrowserView(
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ScheduleStopSearchCard(
+    stop: ScheduleStopSearchItem,
+    onClick: () -> Unit
+) {
+    val s = LocalStrings.current
+    val modeIcon = when {
+        stop.hasRail && !stop.hasTram && !stop.hasBus -> Icons.Default.Train
+        stop.hasTram -> Icons.Default.Tram
+        else -> Icons.Default.DirectionsBus
+    }
+    val zonesLabel = "${s.zonePrefix} ${stop.zones.joinToString("/").ifEmpty { "A" }}"
+    val platformsSuffix = if (stop.platformCount > 1) s.mergedPlatformsSuffix(stop.platformCount) else ""
+
+    GlassSurface(
+        onClick = onClick,
+        originalShape = RoundedCornerShape(14.dp),
+        glassShape = RoundedCornerShape(18.dp),
+        originalColor = MaterialTheme.colorScheme.surface,
+        originalBorder = BorderStroke(0.7.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = modeIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = stop.displayName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "$zonesLabel$platformsSuffix",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (stop.lines.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        stop.lines.take(8).forEach { line ->
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                            ) {
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (stop.lines.size > 8) {
+                            Text(
+                                text = "+${stop.lines.size - 8}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                    }
+                }
+            }
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
@@ -707,7 +940,7 @@ private fun RouteStopsView(
                 label = { Text(s.stopsListTab) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Default.FormatListBulleted,
+                        imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )

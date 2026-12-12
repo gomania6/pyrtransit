@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 9`, `versionName = "1.0.8.111226"`)
+- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 16`, `versionName = "1.0.15.121226"`)
 - **Changelog:** история изменений по версиям и датам ведётся в [changelog.md](changelog.md) — при каждом значимом изменении или обновлении версии ИИ обязан добавлять туда запись и обновлять `versionCode`/`versionName`.
 - **SDK:** `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`
 - **Сборка и среда (ВАЖНО):**
@@ -80,12 +80,12 @@
 - **`RouteResultsScreen` / `RouteResultsViewModel`:** 8 маршрутов, реверс маршрута (`⇅`) в шапке без возврата на главный экран, свайпы «ранее/позже», бейджи `Отъезжает` / `<1 мин`, `⚠ Пробки`, живые задержки.
 - **`RouteDetailsScreen` / `RouteDetailsViewModel`:** контрастная палитра сегментов (в т.ч. фиолетовый 4-й сегмент), `ShapeSlicer` (сплошной активный участок поверх полупрозрачных хвостов `alpha = 0.35`), оффлайн-карта `OfflineMapStyleHelper` (лимит 30/60 FPS), строго 1 маркер транспорта на сегмент, кнопка сопровождения в TopAppBar.
 - **`TimetablesScreen` / `TimetablesViewModel`:** вкладки «Трамваи | Автобусы | Поезда», «Список | Карта», *kursy wariantowe* (индексы `ᵃ`, `ᵇ` и легенда), до 4 недавних линий, шторка объявлений ZTM (*Komunikaty*) с кликабельными ссылками и линиями.
-- **`LiveMapScreen` / `LiveMapViewModel` / `StopBoardBottomSheet`:** живая оффлайн-карта транспорта из GTFS-RT с фильтрами и поиском линии, слоем объединённых остановок (1 кружок на одно название в радиусе 650 м) и лаконичным виртуальным табло по нажатию (все платформы остановки вместе, фильтр по линиям сверху, значок зоны в кружке — серый `A` / зелёный `B–D`, живые задержки GTFS-RT и переход к транспорту на карте).
+- **`LiveMapScreen` / `LiveMapViewModel` / `StopBoardBottomSheet`:** живая оффлайн-карта транспорта из GTFS-RT с фильтрами, умным поиском линии (точное совпадение в приоритете, префиксный fallback и ряд кликабельных чипов-подсказок), слоем объединённых остановок (1 кружок на одно название в радиусе 650 м) и живым виртуальным табло с 15-секундным автообновлением, 30-секундным отсечением ушедших рейсов, кнопкой обновления, фильтром по линиям, значком зоны и отображением задержек / опережения (`-X min (przed czasem)`).
 - **`SettingsScreen` / `SettingsViewModel`:** двухуровневая структура (`AnimatedContent` + `BackHandler`): на верхнем уровне настройки поездок/тарифов/фильтров, ниже подэкраны уведомлений и смарт-часов, карты и геолокации, базы расписаний и данных, языка и оформления, информации о приложении.
 
 ---
 
-## 3. Текущий статус (проверено 2026-12-01)
-- **Юнит-тесты:** **94/94 passed** (`.\gradlew.bat testDebugUnitTest --rerun-tasks`, 14 тестовых классов: `ServiceCalendarResolverAndCsvTest`, `DepartureStatusAndParetoTest`, `AppImprovementsTest`, `ComprehensiveUpdateTest`, `PedestrianAndTransferOptimizationTest`, `RaptorBinaryStoreTest`, `RaptorComprehensiveUpgradeTest`, `RaptorDataCacheBundleTest`, `RaptorEngineTest`, `RecentPlaceRankerTest`, `ShapeSlicerTest`, `ZtmTicketCalculatorTest`, `TrafficAnalyzerTest`, `RouteResultsDateAndWalkConfigTest`; 0 failures, 0 errors, 0 skipped).
+## 3. Текущий статус (проверено 2026-12-12)
+- **Юнит-тесты:** **221/221 passed** (`.\gradlew.bat :app:testDebugUnitTest --rerun`, 33 тестовых класса; 0 failures, 0 errors, 0 skipped).
 - **Python-сборщики:** `python -m py_compile scripts/build_gtfs_db.py scripts/build_osm_offline_data.py` + `python scripts/build_osm_offline_data.py --self-test` (`SELF-TEST PASSED`).
 - **Релизная сборка:** подписанный `app/build/outputs/apk/release/app-release.apk` (~24.86 МБ, `BUILD SUCCESSFUL`, `lintVitalRelease` + R8).

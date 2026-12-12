@@ -1,4 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">PyrTransit</string>
+    <string name="quick_tile_home">Home</string>
+    <string name="quick_tile_work">Work</string>
+    <string name="quick_tile_center">Center</string>
+    <string name="schedules_search_placeholder">Search line or stop (e.g. 12, Śródka)…</string>
+    <string name="schedules_section_lines">Lines</string>
+    <string name="schedules_section_stops">Stops</string>
+    <string name="schedules_no_results">No matching lines or stops found</string>
 </resources>

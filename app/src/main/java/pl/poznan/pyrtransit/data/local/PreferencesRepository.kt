@@ -47,7 +47,9 @@ data class SavedPlace(
     val subtitle: String = "",
     val latitude: Double = 0.0,
     val longitude: Double = 0.0,
-    val stopId: String? = null
+    val stopId: String? = null,
+    /** Необязательное пользовательское имя плитки (если пользователь вручную переименовал стандартный слот). */
+    val customLabel: String? = null
 ) {
     val isAddress: Boolean
         get() = stopId.isNullOrBlank() && (latitude != 0.0 || longitude != 0.0)
@@ -56,10 +58,11 @@ data class SavedPlace(
 @Immutable
 data class QuickDestination(
     val slot: QuickDestinationSlot,
-    val title: String,
+    val title: String = "",
     val stopId: String?,
     val stopName: String?,
-    val savedPlace: SavedPlace? = null
+    val savedPlace: SavedPlace? = null,
+    val customLabel: String? = savedPlace?.customLabel
 ) {
     val displaySubtitle: String?
         get() = savedPlace?.title?.takeIf { it.isNotBlank() } ?: stopName
@@ -192,6 +195,7 @@ class PreferencesRepository(private val context: Context) {
         val IS_ULGOWY_TICKET = booleanPreferencesKey("is_ulgowy_ticket")
         val WALKING_PACE = stringPreferencesKey("walking_pace")
         val MAX_ORIGIN_WALK_METERS = intPreferencesKey("max_origin_walk_meters")
+        val MAX_ACCESS_WALK_MINUTES = intPreferencesKey("max_access_walk_minutes")
         val CONSIDER_RUSH_HOUR_TRAFFIC = booleanPreferencesKey("consider_rush_hour_traffic")
         val REALTIME_POLL_INTERVAL_SEC = intPreferencesKey("realtime_poll_interval_sec")
         val AUTO_UPDATE_SCHEDULE = booleanPreferencesKey("auto_update_schedule")
@@ -264,24 +268,27 @@ class PreferencesRepository(private val context: Context) {
         listOf(
             QuickDestination(
                 slot = QuickDestinationSlot.HOME,
-                title = "Домой",
+                title = "",
                 stopId = homePlace?.stopId,
                 stopName = homePlace?.title,
-                savedPlace = homePlace
+                savedPlace = homePlace,
+                customLabel = homePlace?.customLabel
             ),
             QuickDestination(
                 slot = QuickDestinationSlot.CENTER,
-                title = "В центр",
+                title = "",
                 stopId = centerPlace?.stopId,
                 stopName = centerPlace?.title ?: "Rondo Kaponiera",
-                savedPlace = centerPlace
+                savedPlace = centerPlace,
+                customLabel = centerPlace?.customLabel
             ),
             QuickDestination(
                 slot = QuickDestinationSlot.WORK,
-                title = "На работу",
+                title = "",
                 stopId = workPlace?.stopId,
                 stopName = workPlace?.title,
-                savedPlace = workPlace
+                savedPlace = workPlace,
+                customLabel = workPlace?.customLabel
             )
         )
     }
@@ -531,7 +538,9 @@ class PreferencesRepository(private val context: Context) {
                 allowRiskyTransfers = prefs[Keys.ALLOW_RISKY_TRANSFERS] ?: false,
                 isUlgowyTicket = prefs[Keys.IS_ULGOWY_TICKET] ?: false,
                 walkingPace = WalkingPace.fromKey(prefs[Keys.WALKING_PACE]),
-                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()).coerceIn(300, 1200),
+                maxOriginWalkMeters = (prefs[Keys.MAX_ORIGIN_WALK_METERS] ?: RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()).coerceIn(300, 1250),
+                maxAccessWalkMinutes = (prefs[Keys.MAX_ACCESS_WALK_MINUTES] ?: RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES)
+                    .coerceIn(RoutingConfig.MIN_ACCESS_WALK_MINUTES, RoutingConfig.MAX_ACCESS_WALK_MINUTES),
                 considerRushHourTraffic = prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] ?: true,
                 customTransfers = prefs[Keys.CUSTOM_TRANSFERS_JSON]
                     ?.let { runCatching { json.decodeFromString<List<CustomTransfer>>(it) }.getOrNull() }
@@ -695,7 +704,19 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setMaxOriginWalkMeters(meters: Int) {
-        context.dataStore.edit { it[Keys.MAX_ORIGIN_WALK_METERS] = meters.coerceIn(300, 1200) }
+        context.dataStore.edit { it[Keys.MAX_ORIGIN_WALK_METERS] = meters.coerceIn(300, 1250) }
+    }
+
+    suspend fun setMaxAccessWalkMinutes(minutes: Int) {
+        val snapped = when {
+            minutes <= 7 -> RoutingConfig.ACCESS_WALK_LIMIT_5_MIN
+            minutes <= 12 -> RoutingConfig.ACCESS_WALK_LIMIT_10_MIN
+            else -> RoutingConfig.ACCESS_WALK_LIMIT_15_MIN
+        }
+        context.dataStore.edit {
+            it[Keys.MAX_ACCESS_WALK_MINUTES] = snapped
+            it[Keys.MAX_ORIGIN_WALK_METERS] = RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()
+        }
     }
 
     suspend fun setConsiderRushHourTraffic(enabled: Boolean) {
@@ -764,6 +785,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.ALLOW_RISKY_TRANSFERS] = false
             prefs[Keys.WALKING_PACE] = WalkingPace.NORMAL.key
             prefs[Keys.MAX_ORIGIN_WALK_METERS] = RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()
+            prefs[Keys.MAX_ACCESS_WALK_MINUTES] = RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES
             prefs[Keys.CONSIDER_RUSH_HOUR_TRAFFIC] = true
         }
     }

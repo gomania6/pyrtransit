@@ -12,6 +12,33 @@ object TextSearchUtils {
 
     private val DIACRITIC_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
     private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
+
+    /**
+     * Чистая функция нормализации польских диакритических знаков для индексации и сравнения поисковых запросов:
+     * - приведение к нижнему регистру (`Locale.ROOT`), тримминг и схлопывание лишних пробелов;
+     * - замена польских букв на базовые ASCII-аналоги:
+     *   `ą -> a`, `ć -> c`, `ę -> e`, `ł -> l`, `ń -> n`, `ó -> o`, `ś -> s`, `ź -> z`, `ż -> z`.
+     * Оригинальные названия остановок при отображении в UI не изменяются.
+     */
+    fun normalizePolishQuery(text: String): String {
+        if (text.isBlank()) return ""
+        val sb = StringBuilder(text.length)
+        for (ch in text.trim().lowercase(Locale.ROOT)) {
+            when (ch) {
+                'ą' -> sb.append('a')
+                'ć' -> sb.append('c')
+                'ę' -> sb.append('e')
+                'ł' -> sb.append('l')
+                'ń' -> sb.append('n')
+                'ó' -> sb.append('o')
+                'ś' -> sb.append('s')
+                'ź', 'ż' -> sb.append('z')
+                else -> sb.append(ch)
+            }
+        }
+        return MULTI_SPACE_REGEX.replace(sb.toString(), " ").trim()
+    }
 
     private val POLISH_TOKEN_SYNONYMS: Map<String, List<String>> = mapOf(
         "sw" to listOf("sw", "swiety", "swieta", "swietego", "swietej"),

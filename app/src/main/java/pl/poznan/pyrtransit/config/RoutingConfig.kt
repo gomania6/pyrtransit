@@ -38,9 +38,30 @@ object RoutingConfig {
      */
     const val MAX_FINAL_WALK_METERS: Double = 1200.0
 
+    /**
+     * Дискретные пользовательские лимиты пешего подхода/отхода (в минутах): **5 / 10 / 15 мин** (по умолчанию `10 мин`).
+     * Ограничивают расчётное время пешего перехода (`walkDurationSeconds`) для начального (`origin → 1-я остановка`)
+     * и финального (`последняя остановка → destination`) участков.
+     */
+    const val ACCESS_WALK_LIMIT_5_MIN: Int = 5
+    const val ACCESS_WALK_LIMIT_10_MIN: Int = 10
+    const val ACCESS_WALK_LIMIT_15_MIN: Int = 15
+    const val DEFAULT_ACCESS_WALK_MINUTES: Int = ACCESS_WALK_LIMIT_10_MIN
+    const val MIN_ACCESS_WALK_MINUTES: Int = ACCESS_WALK_LIMIT_5_MIN
+    const val MAX_ACCESS_WALK_MINUTES: Int = ACCESS_WALK_LIMIT_15_MIN
+    /** Опорная скорость (~5 км/ч = 1.3889 м/с) для перевода 5/10/15 мин в предфильтр радиуса (~417 / 833 / 1250 м). */
+    const val ACCESS_WALK_REF_SPEED_MPS: Double = 5_000.0 / 3_600.0
+    /** Максимальное число ближайших остановок для предварительного расчёта пеших рёбер (защита бюджета < 30 мс). */
+    const val MAX_ACCESS_PREFILTER_STOPS: Int = 72
+    /** Строгий верхний предел пеших пересадок между разными остановками внутри маршрута (<= 400 м). */
+    const val MAX_INTERNAL_TRANSFER_WALK_METERS: Int = 400
+    /** Максимальное допустимое отставание прямого рейса («Bezpośrednio») от лучшего пересадочного в постобработке (20 мин). */
+    const val DIRECT_ALTERNATIVE_MAX_EXTRA_ARRIVAL_SEC: Int = 20 * 60
+
     /** Адаптивный радиус пешего поиска днём (`05:00–22:00`) и ночью (`22:00–05:00`), в метрах. */
-    const val DAY_MAX_WALK_METERS: Double = 1200.0
+    const val DAY_MAX_WALK_METERS: Double = 1250.0
     const val NIGHT_MAX_WALK_METERS: Double = 2300.0
+    const val NIGHT_MAX_ACCESS_WALK_SECONDS: Int = 30 * 60
     const val NIGHT_WALK_ONLY_MAX_METERS: Double = 2300.0
 
     /** Пороги анти-спама длинными подходами днём при наличии >= 2 быстрых вариантов в радиусе 500 м (внутри 25-минутного окна прибытия). */
@@ -265,21 +286,15 @@ object RoutingConfig {
 
     /**
      * Максимальная дистанция пешей пересадки в вечернее/ночное время (21:00–06:00), в метрах.
-     *
-     * - **Увеличение:** помогает найти стыковку с ночным автобусом на соседней улице.
-     * - **Уменьшение:** может оставить пользователя без ночного маршрута.
-     * - **Рекомендуемый диапазон:** `350 .. 600` м (оптимально `450` м).
+     * Внутренние пересадки строго ограничены <= 400 м.
      */
-    const val EVENING_MAX_TRANSFER_WALK_METERS: Int = 450
+    const val EVENING_MAX_TRANSFER_WALK_METERS: Int = MAX_INTERNAL_TRANSFER_WALK_METERS
 
     /**
      * Максимальная дистанция пешей пересадки с/на железнодорожную станцию (KW / Polregio), в метрах.
-     *
-     * - **Увеличение:** связывает вокзалы с более удалёнными трамвайными/автобусными остановками.
-     * - **Уменьшение:** может разорвать стыковку на Poznań Główny / Górczyn PKM.
-     * - **Рекомендуемый диапазон:** `350 .. 550` м (оптимально `450` м).
+     * Внутренние пересадки строго ограничены <= 400 м.
      */
-    const val RAIL_TRANSFER_WALK_METERS: Int = 450
+    const val RAIL_TRANSFER_WALK_METERS: Int = MAX_INTERNAL_TRANSFER_WALK_METERS
 
     /**
      * Коэффициент масштабирования минимального времени пересадки на крупных узлах Познани

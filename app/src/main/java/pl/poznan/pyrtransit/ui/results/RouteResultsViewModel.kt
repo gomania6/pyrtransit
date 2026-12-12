@@ -45,6 +45,7 @@ import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import pl.poznan.pyrtransit.domain.routing.RaptorData
 import pl.poznan.pyrtransit.domain.routing.RaptorEngine
 import pl.poznan.pyrtransit.domain.routing.RaptorSchedule
+import pl.poznan.pyrtransit.domain.routing.RouteCacheKey
 import pl.poznan.pyrtransit.domain.routing.RealTimeTransferValidator
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.routing.ViaRouteComposer
@@ -153,6 +154,9 @@ class RouteResultsViewModel(
     private var loadedDayOffset: Int = 0
     private var maxDayOffset: Int = 2
     private var activeDayGraph: RaptorSchedule? = null
+    private var lastSearchTargetDate: LocalDate? = null
+    private var lastSearchQueryTimeSec: Int = 0
+    private var lastSearchContainsRealtime: Boolean = false
     private var hasReceivedInitialSettings: Boolean = false
     private var searchJob: kotlinx.coroutines.Job? = null
     private var earlierJob: kotlinx.coroutines.Job? = null
@@ -333,8 +337,61 @@ class RouteResultsViewModel(
             val settings = preferencesRepository.getAppSettings().tripSettings
             currentTripSettings = settings
 
+            val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+            val planned = request.plannedTime
+            val targetDate = planned.resolveDate(today)
+            val initialDayOffset = ChronoUnit.DAYS.between(today, targetDate).toInt().coerceAtLeast(0)
+            val queryTimeSec = planned.timeSec ?: if (initialDayOffset == 0) {
+                (nowSec - pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.STATIC_DEPARTURE_GRACE_SEC)
+                    .coerceAtLeast(0)
+            } else {
+                8 * 3600
+            }
+            val currentRtTs = realtimeRepository.lastUpdatedTimestamp.value
+            val isLiveQuery = initialDayOffset == 0 && (planned.isNow || currentRtTs > 0L)
+
             if (!forceRefresh) {
-                val cached = transitGraphRepository.cachedRouteResults
+                val activeGraphForCache = if (initialDayOffset == 0 && planned.timeSec == null) {
+                    transitGraphRepository.graph.value
+                } else {
+                    activeDayGraph?.takeIf {
+                        it.serviceDateYyyymmdd == pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver.toYyyymmdd(targetDate)
+                    }
+                }
+                val cacheOriginLat = request.from?.latitude ?: cachedOriginLat
+                val cacheOriginLon = request.from?.longitude ?: cachedOriginLon
+                val structuredCached = activeGraphForCache?.let { g ->
+                    val key = RouteCacheKey.from(
+                        request = request,
+                        originLat = cacheOriginLat,
+                        originLon = cacheOriginLon,
+                        targetDate = targetDate,
+                        queryTimeSec = queryTimeSec,
+                        tripSettings = settings,
+                        gtfsGraphVersionHash = g.graphVersionHash
+                    )
+                    transitGraphRepository.routeCache.get(
+                        key = key,
+                        nowEpochMs = System.currentTimeMillis(),
+                        currentRealtimeTimestampMs = currentRtTs,
+                        isLiveQuery = isLiveQuery
+                    )
+                }
+                val legacyCached = transitGraphRepository.cachedRouteResults?.takeIf { c ->
+                    val graphMatches = activeGraphForCache == null ||
+                        c.gtfsGraphVersionHash == 0L ||
+                        c.gtfsGraphVersionHash == activeGraphForCache.graphVersionHash
+                    val rtFresh = if (isLiveQuery || c.containsRealtimeData) {
+                        c.realtimeFeedTimestampMs == currentRtTs &&
+                            (System.currentTimeMillis() - c.cachedAtEpochMs) <=
+                            pl.poznan.pyrtransit.domain.routing.RaptorRouteCache.DEFAULT_REALTIME_TTL_MS
+                    } else {
+                        (System.currentTimeMillis() - c.cachedAtEpochMs) <=
+                            pl.poznan.pyrtransit.domain.routing.RaptorRouteCache.DEFAULT_STATIC_TTL_MS
+                    }
+                    graphMatches && rtFresh && c.request == request && c.tripSettings == settings
+                }
+                val cached = structuredCached ?: legacyCached
                 val cachedValid = if (cached != null && request.plannedTime.isNow) {
                     GeneralizedCostRanker.filterDepartedInNowMode(
                         journeys = cached.journeys,
@@ -345,13 +402,15 @@ class RouteResultsViewModel(
                 } else {
                     cached?.journeys.orEmpty()
                 }
-                if (cached != null && cached.request == request && cached.tripSettings == settings && cachedValid.isNotEmpty()) {
+                if (cached != null && cachedValid.isNotEmpty()) {
                     cachedOriginLat = cached.originLat
                     cachedOriginLon = cached.originLon
                     if (request.from == null) hasResolvedGpsOrigin = true
                     loadedDayOffset = cached.loadedDayOffset
                     maxDayOffset = cached.maxDayOffset
-                    val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+                    lastSearchTargetDate = targetDate
+                    lastSearchQueryTimeSec = queryTimeSec
+                    lastSearchContainsRealtime = cached.containsRealtimeData
                     activeDayGraph = if (loadedDayOffset == 0) {
                         transitGraphRepository.ensureLoadedForToday()
                     } else {
@@ -410,16 +469,9 @@ class RouteResultsViewModel(
                 )
             }
 
-            val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
-            val planned = request.plannedTime
-            val targetDate = planned.resolveDate(today)
-            val initialDayOffset = ChronoUnit.DAYS.between(today, targetDate).toInt().coerceAtLeast(0)
-            val queryTimeSec = planned.timeSec ?: if (initialDayOffset == 0) {
-                (nowSec - pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.STATIC_DEPARTURE_GRACE_SEC)
-                    .coerceAtLeast(0)
-            } else {
-                8 * 3600
-            }
+            lastSearchTargetDate = targetDate
+            lastSearchQueryTimeSec = queryTimeSec
+            lastSearchContainsRealtime = isLiveQuery
 
             val graph = if (initialDayOffset == 0 && planned.timeSec == null) {
                 transitGraphRepository.ensureLoadedForToday()
@@ -627,8 +679,109 @@ class RouteResultsViewModel(
                 activeDayGraph = tomorrowGraphForMidnight
             }
 
-            // Если на выбранный день рейсов уже нет (например, поздно ночью) — сразу подгружаем рейсы на следующий день с 00:00
-            // (но НЕ для сверхкоротких расстояний <= 700 м без промежуточной точки, где быстрее дойти пешком)
+            // Перед переходом на следующий день (00:00) обязательно исчерпываем варианты на ВЫБРАННЫЙ день:
+            // 1) если пользовательский пеший лимит строже 15 мин — пробуем 15 мин на сегодня в queryTimeSec;
+            // 2) если адрес пригородный и ближайшая остановка в узком радиусе не имеет рейсов (или выходной),
+            //    пробуем расширенный пеший радиус на сегодня в queryTimeSec (тот же, что 00:00 всё равно дал бы завтра);
+            // 3) если до вечера ещё далеко — сканируем более поздние окна сегодняшнего дня;
+            // 4) и только если на весь выбранный день рейсов действительно нет — переходим на завтра с 00:00.
+            if (results.isEmpty() && planned.mode == TimeQueryMode.DEPART_AT && (viaEndpoint != null || directDistMeters > WALK_ONLY_THRESHOLD_METERS)) {
+                val hasTighterWalkLimit = settings.maxAccessWalkMinutes < RoutingConfig.MAX_ACCESS_WALK_MINUTES ||
+                    settings.maxOriginWalkMeters < RoutingConfig.DAY_MAX_WALK_METERS.toInt()
+                if (hasTighterWalkLimit) {
+                    val relaxed15Settings = settings.copy(
+                        maxAccessWalkMinutes = RoutingConfig.MAX_ACCESS_WALK_MINUTES,
+                        maxOriginWalkMeters = RoutingConfig.DAY_MAX_WALK_METERS.toInt()
+                    )
+                    results = withContext(Dispatchers.Default) {
+                        val rawRelaxed = if (viaEndpoint != null) {
+                            ViaRouteComposer.searchUpcomingVia(
+                                raptorEngine = raptorEngine,
+                                data = graph,
+                                originStopId = originStopId,
+                                originLat = cachedOriginLat,
+                                originLon = cachedOriginLon,
+                                originName = originName,
+                                via = viaEndpoint,
+                                targetStopId = targetStopId,
+                                targetLat = targetLat,
+                                targetLon = targetLon,
+                                targetName = targetDisplayName,
+                                departureTimeSec = queryTimeSec,
+                                viaPauseSec = request.viaPauseSec,
+                                tripDelays = activeDelays,
+                                tripSettings = relaxed15Settings,
+                                limit = INITIAL_RESULTS_LIMIT,
+                                pedestrianRouter = pedestrianRouter
+                            )
+                        } else {
+                            raptorEngine.searchUpcomingJourneys(
+                                data = graph,
+                                originStopId = originStopId,
+                                originLat = cachedOriginLat,
+                                originLon = cachedOriginLon,
+                                targetStopId = targetStopId,
+                                departureTimeSec = queryTimeSec,
+                                tripDelays = activeDelays,
+                                tripSettings = relaxed15Settings,
+                                limit = INITIAL_RESULTS_LIMIT,
+                                originName = originName,
+                                targetLat = targetLat,
+                                targetLon = targetLon,
+                                targetName = targetDisplayName
+                            )
+                        }
+                        rawRelaxed.map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
+                    }
+                }
+
+                if (results.isEmpty() && viaEndpoint == null && !RoutingConfig.isNightWalkWindowSec(queryTimeSec)) {
+                    results = withContext(Dispatchers.Default) {
+                        raptorEngine.searchUpcomingJourneys(
+                            data = graph,
+                            originStopId = originStopId,
+                            originLat = cachedOriginLat,
+                            originLon = cachedOriginLon,
+                            targetStopId = targetStopId,
+                            departureTimeSec = queryTimeSec,
+                            tripDelays = activeDelays,
+                            tripSettings = settings,
+                            limit = INITIAL_RESULTS_LIMIT,
+                            originName = originName,
+                            targetLat = targetLat,
+                            targetLon = targetLon,
+                            targetName = targetDisplayName,
+                            allowExtendedAccessWalkFallback = true
+                        ).map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
+                    }
+                }
+
+                if (results.isEmpty() && queryTimeSec < 21 * 3600) {
+                    val laterTodayStartSec = (queryTimeSec + 3 * 3600).coerceAtMost(22 * 3600)
+                    results = withContext(Dispatchers.Default) {
+                        searchUpcomingAcrossDay(
+                            data = graph,
+                            originStopId = originStopId,
+                            originLat = cachedOriginLat,
+                            originLon = cachedOriginLon,
+                            targetStopId = targetStopId,
+                            initialDepartureTimeSec = laterTodayStartSec,
+                            tripDelays = activeDelays,
+                            tripSettings = settings,
+                            limit = INITIAL_RESULTS_LIMIT,
+                            excludeIds = emptySet(),
+                            originName = originName,
+                            targetLat = targetLat,
+                            targetLon = targetLon,
+                            targetName = targetDisplayName,
+                            via = viaEndpoint,
+                            viaPauseSec = request.viaPauseSec,
+                            allowExtendedAccessWalkFallback = true
+                        ).map { shiftJourneyByDays(it, initialDayOffset, targetDate) }
+                    }
+                }
+            }
+
             if (results.isEmpty() && planned.mode == TimeQueryMode.DEPART_AT && (viaEndpoint != null || directDistMeters > WALK_ONLY_THRESHOLD_METERS)) {
                 val nextOffset = initialDayOffset + 1
                 val nextDate = today.plusDays(nextOffset.toLong())
@@ -1030,6 +1183,32 @@ class RouteResultsViewModel(
                 ).map { shiftJourneyByDays(it, effectiveDayOffset, currentDayDate) }
             }
 
+            // Если на текущий день в узком пешем радиусе рейсов не нашлось — пробуем расширенный пеший радиус
+            // на том же дне до перехода на следующие сутки (для пригородных адресов).
+            if (later.isEmpty() && viaEndpoint == null && !RoutingConfig.isNightWalkWindowSec(localStartSec)) {
+                later = withContext(Dispatchers.Default) {
+                    searchUpcomingAcrossDay(
+                        data = activeGraphForOffset,
+                        originStopId = originStopId,
+                        originLat = cachedOriginLat,
+                        originLon = cachedOriginLon,
+                        targetStopId = targetStopId,
+                        initialDepartureTimeSec = localStartSec,
+                        tripDelays = delaysForDay,
+                        tripSettings = currentTripSettings,
+                        limit = LATER_RESULTS_LIMIT,
+                        excludeIds = existingLocalIds,
+                        originName = originName,
+                        targetLat = targetLat,
+                        targetLon = targetLon,
+                        targetName = targetDisplayName,
+                        via = viaEndpoint,
+                        viaPauseSec = request.viaPauseSec,
+                        allowExtendedAccessWalkFallback = true
+                    ).map { shiftJourneyByDays(it, effectiveDayOffset, currentDayDate) }
+                }
+            }
+
             // Если рейсы на текущий день действительно закончились — переходим к следующему дню,
             // начиная после последнего уже показанного рейса (не дублируя ночные 24:00+ и не перескакивая через сутки).
             var nextDayGraphUnavailable = false
@@ -1260,7 +1439,8 @@ class RouteResultsViewModel(
         targetLon: Double?,
         targetName: String?,
         via: RouteEndpoint? = null,
-        viaPauseSec: Int = RouteSearchRequest.DEFAULT_VIA_PAUSE_SEC
+        viaPauseSec: Int = RouteSearchRequest.DEFAULT_VIA_PAUSE_SEC,
+        allowExtendedAccessWalkFallback: Boolean = false
     ): List<TransitJourney> {
         var cursorSec = initialDepartureTimeSec.coerceAtLeast(0)
         while (true) {
@@ -1300,7 +1480,8 @@ class RouteResultsViewModel(
                     originName = originName,
                     targetLat = targetLat,
                     targetLon = targetLon,
-                    targetName = targetName
+                    targetName = targetName,
+                    allowExtendedAccessWalkFallback = allowExtendedAccessWalkFallback
                 )
             }
             if (found.isNotEmpty() || cursorSec >= 22 * 3600) {
@@ -1367,7 +1548,11 @@ class RouteResultsViewModel(
         noMoreEarlier: Boolean,
         noMoreLater: Boolean
     ) {
-        transitGraphRepository.cachedRouteResults = CachedRouteResults(
+        val nowMs = System.currentTimeMillis()
+        val graphHash = activeDayGraph?.graphVersionHash ?: transitGraphRepository.graph.value?.graphVersionHash ?: 0L
+        val rtTs = realtimeRepository.lastUpdatedTimestamp.value
+        val hasRt = lastSearchContainsRealtime || (loadedDayOffset == 0 && (request.plannedTime.isNow || rtTs > 0L))
+        val entry = CachedRouteResults(
             request = request,
             tripSettings = settings,
             journeys = journeys,
@@ -1378,8 +1563,33 @@ class RouteResultsViewModel(
             noMoreEarlier = noMoreEarlier,
             noMoreLater = noMoreLater,
             originLat = cachedOriginLat,
-            originLon = cachedOriginLon
+            originLon = cachedOriginLon,
+            gtfsGraphVersionHash = graphHash,
+            cachedAtEpochMs = nowMs,
+            realtimeFeedTimestampMs = rtTs,
+            containsRealtimeData = hasRt
         )
+        transitGraphRepository.cachedRouteResults = entry
+        if (graphHash != 0L) {
+            val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+            val targetDate = lastSearchTargetDate ?: request.plannedTime.resolveDate(today)
+            val cacheKey = RouteCacheKey.from(
+                request = request,
+                originLat = cachedOriginLat,
+                originLon = cachedOriginLon,
+                targetDate = targetDate,
+                queryTimeSec = lastSearchQueryTimeSec,
+                tripSettings = settings,
+                gtfsGraphVersionHash = graphHash
+            )
+            transitGraphRepository.routeCache.put(
+                key = cacheKey,
+                results = entry,
+                nowEpochMs = nowMs,
+                realtimeFeedTimestampMs = rtTs,
+                containsRealtimeData = hasRt
+            )
+        }
     }
 
     private fun resolveCoords(

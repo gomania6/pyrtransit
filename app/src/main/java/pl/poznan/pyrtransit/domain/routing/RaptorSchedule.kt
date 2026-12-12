@@ -12,6 +12,20 @@ interface RaptorSchedule {
     val patternCount: Int
     val tripCount: Int
 
+    /**
+     * Стабильный хэш/версия офлайн-графа GTFS для инвалидации кэша маршрутов
+     * при обновлении бинарных данных расписаний или смене расчётной даты.
+     */
+    val graphVersionHash: Long
+        get() {
+            var h = 1125899906842597L
+            h = 31L * h + serviceDateYyyymmdd
+            h = 31L * h + stopCount
+            h = 31L * h + patternCount
+            h = 31L * h + tripCount
+            return h
+        }
+
     val stopIds: Array<String>
     val stopNames: Array<String>
     val stopLats: DoubleArray

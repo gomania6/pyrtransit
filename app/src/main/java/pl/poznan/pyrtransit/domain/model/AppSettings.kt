@@ -146,6 +146,8 @@ data class TripSettings(
     val isUlgowyTicket: Boolean = false,
     val walkingPace: WalkingPace = WalkingPace.NORMAL,
     val maxOriginWalkMeters: Int = RoutingConfig.MAX_INITIAL_WALK_METERS.toInt(),
+    /** Пользовательский лимит пешего подхода к первой остановке и отхода от последней (5 / 10 / 15 мин, по умолчанию 10 мин). */
+    val maxAccessWalkMinutes: Int = RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES,
     val considerRushHourTraffic: Boolean = true,
     val customTransfers: List<CustomTransfer> = emptyList()
 ) {
@@ -154,6 +156,60 @@ data class TripSettings(
 
     val minTransferSeconds: Int
         get() = minTransferMinutes.coerceIn(0, 30) * 60
+
+    /**
+     * Эффективный лимит времени пешего подхода/отхода (`walkDurationSeconds`) с обратной совместимостью:
+     * - пресеты `5 / 10 / 15 мин` откалиброваны по базовой скорости ~5 км/ч (`417 / 833 / 1250 м` по уличной сети),
+     *   пересчитанной в секунды модели [RoutingConfig.WALK_SPEED_MPS] (1.15 м/с включает запас на светофоры и переходы),
+     *   при сохранении влияния индивидуального темпа ходьбы [walkingPace];
+     * - если legacy-клиент изменил только [maxOriginWalkMeters] (при дефолтном 10 мин), пересчитывается по темпу ходьбы.
+     */
+    fun effectiveAccessWalkDurationLimitSec(isNightWindow: Boolean = false): Int {
+        val clampedMin = maxAccessWalkMinutes.coerceIn(
+            RoutingConfig.MIN_ACCESS_WALK_MINUTES,
+            RoutingConfig.MAX_ACCESS_WALK_MINUTES
+        )
+        val isExplicitMinuteLimit = clampedMin != RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES
+        val isLegacyMetersOverride = !isExplicitMinuteLimit &&
+            maxOriginWalkMeters != RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()
+        val daySec = if (isLegacyMetersOverride) {
+            kotlin.math.ceil(maxOriginWalkMeters.coerceIn(300, 1250) / walkingPace.speedMps).toInt()
+        } else {
+            val paceCalibration = RoutingConfig.ACCESS_WALK_REF_SPEED_MPS / RoutingConfig.WALK_SPEED_MPS
+            kotlin.math.ceil(clampedMin * 60.0 * paceCalibration).toInt()
+        }
+        return if (isNightWindow) {
+            maxOf(daySec, RoutingConfig.NIGHT_MAX_ACCESS_WALK_SECONDS)
+        } else {
+            daySec
+        }
+    }
+
+    /**
+     * Радиус пространственного предфильтра по прямой для начального и финального подхода:
+     * соответствует `5 мин ≈ 417 м`, `10 мин ≈ 833 м`, `15 мин ≈ 1250 м` при базовой скорости ~5 км/ч
+     * (с учётом быстрого темпа ходьбы, чтобы не потерять достижимые по времени остановки).
+     */
+    fun effectiveAccessPrefilterRadiusMeters(isNightWindow: Boolean = false): Double {
+        val clampedMin = maxAccessWalkMinutes.coerceIn(
+            RoutingConfig.MIN_ACCESS_WALK_MINUTES,
+            RoutingConfig.MAX_ACCESS_WALK_MINUTES
+        )
+        val isExplicitMinuteLimit = clampedMin != RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES
+        val isLegacyMetersOverride = !isExplicitMinuteLimit &&
+            maxOriginWalkMeters != RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()
+        val dayRadius = if (isLegacyMetersOverride) {
+            maxOriginWalkMeters.toDouble().coerceIn(300.0, RoutingConfig.DAY_MAX_WALK_METERS)
+        } else {
+            val refSpeed = maxOf(walkingPace.speedMps, RoutingConfig.ACCESS_WALK_REF_SPEED_MPS)
+            kotlin.math.ceil(clampedMin * 60.0 * refSpeed)
+        }
+        return if (isNightWindow) {
+            maxOf(dayRadius, RoutingConfig.NIGHT_MAX_WALK_METERS)
+        } else {
+            dayRadius
+        }
+    }
 
     fun isLineAllowed(routeType: Int, shortName: String): Boolean {
         val normalized = shortName.trim().uppercase()
@@ -190,7 +246,8 @@ data class TripSettings(
             minTransferMinutes != RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES ||
             allowRiskyTransfers ||
             walkingPace != WalkingPace.NORMAL ||
-            maxOriginWalkMeters != RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()
+            maxOriginWalkMeters != RoutingConfig.MAX_INITIAL_WALK_METERS.toInt() ||
+            maxAccessWalkMinutes != RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES
 }
 
 data class TripNotificationSettings(

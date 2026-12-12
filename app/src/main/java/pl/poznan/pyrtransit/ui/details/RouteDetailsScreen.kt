@@ -4,6 +4,7 @@ import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Build
@@ -168,6 +169,7 @@ import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
 import pl.poznan.pyrtransit.domain.traffic.TrafficWarningSource
 import pl.poznan.pyrtransit.ui.components.AnimatedLiveSignal
 import pl.poznan.pyrtransit.ui.components.DirectionArrowIcon
+import pl.poznan.pyrtransit.ui.components.EarlyDepartureBadge
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
@@ -182,8 +184,17 @@ import pl.poznan.pyrtransit.ui.components.VehicleCompactEquipmentRow
 import pl.poznan.pyrtransit.ui.components.VehicleEquipmentChipsRow
 import pl.poznan.pyrtransit.ui.components.VehicleFleetNumberPill
 import pl.poznan.pyrtransit.ui.components.drawTransitVectorIconOnCanvas
+import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
 import pl.poznan.pyrtransit.ui.components.transitVehicleVectorIcon
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.domain.routing.VehicleBearingResolver
+import pl.poznan.pyrtransit.ui.localization.earlyDepartureBadge
+import pl.poznan.pyrtransit.ui.localization.routePinMetaLabel
+import pl.poznan.pyrtransit.ui.localization.routePinStartLabel
+import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
+import pl.poznan.pyrtransit.ui.map.GeoJsonSourceTracker
+import pl.poznan.pyrtransit.ui.map.MapGeoJsonDeduplicator
+import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import pl.poznan.pyrtransit.ui.localization.navGoButton
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
@@ -1014,9 +1025,10 @@ private fun VehicleInfoPopupCard(
     }
 
     val delayMin = popup.delaySeconds / 60
+    val earlyAccent = earlyWarningAccentColor()
     val (scheduleStatusText, statusColor) = when {
-        delayMin >= 1 -> s.vehicleLateBy(delayMin) to DelayRed
-        delayMin <= -1 -> s.vehicleEarlyBy(-delayMin) to MaterialTheme.colorScheme.tertiary
+        popup.delaySeconds >= 60 -> s.vehicleLateBy(delayMin) to DelayRed
+        popup.delaySeconds <= -60 -> s.earlyDepartureBadge(-delayMin) to earlyAccent
         else -> s.vehicleOnSchedule to LiveGreen
     }
 
@@ -1129,14 +1141,18 @@ private fun JourneyHeaderSummary(
             isFutureDay = journey.isFutureDay
         )
     }
+    val scheduledDepSec = resolvedDep?.scheduledDepartureSec ?: journey.transitDepartureTimeSec
     val busDepSec = resolvedDep?.predictedDepartureSec ?: journey.transitDepartureTimeSec
     val delayDeltaFromSnapshot = if (firstTransit != null && resolvedDep != null) {
         resolvedDep.liveDelaySec - firstTransit.delaySeconds
     } else {
         0
     }
-    val predictedArrSec = journey.arrivalTimeSec + delayDeltaFromSnapshot
-    val liveDelayMins = (resolvedDep?.liveDelaySec ?: 0) / 60
+    val predictedArrSec = journey.doorArrivalTimeSec + delayDeltaFromSnapshot
+    val liveDelaySec = resolvedDep?.liveDelaySec ?: 0
+    val liveDelayMins = liveDelaySec / 60
+    val isEarlyDep = !journey.isFutureDay && liveDelaySec <= -60
+    val isLateDep = !journey.isFutureDay && liveDelaySec >= 60
 
     val depStatus = resolvedDep?.status
         ?: DepartureStatusResolver.resolveStaticStatus(busDepSec - referenceNowSec)
@@ -1219,7 +1235,10 @@ private fun JourneyHeaderSummary(
                     modifier = Modifier.weight(1f, fill = false)
                 )
                 if (!isDeparted && hasRealtime) {
-                    AnimatedLiveSignal(isDelayed = isDelayed)
+                    AnimatedLiveSignal(
+                        isDelayed = isLateDep || (isDelayed && !isEarlyDep),
+                        isEarly = isEarlyDep
+                    )
                 }
             }
             Row(
@@ -1350,24 +1369,51 @@ private fun JourneyHeaderSummary(
                         )
                     }
                 }
-                SmallTimePill(
-                    text = TimeFormatUtils.formatClock(busDepSec),
-                    bgColor = MaterialTheme.colorScheme.primaryContainer,
-                    textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                    modifier = Modifier.align(Alignment.CenterVertically)
-                )
-                if (liveDelayMins >= 1) {
+                if (isEarlyDep) {
+                    val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                    val earlyAccent = earlyWarningAccentColor()
                     Text(
-                        text = "+$liveDelayMins ${s.minShort}",
-                        fontSize = 10.5.sp,
+                        text = TimeFormatUtils.formatClock(scheduledDepSec),
+                        fontSize = 10.sp,
                         lineHeight = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = DelayRed,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textDecoration = TextDecoration.LineThrough,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.align(Alignment.CenterVertically)
                     )
+                    SmallTimePill(
+                        text = TimeFormatUtils.formatClock(busDepSec),
+                        bgColor = DelayAmber.copy(alpha = if (isDarkHeader) 0.22f else 0.16f),
+                        textColor = earlyAccent,
+                        borderColor = DelayAmber.copy(alpha = 0.72f),
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                    EarlyDepartureBadge(
+                        earlyMinutes = -liveDelayMins,
+                        compact = true,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                } else {
+                    SmallTimePill(
+                        text = TimeFormatUtils.formatClock(busDepSec),
+                        bgColor = MaterialTheme.colorScheme.primaryContainer,
+                        textColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                    if (isLateDep) {
+                        Text(
+                            text = "+$liveDelayMins ${s.minShort}",
+                            fontSize = 10.5.sp,
+                            lineHeight = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = DelayRed,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
                 }
                 Text(
                     text = "· ${TimeFormatUtils.formatDuration(((predictedArrSec - busDepSec + 30) / 60).coerceAtLeast(1), s)} ·",
@@ -1710,7 +1756,7 @@ private fun CollapsedTimelineRail(
                     val leg = item.leg
                     val accent = item.accentColor
                     val hasTimeShift = kotlin.math.abs(leg.delaySeconds) >= 60
-                    val shiftColor = if (leg.delaySeconds >= 60) DelayRed else MaterialTheme.colorScheme.tertiary
+                    val shiftColor = if (leg.delaySeconds >= 60) DelayRed else earlyWarningAccentColor()
                     val totalTransit = items.count { it is TimelineDisplayItem.Transit }
                     val isFirstLeg = item.legIndex == 0
                     val isLastLeg = item.legIndex == totalTransit - 1
@@ -2160,13 +2206,16 @@ private fun JakdojadeTransitLegBlock(
 ) {
     val s = LocalStrings.current
     val delayMins = leg.delaySeconds / 60
-    val hasTimeShift = kotlin.math.abs(delayMins) >= 1
-    val shiftColor = if (delayMins >= 1) DelayRed else MaterialTheme.colorScheme.tertiary
+    val isLate = leg.delaySeconds >= 60
+    val isEarly = leg.delaySeconds <= -60
+    val hasTimeShift = isLate || isEarly
+    val earlyAccent = earlyWarningAccentColor()
+    val shiftColor = if (isLate) DelayRed else earlyAccent
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val onTimeColor = if (isDark) LiveGreen else MaterialTheme.colorScheme.primary
     val (depStatusText, depStatusColor) = when {
-        delayMins >= 1 -> s.departureDelayedBy(delayMins) to DelayRed
-        delayMins <= -1 -> s.departureEarlyBy(-delayMins) to MaterialTheme.colorScheme.tertiary
+        isLate -> s.departureDelayedBy(delayMins) to DelayRed
+        isEarly -> s.earlyDepartureBadge(-delayMins) to earlyAccent
         else -> s.departureOnSchedule to onTimeColor
     }
 
@@ -2251,12 +2300,20 @@ private fun JakdojadeTransitLegBlock(
                         StopTicketIconBadge(onClick = { onFocusSalesPoint(stopSalesHint) })
                     }
                 }
-                Text(
-                    text = depStatusText,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    color = depStatusColor
-                )
+                if (isEarly) {
+                    Spacer(Modifier.height(3.dp))
+                    EarlyDepartureBadge(
+                        earlyMinutes = -delayMins,
+                        compact = false
+                    )
+                } else {
+                    Text(
+                        text = depStatusText,
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        color = depStatusColor
+                    )
+                }
             }
         }
 
@@ -2892,6 +2949,9 @@ private fun OfflineRouteMapView(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val s = LocalStrings.current
+    val startPinLabel = s.routePinStartLabel
+    val metaPinLabel = s.routePinMetaLabel
     val latestOnVehicleClicked by rememberUpdatedState(onVehicleClicked)
     val latestOnStopClicked by rememberUpdatedState(onStopClicked)
     val latestOnSalesPointClicked by rememberUpdatedState(onSalesPointClicked)
@@ -2904,6 +2964,7 @@ private fun OfflineRouteMapView(
         MapView(context).apply {
             onCreate(null)
             setMaximumFps(30)
+            MapLibrePowerHelper.enableOnDemandRendering(this)
         }
     }
 
@@ -2912,33 +2973,30 @@ private fun OfflineRouteMapView(
         mapView.setMaximumFps(if (isCoveredByPanel) 30 else maxMapFps)
     }
 
-    DisposableEffect(lifecycleOwner, mapView) {
-        var destroyed = false
-        fun destroyOnce() {
-            if (!destroyed) {
-                destroyed = true
-                mapView.onPause()
-                mapView.onStop()
-                mapView.onDestroy()
-            }
-        }
-        val observer = LifecycleEventObserver { _, event ->
-            if (destroyed) return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> destroyOnce()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            destroyOnce()
+    var mapInstance by remember(mapView) { mutableStateOf<org.maplibre.android.maps.MapLibreMap?>(null) }
+    val listenerRefs = remember(mapView) {
+        object {
+            var moveStarted: org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener? = null
+            var idle: org.maplibre.android.maps.MapLibreMap.OnCameraIdleListener? = null
+            var click: org.maplibre.android.maps.MapLibreMap.OnMapClickListener? = null
         }
     }
+    val lifecycleState = BindMapViewLifecycle(
+        mapView = mapView,
+        lifecycleOwner = lifecycleOwner,
+        onBeforeDestroy = {
+            val m = mapInstance
+            if (m != null) {
+                listenerRefs.moveStarted?.let { runCatching { m.removeOnCameraMoveStartedListener(it) } }
+                listenerRefs.idle?.let { runCatching { m.removeOnCameraIdleListener(it) } }
+                listenerRefs.click?.let { runCatching { m.removeOnMapClickListener(it) } }
+            }
+            listenerRefs.moveStarted = null
+            listenerRefs.idle = null
+            listenerRefs.click = null
+            mapInstance = null
+        }
+    )
 
     val showLandmarks = LocalShowMapLandmarks.current
     val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
@@ -2951,9 +3009,9 @@ private fun OfflineRouteMapView(
     val rightRailPaddingPx = remember(density) { with(density) { (88.dp + 20.dp).toPx() }.toInt() }
     var appliedStyleJson by remember { mutableStateOf<String?>(null) }
     var clickListenerAttached by remember { mutableStateOf(false) }
-    var mapInstance by remember { mutableStateOf<org.maplibre.android.maps.MapLibreMap?>(null) }
     var lastHandledCommandNonce by remember { mutableLongStateOf(-1L) }
     val salesPointsCache = remember(mapView) { SalesPointsMapLayerHelper.OverlayCache() }
+    val routeOverlayTracker = remember(mapView) { GeoJsonSourceTracker() }
 
     val relevantTripIds = remember(journey) {
         journey.transitLegs.map { it.tripId }.toSet()
@@ -3037,22 +3095,25 @@ private fun OfflineRouteMapView(
         factory = { mapView },
         modifier = modifier,
         update = { mv ->
+            if (lifecycleState.isDestroyed) return@AndroidView
             mv.getMapAsync { map ->
+                if (lifecycleState.isDestroyed) return@getMapAsync
                 if (mapInstance !== map) {
                     mapInstance = map
                 }
                 if (!clickListenerAttached) {
                     clickListenerAttached = true
-                    map.addOnCameraMoveStartedListener { reason ->
+                    val moveStartedListener = org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener { reason ->
                         mv.setMaximumFps(if (latestIsCovered) 30 else latestMaxFps)
                         if (reason == org.maplibre.android.maps.MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) {
                             latestOnUserCameraGesture()
                         }
                     }
-                    map.addOnCameraIdleListener {
+                    val idleListener = org.maplibre.android.maps.MapLibreMap.OnCameraIdleListener {
                         mv.setMaximumFps(30)
+                        MapLibrePowerHelper.requestDirtyRepaint(mv, map)
                     }
-                    map.addOnMapClickListener { latLng ->
+                    val clickListener = org.maplibre.android.maps.MapLibreMap.OnMapClickListener { latLng ->
                         val screenPt = map.projection.toScreenLocation(latLng)
                         val hitBox = RectF(
                             screenPt.x - hitRadiusPx,
@@ -3083,7 +3144,7 @@ private fun OfflineRouteMapView(
                                     equipmentMask = equipmentMask
                                 )
                             )
-                            return@addOnMapClickListener true
+                            return@OnMapClickListener true
                         }
                         val salesHit = SalesPointsMapLayerHelper.pickNearestSalesPointHit(map, screenPt, hitBox)
                         val stopHit = map.queryRenderedFeatures(hitBox, LAYER_ROUTE_ENDPOINTS, LAYER_ROUTE_STOPS).firstOrNull()
@@ -3096,7 +3157,7 @@ private fun OfflineRouteMapView(
 
                         if (salesHit != null && (stopHit == null || salesHit.second <= stopDistSq)) {
                             latestOnSalesPointClicked(salesHit.first)
-                            return@addOnMapClickListener true
+                            return@OnMapClickListener true
                         }
                         if (stopHit != null) {
                             val stopName = stopHit.getStringProperty("name") ?: ""
@@ -3111,7 +3172,7 @@ private fun OfflineRouteMapView(
                                         colorHex = stopHit.getStringProperty("color") ?: "#1B5E3C"
                                     )
                                 )
-                                return@addOnMapClickListener true
+                                return@OnMapClickListener true
                             }
                         }
                         latestOnVehicleClicked(null)
@@ -3119,13 +3180,30 @@ private fun OfflineRouteMapView(
                         latestOnSalesPointClicked(null)
                         false
                     }
+                    listenerRefs.moveStarted = moveStartedListener
+                    listenerRefs.idle = idleListener
+                    listenerRefs.click = clickListener
+                    map.addOnCameraMoveStartedListener(moveStartedListener)
+                    map.addOnCameraIdleListener(idleListener)
+                    map.addOnMapClickListener(clickListener)
                 }
+
+                val overlaySig = MapGeoJsonDeduplicator.rawLiveVehiclesSignature(
+                    vehicles = liveVehicles.filter { v ->
+                        val t = v.tripId
+                        t != null && (t in relevantTripIds || t.substringAfter('_', "") in relevantTripIds)
+                    },
+                    isDarkTheme = isDarkTheme,
+                    extraTag = "${journey.id}|${polylines.size}|${outsidePolylines.size}|${walkPolylines.size}|${salesPoints.size}|${selectedSalesPointId ?: -1}|${salesPointWalkPolyline.size}"
+                )
 
                 val currentStyle = map.style
                 if (appliedStyleJson != styleKey) {
                     appliedStyleJson = styleKey
                     salesPointsCache.reset()
+                    routeOverlayTracker.reset()
                     map.setStyle(Style.Builder().fromJson(styleJson)) { loadedStyle ->
+                        if (lifecycleState.isDestroyed) return@setStyle
                         if (latestShowLandmarks) {
                             OfflineMapStyleHelper.addPoznanLandmarksLayer(loadedStyle, latestIsDarkTheme, density.density)
                         }
@@ -3145,8 +3223,11 @@ private fun OfflineRouteMapView(
                             fallbackFeedUpdatedMs = latestFallbackFeedUpdatedMs,
                             getTripDelaySec = latestGetTripDelaySec,
                             resolveVehicleTelemetry = latestResolveVehicleTelemetry,
+                            startPinLabel = startPinLabel,
+                            metaPinLabel = metaPinLabel,
                             density = density.density
                         )
+                        routeOverlayTracker.markApplied(overlaySig)
                         fitCameraToJourney(
                             map = map,
                             journey = latestJourney,
@@ -3155,26 +3236,34 @@ private fun OfflineRouteMapView(
                             basePaddingPx = basePaddingPx,
                             rightPaddingPx = rightRailPaddingPx
                         )
+                        MapLibrePowerHelper.requestDirtyRepaint(mv, map)
                     }
                 } else if (currentStyle != null && currentStyle.isFullyLoaded) {
-                    renderRouteOverlay(
-                        style = currentStyle,
-                        isDarkTheme = isDarkTheme,
-                        journey = journey,
-                        polylines = polylines,
-                        outsidePolylines = outsidePolylines,
-                        walkPolylines = walkPolylines,
-                        salesPoints = salesPoints,
-                        selectedSalesPointId = selectedSalesPointId,
-                        salesPointWalkPolyline = salesPointWalkPolyline,
-                        salesPointsCache = salesPointsCache,
-                        liveVehicles = liveVehicles,
-                        relevantTripIds = relevantTripIds,
-                        fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
-                        getTripDelaySec = getTripDelaySec,
-                        resolveVehicleTelemetry = resolveVehicleTelemetry,
-                        density = density.density
-                    )
+                    val hasSource = currentStyle.getSource(SOURCE_LIVE_VEHICLES) != null
+                    if (routeOverlayTracker.needsUpdate(overlaySig, hasSource)) {
+                        renderRouteOverlay(
+                            style = currentStyle,
+                            isDarkTheme = isDarkTheme,
+                            journey = journey,
+                            polylines = polylines,
+                            outsidePolylines = outsidePolylines,
+                            walkPolylines = walkPolylines,
+                            salesPoints = salesPoints,
+                            selectedSalesPointId = selectedSalesPointId,
+                            salesPointWalkPolyline = salesPointWalkPolyline,
+                            salesPointsCache = salesPointsCache,
+                            liveVehicles = liveVehicles,
+                            relevantTripIds = relevantTripIds,
+                            fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
+                            getTripDelaySec = getTripDelaySec,
+                            resolveVehicleTelemetry = resolveVehicleTelemetry,
+                            startPinLabel = startPinLabel,
+                            metaPinLabel = metaPinLabel,
+                            density = density.density
+                        )
+                        routeOverlayTracker.markApplied(overlaySig)
+                        MapLibrePowerHelper.requestDirtyRepaint(mv, map)
+                    }
                 }
             }
         }
@@ -3197,6 +3286,8 @@ private fun renderRouteOverlay(
     fallbackFeedUpdatedMs: Long,
     getTripDelaySec: (String?, String?) -> Int?,
     resolveVehicleTelemetry: (LiveVehicle, Boolean) -> VehicleTelemetry,
+    startPinLabel: String = "Start",
+    metaPinLabel: String = "Meta",
     density: Float = 2.5f
 ) {
     // 1. Полупрозрачные «хвосты» трассы вне активного участка (до посадки и после высадки)
@@ -3360,11 +3451,28 @@ private fun renderRouteOverlay(
         style.addLayer(
             CircleLayer(LAYER_ROUTE_STOPS, SOURCE_ROUTE_STOPS)
                 .withProperties(
-                    PropertyFactory.circleRadius(5.0f),
+                    PropertyFactory.circleRadius(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(11.5, 2.4f),
+                            Expression.stop(13.2, 3.8f),
+                            Expression.stop(15.0, 5.0f),
+                            Expression.stop(17.0, 6.2f)
+                        )
+                    ),
                     PropertyFactory.circleColor("#FFFFFF"),
                     PropertyFactory.circleStrokeColor(Expression.get("color")),
-                    PropertyFactory.circleStrokeWidth(2.5f)
-                ).apply { minZoom = 13.2f }
+                    PropertyFactory.circleStrokeWidth(
+                        Expression.interpolate(
+                            Expression.linear(),
+                            Expression.zoom(),
+                            Expression.stop(11.5, 1.4f),
+                            Expression.stop(14.5, 2.4f),
+                            Expression.stop(17.0, 2.8f)
+                        )
+                    )
+                ).apply { minZoom = 11.5f }
         )
     }
     val endpointCollection = FeatureCollection.fromFeatures(endpointStopFeatures)
@@ -3379,6 +3487,73 @@ private fun renderRouteOverlay(
                 PropertyFactory.circleColor("#FFFFFF"),
                 PropertyFactory.circleStrokeColor(Expression.get("color")),
                 PropertyFactory.circleStrokeWidth(3.2f)
+            )
+        )
+    }
+
+    // 4b. Чёткие пины Start (зелёный) и Meta (янтарный/золотой) на концах построенного маршрута
+    val startPoint: Pair<Double, Double>? = when (val first = journey.legs.firstOrNull()) {
+        is JourneyLeg.WalkLeg -> first.fromLat to first.fromLon
+        is JourneyLeg.TransitLeg -> first.boardingStop.latitude to first.boardingStop.longitude
+        null -> null
+    }
+    val metaPoint: Pair<Double, Double>? = when (val last = journey.legs.lastOrNull()) {
+        is JourneyLeg.WalkLeg -> last.toLat to last.toLon
+        is JourneyLeg.TransitLeg -> last.alightingStop.latitude to last.alightingStop.longitude
+        null -> null
+    }
+    val startMetaFeatures = ArrayList<Feature>(2)
+    val startPinIconId = "route_pin_start_${if (isDarkTheme) "d" else "l"}_$startPinLabel"
+    val metaPinIconId = "route_pin_meta_${if (isDarkTheme) "d" else "l"}_$metaPinLabel"
+    if (startPoint != null) {
+        if (style.getImage(startPinIconId) == null) {
+            style.addImage(
+                startPinIconId,
+                createRouteEndpointPinBitmap(
+                    label = startPinLabel,
+                    isStart = true,
+                    isDarkTheme = isDarkTheme,
+                    density = density
+                )
+            )
+        }
+        startMetaFeatures.add(
+            Feature.fromGeometry(Point.fromLngLat(startPoint.second, startPoint.first)).apply {
+                addStringProperty("icon", startPinIconId)
+            }
+        )
+    }
+    if (metaPoint != null) {
+        if (style.getImage(metaPinIconId) == null) {
+            style.addImage(
+                metaPinIconId,
+                createRouteEndpointPinBitmap(
+                    label = metaPinLabel,
+                    isStart = false,
+                    isDarkTheme = isDarkTheme,
+                    density = density
+                )
+            )
+        }
+        startMetaFeatures.add(
+            Feature.fromGeometry(Point.fromLngLat(metaPoint.second, metaPoint.first)).apply {
+                addStringProperty("icon", metaPinIconId)
+            }
+        )
+    }
+    val startMetaCollection = FeatureCollection.fromFeatures(startMetaFeatures)
+    val existingStartMetaSource = style.getSourceAs<GeoJsonSource>(SOURCE_ROUTE_START_META)
+    if (existingStartMetaSource != null) {
+        existingStartMetaSource.setGeoJson(startMetaCollection)
+    } else {
+        style.addSource(GeoJsonSource(SOURCE_ROUTE_START_META, startMetaCollection))
+        style.addLayer(
+            SymbolLayer(LAYER_ROUTE_START_META, SOURCE_ROUTE_START_META).withProperties(
+                PropertyFactory.iconImage(Expression.get("icon")),
+                PropertyFactory.iconAnchor(Property.ICON_ANCHOR_BOTTOM),
+                PropertyFactory.iconOffset(arrayOf(0f, -2f)),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
             )
         )
     }
@@ -3401,6 +3576,7 @@ private fun renderRouteOverlay(
     }
 
     val nowMs = System.currentTimeMillis()
+    val vehicleArrowFeatures = ArrayList<Feature>(matchedPairs.size)
     val vehicleFeatures = matchedPairs.map { (v, legPair) ->
         val (legIdx, leg) = legPair
         val label = leg.routeShortName
@@ -3442,6 +3618,31 @@ private fun renderRouteOverlay(
         }
         val snappedLat = if (projected != null && projected.distMeters <= 80.0) projected.lat else v.latitude
         val snappedLon = if (projected != null && projected.distMeters <= 80.0) projected.lon else v.longitude
+        val resolvedBearing = VehicleBearingResolver.resolveBearingDegrees(
+            gtfsBearing = v.bearing,
+            hasExplicitBearing = v.bearing != null,
+            speedMps = v.speedMps,
+            currentLat = snappedLat,
+            currentLon = snappedLon,
+            shapePoints = legShape
+        )
+
+        if (resolvedBearing != null) {
+            val arrowId = "rd_veh_arr_${colorHex.removePrefix("#")}"
+            if (style.getImage(arrowId) == null) {
+                style.addImage(
+                    arrowId,
+                    createRouteVehicleDirectionPointerBitmap(colorHex = colorHex, density = density)
+                )
+            }
+            vehicleArrowFeatures.add(
+                Feature.fromGeometry(Point.fromLngLat(snappedLon, snappedLat)).apply {
+                    addStringProperty("arrowIcon", arrowId)
+                    addNumberProperty("bearing", resolvedBearing)
+                    addNumberProperty("alpha", alpha)
+                }
+            )
+        }
 
         val iconId = "veh_circle_v2_${if (leg.isRail) "r" else if (isTram) "t" else "b"}_${colorHex.removePrefix("#")}_$label"
         if (style.getImage(iconId) == null) {
@@ -3469,6 +3670,24 @@ private fun renderRouteOverlay(
             addNumberProperty("equipmentMask", telemetry.equipmentMask.toInt())
         }
     }
+    val arrowCollection = FeatureCollection.fromFeatures(vehicleArrowFeatures)
+    val existingArrowSource = style.getSourceAs<GeoJsonSource>(SOURCE_LIVE_VEHICLE_ARROWS)
+    if (existingArrowSource != null) {
+        existingArrowSource.setGeoJson(arrowCollection)
+    } else {
+        style.addSource(GeoJsonSource(SOURCE_LIVE_VEHICLE_ARROWS, arrowCollection))
+        style.addLayer(
+            SymbolLayer(LAYER_LIVE_VEHICLE_ARROWS, SOURCE_LIVE_VEHICLE_ARROWS).withProperties(
+                PropertyFactory.iconImage(Expression.get("arrowIcon")),
+                PropertyFactory.iconRotate(Expression.get("bearing")),
+                PropertyFactory.iconRotationAlignment(Property.ICON_ROTATION_ALIGNMENT_MAP),
+                PropertyFactory.iconOpacity(Expression.get("alpha")),
+                PropertyFactory.iconAllowOverlap(true),
+                PropertyFactory.iconIgnorePlacement(true)
+            )
+        )
+    }
+
     val vehicleCollection = FeatureCollection.fromFeatures(vehicleFeatures)
     val existingVehicleSource = style.getSourceAs<GeoJsonSource>(SOURCE_LIVE_VEHICLES)
     if (existingVehicleSource != null) {
@@ -3493,7 +3712,7 @@ private fun renderRouteOverlay(
         density = density,
         selectedPointId = selectedSalesPointId,
         cache = salesPointsCache,
-        belowLayerId = LAYER_LIVE_VEHICLES
+        belowLayerId = LAYER_ROUTE_START_META
     )
 }
 
@@ -3560,6 +3779,136 @@ private fun createVehicleCircleBitmap(
     }
     canvas.drawText(label, cx, size - 14.5f * scale, textPaint)
 
+    return bitmap
+}
+
+/**
+ * Генерирует компактный пин `Start` (изумрудно-зелёный) или `Meta` (тёплый янтарно-золотой)
+ * с треугольным хвостиком-указателем внизу (`iconAnchor = BOTTOM`).
+ */
+private fun createRouteEndpointPinBitmap(
+    label: String,
+    isStart: Boolean,
+    isDarkTheme: Boolean,
+    density: Float = 2.5f
+): Bitmap {
+    val scale = (density / 2.5f).coerceIn(0.8f, 1.45f)
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = if (isStart) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#111827")
+        textSize = 24f * scale
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    val textWidth = textPaint.measureText(label)
+    val padH = 18f * scale
+    val pillW = (textWidth + padH * 2f).coerceAtLeast(84f * scale)
+    val pillH = 44f * scale
+    val tailH = 14f * scale
+    val strokeW = 3.5f * scale
+    val margin = 4f * scale
+
+    val width = (pillW + margin * 2f).toInt().coerceAtLeast(92)
+    val height = (pillH + tailH + margin * 2f).toInt().coerceAtLeast(64)
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val bgColor = when {
+        isStart && isDarkTheme -> android.graphics.Color.parseColor("#10B981")
+        isStart -> android.graphics.Color.parseColor("#15803D")
+        isDarkTheme -> android.graphics.Color.parseColor("#F59E0B")
+        else -> android.graphics.Color.parseColor("#D97706")
+    }
+    if (!isStart && !isDarkTheme) {
+        textPaint.color = android.graphics.Color.WHITE
+    }
+
+    val left = (width - pillW) / 2f
+    val top = margin
+    val right = left + pillW
+    val bottom = top + pillH
+    val cornerR = pillH / 2f
+    val cx = width / 2f
+    val tipY = bottom + tailH
+
+    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = bgColor
+        style = Paint.Style.FILL
+    }
+    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        style = Paint.Style.STROKE
+        strokeWidth = strokeW
+        strokeJoin = Paint.Join.ROUND
+    }
+
+    // Треугольный хвостик пина
+    val tailPath = Path().apply {
+        moveTo(cx - 11f * scale, bottom - 4f * scale)
+        lineTo(cx, tipY)
+        lineTo(cx + 11f * scale, bottom - 4f * scale)
+        close()
+    }
+    canvas.drawPath(tailPath, borderPaint)
+    canvas.drawPath(tailPath, bgPaint)
+
+    // Капсула пина
+    val pillRect = RectF(left, top, right, bottom)
+    canvas.drawRoundRect(pillRect, cornerR, cornerR, bgPaint)
+    canvas.drawRoundRect(pillRect, cornerR, cornerR, borderPaint)
+    // Перекрываем шов между капсулой и хвостиком
+    canvas.drawRect(cx - 8f * scale, bottom - strokeW, cx + 8f * scale, bottom + 1.5f * scale, bgPaint)
+
+    val fm = textPaint.fontMetrics
+    val textY = top + pillH / 2f - (fm.ascent + fm.descent) / 2f
+    canvas.drawText(label, cx, textY, textPaint)
+    return bitmap
+}
+
+/**
+ * Направленный указатель по контуру маркера транспорта на экране деталей маршрута (0° = север).
+ */
+private fun createRouteVehicleDirectionPointerBitmap(
+    colorHex: String,
+    density: Float = 2.5f
+): Bitmap {
+    val scale = (density / 2.5f).coerceIn(0.75f, 1.45f)
+    val badgeRadius = (88f * scale) / 2f - 5f * scale
+    val arrowHeight = 19f * scale
+    val arrowHalfWidth = 12.5f * scale
+    val canvasSize = ((badgeRadius + arrowHeight + 6f * scale) * 2f).toInt().coerceAtLeast(96)
+    val cx = canvasSize / 2f
+    val cy = canvasSize / 2f
+
+    val bitmap = Bitmap.createBitmap(canvasSize, canvasSize, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bitmap)
+
+    val parsedBg = android.graphics.Color.parseColor(colorHex)
+    val r = android.graphics.Color.red(parsedBg) / 255f
+    val g = android.graphics.Color.green(parsedBg) / 255f
+    val b = android.graphics.Color.blue(parsedBg) / 255f
+    val isLightBg = (0.299f * r + 0.587f * g + 0.114f * b) > 0.52f
+    val strokeInt = if (isLightBg) android.graphics.Color.parseColor("#0B1215") else android.graphics.Color.WHITE
+
+    val tipY = cy - badgeRadius - arrowHeight + 3f * scale
+    val baseY = cy - badgeRadius + 4f * scale
+    val path = Path().apply {
+        moveTo(cx, tipY)
+        lineTo(cx + arrowHalfWidth, baseY)
+        lineTo(cx - arrowHalfWidth, baseY)
+        close()
+    }
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = parsedBg
+        style = Paint.Style.FILL
+    }
+    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = strokeInt
+        style = Paint.Style.STROKE
+        strokeWidth = 3.5f * scale
+        strokeJoin = Paint.Join.ROUND
+    }
+    canvas.drawPath(path, fillPaint)
+    canvas.drawPath(path, strokePaint)
     return bitmap
 }
 
@@ -3638,5 +3987,9 @@ private const val SOURCE_ROUTE_STOPS = "offdojade-route-stops-source"
 private const val LAYER_ROUTE_STOPS = "offdojade-route-stops-layer"
 private const val SOURCE_ROUTE_ENDPOINTS = "offdojade-route-endpoints-source"
 private const val LAYER_ROUTE_ENDPOINTS = "offdojade-route-endpoints-layer"
+private const val SOURCE_ROUTE_START_META = "offdojade-route-start-meta-source"
+private const val LAYER_ROUTE_START_META = "offdojade-route-start-meta-layer"
+private const val SOURCE_LIVE_VEHICLE_ARROWS = "offdojade-live-vehicle-arrows-source"
+private const val LAYER_LIVE_VEHICLE_ARROWS = "offdojade-live-vehicle-arrows-layer"
 private const val SOURCE_LIVE_VEHICLES = "offdojade-live-vehicles-source"
 private const val LAYER_LIVE_VEHICLES = "offdojade-live-vehicles-layer"

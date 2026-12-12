@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,14 +23,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.Train
 import androidx.compose.material.icons.rounded.Tram
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -38,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,16 +61,18 @@ import kotlinx.coroutines.delay
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.domain.routing.StopBoardDeparture
 import pl.poznan.pyrtransit.domain.routing.StopVirtualBoard
+import pl.poznan.pyrtransit.domain.routing.StopVirtualBoardBuilder
 import pl.poznan.pyrtransit.ui.components.AnimatedLiveSignal
+import pl.poznan.pyrtransit.ui.components.EarlyDepartureBadge
 import pl.poznan.pyrtransit.ui.components.LineBadge
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
+import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.stopBoardAllLinesChip
 import pl.poznan.pyrtransit.ui.localization.stopBoardLocateVehicleHint
 import pl.poznan.pyrtransit.ui.localization.stopBoardNoDepartures
 import pl.poznan.pyrtransit.ui.localization.stopBoardOnDemandBadge
 import pl.poznan.pyrtransit.ui.localization.stopBoardScheduledLabel
-import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
 import java.time.LocalTime
@@ -78,40 +86,47 @@ private val ZoneOtherGreenCircle = Color(0xFF15803D)
 fun StopBoardBottomSheet(
     board: StopVirtualBoard,
     selectedLineFilter: String?,
+    isRefreshing: Boolean = false,
     onDismiss: () -> Unit,
     onRefreshSilent: () -> Unit,
+    onForceRefresh: () -> Unit = onRefreshSilent,
     onSelectLineFilter: (String?) -> Unit,
-    onLocateVehicle: (String) -> Unit
+    onLocateVehicle: ((String) -> Unit)? = null
 ) {
     val s = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
 
-    // Живое обновление обратного отсчёта каждую секунду и тихое обновление табло каждые 15 с
+    // Живой пересчёт обратного отсчёта и отсечение ушедших (> 30 с назад) относительно System.currentTimeMillis();
+    // при возврате экрана в STARTED мгновенно запрашиваем обновление табло.
     val lifecycleOwner = LocalLifecycleOwner.current
+    var liveNowEpochMs by remember(board.stopId, board.generatedAtEpochMs) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
     var liveNowSec by remember(board.stopId, board.generatedAtEpochMs) {
         mutableIntStateOf(LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay())
     }
     LaunchedEffect(lifecycleOwner, board.stopId) {
+        val warsaw = ZoneId.of("Europe/Warsaw")
+        var firstStart = true
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            var tick = 0
+            if (!firstStart) {
+                onRefreshSilent()
+            }
+            firstStart = false
             while (true) {
-                liveNowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+                liveNowEpochMs = System.currentTimeMillis()
+                liveNowSec = LocalTime.now(warsaw).toSecondOfDay()
                 delay(1_000L)
-                tick++
-                if (tick >= 15) {
-                    tick = 0
-                    onRefreshSilent()
-                }
             }
         }
     }
 
-    val filteredDepartures = remember(board.departures, selectedLineFilter) {
-        if (selectedLineFilter.isNullOrBlank()) {
-            board.departures
-        } else {
-            board.departures.filter { it.routeShortName.equals(selectedLineFilter, ignoreCase = true) }
-        }
+    val filteredDepartures = remember(board.departures, selectedLineFilter, liveNowEpochMs) {
+        StopVirtualBoardBuilder.filterActiveDepartures(
+            departures = board.departures,
+            nowEpochMs = liveNowEpochMs,
+            lineFilter = selectedLineFilter
+        )
     }
 
     val displayZones = remember(board.zones, board.zoneId) {
@@ -177,6 +192,25 @@ fun StopBoardBottomSheet(
                     }
                     displayZones.forEach { zone ->
                         ZoneCircleBadge(zone = zone)
+                    }
+                    IconButton(
+                        onClick = onForceRefresh,
+                        enabled = !isRefreshing,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        if (isRefreshing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = s.refresh,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -263,9 +297,14 @@ fun StopBoardBottomSheet(
                     ) { dep ->
                         VirtualBoardDepartureRow(
                             dep = dep,
+                            nowEpochMs = liveNowEpochMs,
                             nowTimeSec = liveNowSec,
-                            onLocateVehicle = dep.matchedVehicleId?.let { vid ->
-                                { onLocateVehicle(vid) }
+                            onLocateVehicle = if (onLocateVehicle != null) {
+                                dep.matchedVehicleId?.let { vid ->
+                                    { onLocateVehicle(vid) }
+                                }
+                            } else {
+                                null
                             }
                         )
                         HorizontalDivider(
@@ -300,28 +339,36 @@ private fun ZoneCircleBadge(zone: String) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VirtualBoardDepartureRow(
     dep: StopBoardDeparture,
+    nowEpochMs: Long,
     nowTimeSec: Int,
     onLocateVehicle: (() -> Unit)?
 ) {
     val s = LocalStrings.current
-    val deltaSec = dep.predictedDepartureSec - nowTimeSec
+    val deltaSec = if (dep.effectiveDepartureEpochMs > 0L) {
+        ((dep.effectiveDepartureEpochMs - nowEpochMs) / 1_000L).toInt()
+    } else {
+        dep.predictedDepartureSec - nowTimeSec
+    }
     val minsUntil = DepartureStatusResolver.roundMinutesFromDeltaSec(deltaSec)
     val delayMin = dep.delaySeconds / 60
-    val isDelayed = delayMin >= 1
-    val isEarly = delayMin <= -1
+    val isDelayed = dep.delaySeconds >= 60
+    val isEarly = dep.delaySeconds <= -60
+    val earlyAccent = earlyWarningAccentColor()
 
     val countdownText = when {
-        dep.isApproaching || deltaSec <= 59 -> "< 1 ${s.minShort}"
+        deltaSec <= 59 -> "< 1 ${s.minShort}"
         minsUntil <= 60 -> "$minsUntil ${s.minShort}"
         else -> TimeFormatUtils.formatClock(dep.predictedDepartureSec)
     }
     val countdownColor = when {
         dep.hasRealtimeSignal && isDelayed -> DelayRed
+        dep.hasRealtimeSignal && isEarly -> earlyAccent
         dep.hasRealtimeSignal -> LiveGreen
-        dep.isApproaching || deltaSec <= 59 -> MaterialTheme.colorScheme.primary
+        deltaSec <= 59 -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurface
     }
 
@@ -348,7 +395,7 @@ private fun VirtualBoardDepartureRow(
 
         Column(
             modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             Text(
                 text = dep.headsign.ifBlank { dep.routeShortName },
@@ -357,35 +404,58 @@ private fun VirtualBoardDepartureRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
-                if (isDelayed || isEarly) {
+                if (isDelayed) {
                     Text(
                         text = TimeFormatUtils.formatClock(dep.scheduledDepartureSec),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textDecoration = TextDecoration.LineThrough
+                        textDecoration = TextDecoration.LineThrough,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
                     Text(
                         text = TimeFormatUtils.formatClock(dep.predictedDepartureSec),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isDelayed) DelayRed else DelayAmber
+                        color = DelayRed,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
-                    val delayLabel = if (isDelayed) "+$delayMin ${s.minShort}" else "$delayMin ${s.minShort}"
                     Text(
-                        text = delayLabel,
+                        text = "+$delayMin ${s.minShort}",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = if (isDelayed) DelayRed else DelayAmber
+                        color = DelayRed,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                } else if (isEarly) {
+                    Text(
+                        text = TimeFormatUtils.formatClock(dep.scheduledDepartureSec),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textDecoration = TextDecoration.LineThrough,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                    Text(
+                        text = TimeFormatUtils.formatClock(dep.predictedDepartureSec),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = earlyAccent,
+                        modifier = Modifier.align(Alignment.CenterVertically)
+                    )
+                    EarlyDepartureBadge(
+                        earlyMinutes = -delayMin,
+                        compact = true,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
                 } else {
                     Text(
                         text = TimeFormatUtils.formatClock(dep.scheduledDepartureSec),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.CenterVertically)
                     )
                     if (!dep.hasRealtimeSignal) {
                         Text(
@@ -393,7 +463,8 @@ private fun VirtualBoardDepartureRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
                             maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
                 }
@@ -401,6 +472,7 @@ private fun VirtualBoardDepartureRow(
                 if (dep.isOnDemand) {
                     Box(
                         modifier = Modifier
+                            .align(Alignment.CenterVertically)
                             .clip(RoundedCornerShape(4.dp))
                             .background(MaterialTheme.colorScheme.tertiaryContainer)
                             .padding(horizontal = 5.dp, vertical = 1.dp)
@@ -425,7 +497,7 @@ private fun VirtualBoardDepartureRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (dep.hasRealtimeSignal) {
-                    AnimatedLiveSignal(isDelayed = isDelayed)
+                    AnimatedLiveSignal(isDelayed = isDelayed, isEarly = isEarly)
                 }
                 Text(
                     text = countdownText,

@@ -124,6 +124,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -142,6 +143,7 @@ import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.CheapestTicketChoice
+import pl.poznan.pyrtransit.domain.model.JourneyAlternativeTag
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
@@ -150,11 +152,13 @@ import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
 import pl.poznan.pyrtransit.ui.components.AnimatedLiveSignal
+import pl.poznan.pyrtransit.ui.components.EarlyDepartureBadge
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LiquidGlassAmbientMapBackdrop
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
+import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
@@ -1171,14 +1175,18 @@ private fun MinimalJourneyCard(
     } else {
         null
     }
+    val scheduledDepSec = resolvedDep?.scheduledDepartureSec ?: journey.transitDepartureTimeSec
     val predictedDepSec = resolvedDep?.predictedDepartureSec ?: journey.transitDepartureTimeSec
     val delayDeltaFromSnapshot = if (firstTransit != null && resolvedDep != null) {
         resolvedDep.liveDelaySec - firstTransit.delaySeconds
     } else {
         0
     }
-    val predictedArrSec = journey.arrivalTimeSec + delayDeltaFromSnapshot
-    val liveDelayMins = (resolvedDep?.liveDelaySec ?: 0) / 60
+    val predictedArrSec = journey.doorArrivalTimeSec + delayDeltaFromSnapshot
+    val liveDelaySec = resolvedDep?.liveDelaySec ?: 0
+    val liveDelayMins = liveDelaySec / 60
+    val isEarlyDep = !journey.isFutureDay && liveDelaySec <= -60
+    val isLateDep = !journey.isFutureDay && liveDelaySec >= 60
 
     val depStatus = resolvedDep?.status
         ?: DepartureStatusResolver.resolveStaticStatus(predictedDepSec - referenceNowSec)
@@ -1285,7 +1293,10 @@ private fun MinimalJourneyCard(
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (!isDeparted && hasRealtime) {
-                        AnimatedLiveSignal(isDelayed = isDelayed)
+                        AnimatedLiveSignal(
+                            isDelayed = isLateDep || (isDelayed && !isEarlyDep),
+                            isEarly = isEarlyDep
+                        )
                     }
                 }
                 Row(
@@ -1383,6 +1394,30 @@ private fun MinimalJourneyCard(
                             showIcon = leg.isRail
                         )
                     }
+                    if (journey.alternativeTag == JourneyAlternativeTag.DIRECT &&
+                        journey.transferCount == 0 &&
+                        journey.transitLegs.size == 1
+                    ) {
+                        val isDarkBadge = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                        val directFg = if (isDarkBadge) ZtmPoznanGreenLight else Color(0xFF0B6E4F)
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = directFg.copy(alpha = if (isDarkBadge) 0.16f else 0.11f),
+                            border = BorderStroke(0.7.dp, directFg.copy(alpha = 0.45f)),
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        ) {
+                            Text(
+                                text = s.directAlternativeTag,
+                                fontSize = 9.5.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = directFg,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
 
                 FlowRow(
@@ -1411,22 +1446,48 @@ private fun MinimalJourneyCard(
                             )
                         }
                     }
-                    CompactTimeBadge(
-                        text = TimeFormatUtils.formatClock(predictedDepSec),
-                        isDeparture = true,
-                        modifier = Modifier.align(Alignment.CenterVertically)
-                    )
-                    if (liveDelayMins >= 1) {
+                    if (isEarlyDep) {
+                        val earlyAccent = earlyWarningAccentColor()
                         Text(
-                            text = "+$liveDelayMins",
-                            fontSize = 10.sp,
+                            text = TimeFormatUtils.formatClock(scheduledDepSec),
+                            fontSize = 9.5.sp,
                             lineHeight = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = DelayRed,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textDecoration = TextDecoration.LineThrough,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
+                        CompactTimeBadge(
+                            text = TimeFormatUtils.formatClock(predictedDepSec),
+                            isDeparture = true,
+                            isEarlyWarning = true,
+                            earlyAccent = earlyAccent,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                        EarlyDepartureBadge(
+                            earlyMinutes = -liveDelayMins,
+                            compact = true,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    } else {
+                        CompactTimeBadge(
+                            text = TimeFormatUtils.formatClock(predictedDepSec),
+                            isDeparture = true,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                        if (isLateDep) {
+                            Text(
+                                text = "+$liveDelayMins",
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = DelayRed,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
                     }
                     Text(
                         text = "· $compactTransitDur ·",
@@ -1602,22 +1663,25 @@ private fun MinimalLineChip(
 private fun CompactTimeBadge(
     text: String,
     isDeparture: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isEarlyWarning: Boolean = false,
+    earlyAccent: Color = DelayAmber
 ) {
-    val containerColor = if (isDeparture) {
-        MaterialTheme.colorScheme.primaryContainer
-    } else {
-        MaterialTheme.colorScheme.tertiaryContainer
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val containerColor = when {
+        isEarlyWarning -> DelayAmber.copy(alpha = if (isDark) 0.22f else 0.16f)
+        isDeparture -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.tertiaryContainer
     }
-    val contentColor = if (isDeparture) {
-        MaterialTheme.colorScheme.onPrimaryContainer
-    } else {
-        MaterialTheme.colorScheme.onTertiaryContainer
+    val contentColor = when {
+        isEarlyWarning -> earlyAccent
+        isDeparture -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onTertiaryContainer
     }
-    val borderColor = if (isDeparture) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-    } else {
-        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+    val borderColor = when {
+        isEarlyWarning -> DelayAmber.copy(alpha = 0.72f)
+        isDeparture -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+        else -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
     }
     Surface(
         modifier = modifier,

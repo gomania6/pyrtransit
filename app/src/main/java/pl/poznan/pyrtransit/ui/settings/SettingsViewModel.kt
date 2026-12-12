@@ -228,6 +228,10 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesRepository.setMaxOriginWalkMeters(meters) }
     }
 
+    fun setMaxAccessWalkMinutes(minutes: Int) {
+        viewModelScope.launch { preferencesRepository.setMaxAccessWalkMinutes(minutes) }
+    }
+
     fun setConsiderRushHourTraffic(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setConsiderRushHourTraffic(enabled) }
     }

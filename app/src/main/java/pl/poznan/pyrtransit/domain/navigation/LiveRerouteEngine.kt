@@ -169,7 +169,7 @@ class LiveRerouteEngine(
         if (transitLegs.isEmpty()) return null
 
         val targetStopId = transitLegs.last().alightingStop.stopId
-        val currentLiveArrivalSec = currentJourney.arrivalTimeSec + state.currentLegDelaySec.coerceAtLeast(0)
+        val currentLiveArrivalSec = currentJourney.arrivalTimeSec + state.currentLegDelaySec
 
         val anchorStopName: String
         val candidates: List<TransitJourney>

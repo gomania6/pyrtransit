@@ -87,6 +87,7 @@ import pl.poznan.pyrtransit.domain.model.AddressResult
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import java.io.File
 import java.util.Locale
@@ -183,6 +184,7 @@ fun MapLocationPickerDialog(
         MapView(context).apply {
             onCreate(null)
             setMaximumFps(30)
+            MapLibrePowerHelper.enableOnDemandRendering(this)
         }
     }
     val lifecycleState = remember(mapView) {
@@ -691,6 +693,7 @@ fun TimetableStopsMapView(
         MapView(context).apply {
             onCreate(null)
             setMaximumFps(30)
+            MapLibrePowerHelper.enableOnDemandRendering(this)
         }
     }
     val lifecycleState = remember(mapView) {

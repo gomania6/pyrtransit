@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quick_tile_home">Дом</string>
+    <string name="quick_tile_work">Работа</string>
+    <string name="quick_tile_center">Центр</string>
+    <string name="schedules_search_placeholder">Поиск линии или остановки (напр. 12, Śródka)…</string>
+    <string name="schedules_section_lines">Линии</string>
+    <string name="schedules_section_stops">Остановки</string>
+    <string name="schedules_no_results">Линии и остановки не найдены</string>
+</resources>

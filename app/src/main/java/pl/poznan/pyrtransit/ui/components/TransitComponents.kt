@@ -28,8 +28,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ConfirmationNumber
-import androidx.compose.material.icons.filled.DirectionsRun
-import androidx.compose.material.icons.filled.DirectionsWalk
+import androidx.compose.material.icons.automirrored.filled.DirectionsRun
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -76,8 +76,10 @@ import pl.poznan.pyrtransit.domain.sales.JourneySalesPointHint
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.ui.localization.AppStrings
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.earlyDepartureBadge
 import pl.poznan.pyrtransit.ui.localization.onboardTicketMachineHint
 import pl.poznan.pyrtransit.ui.localization.salesPointCompactTicketLine
+import pl.poznan.pyrtransit.ui.theme.AmberDark
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LiveGreen
@@ -153,16 +155,63 @@ object TimeFormatUtils {
     }
 }
 
+@Composable
+fun earlyWarningAccentColor(): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return if (isDark) AmberDark else Color(0xFFB45309)
+}
+
+/**
+ * Предупреждающий янтарный/оранжевый бейдж опережения расписания (`-X min (przed czasem)`),
+ * используемый в виртуальном табло остановки, списке маршрутов, деталях поездки и режиме «Еду».
+ */
+@Composable
+fun EarlyDepartureBadge(
+    earlyMinutes: Int,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val s = LocalStrings.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val fgColor = earlyWarningAccentColor()
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(6.dp),
+        color = DelayAmber.copy(alpha = if (isDark) 0.20f else 0.14f),
+        border = BorderStroke(0.8.dp, DelayAmber.copy(alpha = 0.62f))
+    ) {
+        Text(
+            text = s.earlyDepartureBadge(earlyMinutes),
+            fontSize = if (compact) 9.5.sp else 10.5.sp,
+            lineHeight = if (compact) 12.sp else 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = fgColor,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(
+                horizontal = if (compact) 5.dp else 6.dp,
+                vertical = if (compact) 1.dp else 2.dp
+            )
+        )
+    }
+}
+
 /**
  * Анимированный индикатор живого сигнала транспорта:
  * плавно появляется при получении GTFS-RT и мягко пульсирует радиоволной.
+ * Красный при опоздании, янтарный при опережении графика (`przed czasem`), зелёный по расписанию.
  */
 @Composable
 fun AnimatedLiveSignal(
     isDelayed: Boolean,
+    isEarly: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    val tint = if (isDelayed) DelayRed else LiveGreen
+    val tint = when {
+        isDelayed -> DelayRed
+        isEarly -> DelayAmber
+        else -> LiveGreen
+    }
     var appeared by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { appeared = true }
 
@@ -438,12 +487,12 @@ fun CatchabilityBadge(
     val (color, icon, label) = when (info.status) {
         CatchabilityStatus.COMFORTABLE -> Triple(
             okColor,
-            Icons.Default.DirectionsWalk,
+            Icons.AutoMirrored.Filled.DirectionsWalk,
             s.catchComfortable(info.walkTimeSeconds / 60, info.marginSeconds / 60)
         )
         CatchabilityStatus.HURRY -> Triple(
             warnColor,
-            Icons.Default.DirectionsRun,
+            Icons.AutoMirrored.Filled.DirectionsRun,
             s.catchHurry((info.walkTimeSeconds + 30) / 60, info.secondsUntilDeparture / 60)
         )
         CatchabilityStatus.TOO_TIGHT -> Triple(

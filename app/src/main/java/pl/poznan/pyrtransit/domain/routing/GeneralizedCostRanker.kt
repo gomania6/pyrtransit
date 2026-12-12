@@ -389,6 +389,14 @@ object GeneralizedCostRanker {
             val aLastTrip = a.transitLegs.lastOrNull()?.tripId
             val dominated = journeys.any { b ->
                 if (b === a || b.id == a.id) return@any false
+                // Защищаем сохранённый постобработкой прямой рейс («Bezpośrednio») от вытеснения пересадочным вариантом
+                if (a.alternativeTag == JourneyAlternativeTag.DIRECT &&
+                    a.transferCount == 0 &&
+                    a.transitLegs.size == 1 &&
+                    b.transferCount > 0
+                ) {
+                    return@any false
+                }
                 val bFirstLeg = b.transitLegs.firstOrNull()
                 val bFirstRoute = bFirstLeg?.routeShortName.orEmpty()
                 val bLineChain = lineChainSignature(b)
@@ -734,6 +742,67 @@ object GeneralizedCostRanker {
             }
         }
         return bestByTripChain.values.toList()
+    }
+
+    /**
+     * Постобработка сохранения беспересадочных маршрутов («Bezpośrednio») поверх результатов Парето
+     * без изменения базового правила Парето-доминирования внутри цикла Range-RAPTOR:
+     * 1. Находит лучший вариант с пересадками (`bestTransfer`).
+     * 2. Проверяет лучший действительно беспересадочный кандидат (`bestDirect`: ровно 1 транспортный сегмент, 0 пересадок).
+     * 3. Если `bestDirect` существует, не вошёл в основной Pareto-набор и проигрывает `bestTransfer`
+     *    по времени прибытия не более [maxExtraArrivalSec] (20 мин) — добавляет его в выдачу
+     *    с пометкой [JourneyAlternativeTag.DIRECT] без дублирования уже существующих карточек.
+     */
+    fun preserveDirectAlternativePostProcess(
+        paretoResults: List<TransitJourney>,
+        bestDirectCandidate: TransitJourney?,
+        limit: Int,
+        maxExtraArrivalSec: Int = RoutingConfig.DIRECT_ALTERNATIVE_MAX_EXTRA_ARRIVAL_SEC
+    ): List<TransitJourney> {
+        if (bestDirectCandidate == null) return paretoResults
+        val isTrulyDirect = bestDirectCandidate.transferCount == 0 && bestDirectCandidate.transitLegs.size == 1
+        if (!isTrulyDirect) return paretoResults
+
+        val bestTransfer = paretoResults
+            .filter { it.transferCount > 0 }
+            .minByOrNull { it.arrivalTimeSec }
+
+        val directTripId = bestDirectCandidate.transitLegs.first().tripId
+        val directChainSig = tripChainSignature(bestDirectCandidate)
+        val existingIdx = paretoResults.indexOfFirst { j ->
+            j.id == bestDirectCandidate.id ||
+                tripChainSignature(j) == directChainSig ||
+                (j.transferCount == 0 && j.transitLegs.size == 1 && j.transitLegs.first().tripId == directTripId)
+        }
+        if (existingIdx >= 0) {
+            val existing = paretoResults[existingIdx]
+            if (existing.alternativeTag == JourneyAlternativeTag.DIRECT) {
+                return paretoResults
+            }
+            val updated = paretoResults.toMutableList()
+            updated[existingIdx] = existing.copy(alternativeTag = JourneyAlternativeTag.DIRECT)
+            return updated
+        }
+
+        // Если уже есть другой прямой рейс, который не хуже кандидата — не навязываем лишний, если только нет пересадочного лидера
+        if (bestTransfer == null) {
+            return paretoResults
+        }
+        if (bestDirectCandidate.arrivalTimeSec > bestTransfer.arrivalTimeSec + maxExtraArrivalSec) {
+            return paretoResults
+        }
+
+        val taggedDirect = bestDirectCandidate.copy(alternativeTag = JourneyAlternativeTag.DIRECT)
+        val out = paretoResults.toMutableList()
+        if (out.size >= limit && limit > 1) {
+            val dropIdx = out.indexOfLast { it.id != bestTransfer.id && it.transferCount > 0 }
+                .takeIf { it >= 0 } ?: (out.lastIndex)
+            if (out[dropIdx].id != bestTransfer.id) {
+                out.removeAt(dropIdx)
+            }
+        }
+        out.add(taggedDirect)
+        return out
     }
 
     /**

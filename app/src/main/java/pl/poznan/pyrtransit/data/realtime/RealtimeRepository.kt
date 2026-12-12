@@ -240,6 +240,10 @@ class RealtimeRepository(
                 val updatedCore = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size + 32)
                 val seenInFeed = HashSet<String>(tripFeed.entity.size * 2)
                 val store = binaryStore
+                val nowSecWarsaw = Instant.ofEpochMilli(nowFetchMs)
+                    .atZone(WARSAW_ZONE)
+                    .toLocalTime()
+                    .toSecondOfDay()
                 store?.beginBackgroundDelayUpdate()
 
                 for (entity in tripFeed.entity) {
@@ -250,42 +254,22 @@ class RealtimeRepository(
 
                     val prevUpdate = tripUpdates[tripId]
                     val prevTripDelay = tripDelaysSec[tripId]
-
-                    val stopEntries = ArrayList<StopTimeDelayEntry>(tu.stop_time_update.size)
-                    for (stu in tu.stop_time_update) {
-                        val rawStuDelay = stu.departure?.delay ?: stu.arrival?.delay ?: continue
-                        val normalizedDelay = rawStuDelay.coerceAtLeast(0)
-                        val stopId = stu.stop_id?.takeIf { it.isNotBlank() }
-                        val prevStopDelay = prevUpdate?.resolveDelayForStop(
-                            stopId = stopId,
-                            stopSequence = stu.stop_sequence
+                    val matchedTripIdx = store?.findTripIndexByGtfsId(tripId) ?: -1
+                    val isBeforeTripStart = if (store != null && matchedTripIdx >= 0) {
+                        isBeforeScheduledTripStart(
+                            firstDepartureSec = store.tripFirstDepartureSec(matchedTripIdx),
+                            nowSecOfDay = nowSecWarsaw
                         )
-                        val stabilizedStopDelay = applyDelayHysteresis(
-                            previousDelaySec = prevStopDelay,
-                            incomingDelaySec = normalizedDelay
-                        )
-                        stopEntries.add(
-                            StopTimeDelayEntry(
-                                stopId = stopId,
-                                stopSequence = stu.stop_sequence,
-                                delaySeconds = stabilizedStopDelay
-                            )
-                        )
+                    } else {
+                        false
                     }
 
-                    val rawTripLevelDelay = tu.delay?.coerceAtLeast(0)
-                    val rawFallbackDelay = when {
-                        rawTripLevelDelay != null && rawTripLevelDelay > 0 -> rawTripLevelDelay
-                        stopEntries.isNotEmpty() -> stopEntries.last().delaySeconds
-                        else -> rawTripLevelDelay ?: 0
-                    }
-                    val stabilizedTripDelay = applyDelayHysteresis(
-                        previousDelaySec = prevTripDelay,
-                        incomingDelaySec = rawFallbackDelay
+                    val (stopEntries, stabilizedTripDelay, stabilizedTripLevel) = extractTripUpdateDelays(
+                        tu = tu,
+                        prevUpdate = prevUpdate,
+                        prevTripDelay = prevTripDelay,
+                        isBeforeScheduledTripStart = isBeforeTripStart
                     )
-                    val stabilizedTripLevel = rawTripLevelDelay?.let {
-                        applyDelayHysteresis(prevUpdate?.tripDelaySeconds ?: prevTripDelay, it)
-                    }
 
                     val tuVehicleNum = VehicleEquipmentMask.extractVehicleNumber(
                         vehicleId = tu.vehicle?.id,
@@ -307,14 +291,11 @@ class RealtimeRepository(
                     )
                     updatedDelays[tripId] = stabilizedTripDelay
                     updatedDetail[tripId] = updateObj
-                    if (store != null) {
-                        val idx = store.findTripIndexByGtfsId(tripId)
-                        if (idx >= 0) {
-                            store.setBackgroundLiveDelay(idx, stabilizedTripDelay)
-                            val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
-                            updatedDelays[idxKey] = stabilizedTripDelay
-                            updatedDetail[idxKey] = updateObj
-                        }
+                    if (store != null && matchedTripIdx >= 0) {
+                        store.setBackgroundLiveDelay(matchedTripIdx, stabilizedTripDelay)
+                        val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$matchedTripIdx"
+                        updatedDelays[idxKey] = stabilizedTripDelay
+                        updatedDetail[idxKey] = updateObj
                     }
                     val core = tripId.substringAfter('_', "")
                     if (core.isNotEmpty()) {
@@ -502,22 +483,44 @@ class RealtimeRepository(
     ): Int? {
         if (tripId.isNullOrBlank()) return null
         val lookupId = stripSchedulePrefixes(tripId)
-        val update = tripUpdates[tripId] ?: tripUpdates[lookupId] ?: run {
+        val rawDelay: Int = run {
+            val update = tripUpdates[tripId] ?: tripUpdates[lookupId] ?: run {
+                val core = lookupId.substringAfter('_', "")
+                if (core.isNotEmpty()) coreTripUpdates[core] else null
+            }
+            if (update != null) {
+                update.resolveDelayForStop(stopId = stopId, stopSequence = stopSequence)?.let { return@run it }
+            }
+            tripDelaysSec[tripId]?.let { return@run it }
+            tripDelaysSec[lookupId]?.let { return@run it }
             val core = lookupId.substringAfter('_', "")
-            if (core.isNotEmpty()) coreTripUpdates[core] else null
+            if (core.isNotEmpty()) {
+                tripDelaysSec.entries.firstOrNull {
+                    stripSchedulePrefixes(it.key).substringAfter('_', "") == core
+                }?.let { return@run it.value }
+            }
+            return null
         }
-        if (update != null) {
-            update.resolveDelayForStop(stopId = stopId, stopSequence = stopSequence)?.let { return it }
+
+        if (rawDelay >= 0) return rawDelay
+        // На конечной отправления (stop_sequence == 1) или до планового времени старта рейса
+        // транспорт стоит на отстое и не может считаться идущим «przed czasem».
+        if (stopSequence != null && stopSequence <= 1) return 0
+        val store = binaryStore
+        if (store != null) {
+            val idx = if (tripId.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX)) {
+                tripId.removePrefix(MmapRaptorSchedule.TRIP_IDX_PREFIX).toIntOrNull() ?: -1
+            } else {
+                store.findTripIndexByGtfsId(lookupId)
+            }
+            if (idx >= 0) {
+                val nowSec = Instant.now().atZone(WARSAW_ZONE).toLocalTime().toSecondOfDay()
+                if (isBeforeScheduledTripStart(store.tripFirstDepartureSec(idx), nowSec)) {
+                    return 0
+                }
+            }
         }
-        tripDelaysSec[tripId]?.let { return it }
-        tripDelaysSec[lookupId]?.let { return it }
-        val core = lookupId.substringAfter('_', "")
-        if (core.isNotEmpty()) {
-            tripDelaysSec.entries.firstOrNull {
-                stripSchedulePrefixes(it.key).substringAfter('_', "") == core
-            }?.let { return it.value }
-        }
-        return null
+        return rawDelay
     }
 
     fun getDelaySeconds(tripId: String): Int = getDelayForStop(tripId) ?: 0
@@ -631,7 +634,9 @@ class RealtimeRepository(
                 vehicleSec += 86_400
             }
             val diff = vehicleSec - schedSec
-            return if (diff in 0..(45 * 60)) diff else null
+            // На начальной конечной (stopSequence <= 1) транспорт стоит в отстое до старта — отрицательная задержка запрещена
+            val minDiff = if (stopSequence <= 1) 0 else -MAX_INFERRED_EARLY_SEC
+            return if (diff in minDiff..(45 * 60)) diff else null
         }
 
         fun stripSchedulePrefixes(id: String): String {
@@ -661,6 +666,114 @@ class RealtimeRepository(
          * в `VehiclePositions` в момент проезда/переключения остановки (90 сек).
          */
         const val VEHICLE_TRIP_BINDING_TTL_MS: Long = 90_000L
+
+        /** Максимальное реалистичное опережение графика на линии (5 мин = 300 с). Всё, что раньше (`< -300 с`), — отстой на конечной / артефакт трекера. */
+        const val MAX_REASONABLE_EARLY_SEC: Int = 5 * 60
+        /** Максимальное допустимое опоздание из GTFS-RT (3 часа). */
+        const val MAX_REASONABLE_DELAY_SEC: Int = 180 * 60
+        /** Максимальное опережение, вычисляемое по GPS-позиции на промежуточных остановках (5 мин = 300 с). */
+        const val MAX_INFERRED_EARLY_SEC: Int = 5 * 60
+
+        /**
+         * Проверяет, находится ли текущее время [nowSecOfDay] раньше планового отправления рейса
+         * с начальной конечной остановки ([firstDepartureSec]).
+         * В этом состоянии транспорт находится на отстое (pętla) и не может идти «przed czasem».
+         */
+        fun isBeforeScheduledTripStart(firstDepartureSec: Int, nowSecOfDay: Int): Boolean {
+            if (firstDepartureSec <= 0) return false
+            var effectiveNowSec = nowSecOfDay
+            if (firstDepartureSec >= 86_400 && effectiveNowSec < 5 * 3600) {
+                effectiveNowSec += 86_400
+            }
+            // Защита от перехода через полночь для вечерних рейсов (напр. now=23:55, firstDep=00:05)
+            val delta = firstDepartureSec - effectiveNowSec
+            return delta in 1..(12 * 3600)
+        }
+
+        /**
+         * Сохраняет знаковое целое значение `delay` из `TripUpdate` / `StopTimeEvent`
+         * (включая реальные отрицательные значения «przed czasem», `-300..-1` с).
+         * Аномальные отрицательные выбросы (`< -5 мин`, характерные для автобусов на конечной)
+         * сбрасываются в `0`, а не обрезаются в ложные `-15 мин`.
+         */
+        fun normalizeSignedDelay(rawDelaySec: Int): Int = when {
+            rawDelaySec < -MAX_REASONABLE_EARLY_SEC -> 0
+            rawDelaySec > MAX_REASONABLE_DELAY_SEC -> MAX_REASONABLE_DELAY_SEC
+            else -> rawDelaySec
+        }
+
+        /**
+         * Выбирает итоговую задержку рейса: учитывает как положительные (`> 0`), так и отрицательные (`< 0`) значения.
+         */
+        fun selectFallbackTripDelay(
+            tripLevelDelaySec: Int?,
+            stopEntries: List<StopTimeDelayEntry>
+        ): Int = when {
+            tripLevelDelaySec != null && tripLevelDelaySec != 0 -> tripLevelDelaySec
+            stopEntries.isNotEmpty() -> stopEntries.last().delaySeconds
+            else -> tripLevelDelaySec ?: 0
+        }
+
+        /**
+         * Извлекает знаковый [TripRealtimeUpdate] и общую задержку напрямую из Protobuf [pl.poznan.pyrtransit.gtfsrt.TripUpdate].
+         * Если рейс ещё не дошёл до планового старта с конечной ([isBeforeScheduledTripStart]) или остановка — начальная (`stop_sequence == 1`),
+         * отрицательные задержки (`< 0`) подавляются в `0`, чтобы транспорт на конечной не отображался как «przed czasem».
+         */
+        fun extractTripUpdateDelays(
+            tu: pl.poznan.pyrtransit.gtfsrt.TripUpdate,
+            prevUpdate: TripRealtimeUpdate? = null,
+            prevTripDelay: Int? = null,
+            isBeforeScheduledTripStart: Boolean = false
+        ): Triple<List<StopTimeDelayEntry>, Int, Int?> {
+            val stopEntries = ArrayList<StopTimeDelayEntry>(tu.stop_time_update.size)
+            for (stu in tu.stop_time_update) {
+                val rawStuDelay = stu.departure?.delay ?: stu.arrival?.delay ?: continue
+                val baseNorm = normalizeSignedDelay(rawStuDelay)
+                val isOriginStop = stu.stop_sequence != null && stu.stop_sequence <= 1
+                val normalizedDelay = if (isBeforeScheduledTripStart || isOriginStop) {
+                    baseNorm.coerceAtLeast(0)
+                } else {
+                    baseNorm
+                }
+                val stopId = stu.stop_id?.takeIf { it.isNotBlank() }
+                val prevStopDelay = prevUpdate?.resolveDelayForStop(
+                    stopId = stopId,
+                    stopSequence = stu.stop_sequence
+                )
+                val stabilizedStopDelay = applyDelayHysteresis(
+                    previousDelaySec = prevStopDelay,
+                    incomingDelaySec = normalizedDelay
+                )
+                stopEntries.add(
+                    StopTimeDelayEntry(
+                        stopId = stopId,
+                        stopSequence = stu.stop_sequence,
+                        delaySeconds = stabilizedStopDelay
+                    )
+                )
+            }
+            val rawTripLevelDelay = tu.delay?.let(::normalizeSignedDelay)?.let { d ->
+                if (isBeforeScheduledTripStart) d.coerceAtLeast(0) else d
+            }
+            val rawFallbackDelay = selectFallbackTripDelay(
+                tripLevelDelaySec = rawTripLevelDelay,
+                stopEntries = stopEntries
+            ).let { d ->
+                if (isBeforeScheduledTripStart) d.coerceAtLeast(0) else d
+            }
+            val stabilizedTripDelay = applyDelayHysteresis(
+                previousDelaySec = prevTripDelay,
+                incomingDelaySec = rawFallbackDelay
+            ).let { d ->
+                if (isBeforeScheduledTripStart) d.coerceAtLeast(0) else d
+            }
+            val stabilizedTripLevel = rawTripLevelDelay?.let {
+                applyDelayHysteresis(prevUpdate?.tripDelaySeconds ?: prevTripDelay, it)
+            }?.let { d ->
+                if (isBeforeScheduledTripStart) d.coerceAtLeast(0) else d
+            }
+            return Triple(stopEntries, stabilizedTripDelay, stabilizedTripLevel)
+        }
 
         /**
          * Применяет гистерезис [hysteresisSec] к новому значению задержки GTFS-RT:

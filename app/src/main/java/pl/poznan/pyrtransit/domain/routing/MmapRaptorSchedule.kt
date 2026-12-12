@@ -127,6 +127,21 @@ class MmapRaptorSchedule(
     override val patternCount: Int = store.numPatterns
     override val tripCount: Int = store.numTrips
 
+    override val graphVersionHash: Long by lazy {
+        var h = 1125899906842597L
+        h = 31L * h + store.crc32
+        h = 31L * h + store.baseEpochDay
+        h = 31L * h + dayOffset
+        h = 31L * h + serviceDateYyyymmdd
+        h = 31L * h + store.numStops
+        h = 31L * h + store.numPatterns
+        h = 31L * h + store.numTrips
+        h = 31L * h + store.numStopTimes
+        h = 31L * h + store.file.length()
+        h = 31L * h + store.file.lastModified()
+        h
+    }
+
     override val stopIds: Array<String> get() = uiCache.stopIds
     override val stopNames: Array<String> get() = uiCache.stopNames
     override val stopLats: DoubleArray get() = uiCache.stopLats

@@ -39,7 +39,7 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.AddLocationAlt
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MyLocation
@@ -131,6 +131,8 @@ import pl.poznan.pyrtransit.ui.components.LocalMapMaxFps
 import pl.poznan.pyrtransit.ui.components.LocalShowMapLandmarks
 import pl.poznan.pyrtransit.ui.components.OfflineMapStyleHelper
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
+import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import java.io.File
 import java.util.UUID
 import kotlin.math.cos
@@ -300,7 +302,7 @@ fun FavoriteTransfersSubpage(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.CompareArrows,
+                                        imageVector = Icons.AutoMirrored.Filled.CompareArrows,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(26.dp)
@@ -590,35 +592,10 @@ private fun FavoriteTransferMapBuilderDialog(
         MapView(context).apply {
             onCreate(null)
             setMaximumFps(30)
+            MapLibrePowerHelper.enableOnDemandRendering(this)
         }
     }
-    DisposableEffect(lifecycleOwner, mapView) {
-        var destroyed = false
-        fun destroyOnce() {
-            if (!destroyed) {
-                destroyed = true
-                mapView.onPause()
-                mapView.onStop()
-                mapView.onDestroy()
-            }
-        }
-        val observer = LifecycleEventObserver { _, event ->
-            if (destroyed) return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> destroyOnce()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            destroyOnce()
-        }
-    }
+    BindMapViewLifecycle(mapView = mapView, lifecycleOwner = lifecycleOwner)
 
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current

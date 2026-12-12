@@ -113,6 +113,8 @@ import pl.poznan.pyrtransit.data.location.ReverseGeocoder
 import pl.poznan.pyrtransit.domain.model.AddressResult
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
+import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import java.io.File
 import java.util.Locale
@@ -287,35 +289,10 @@ fun MapPinPickerDialog(
         MapView(context).apply {
             onCreate(null)
             setMaximumFps(30)
+            MapLibrePowerHelper.enableOnDemandRendering(this)
         }
     }
-    DisposableEffect(lifecycleOwner, mapView) {
-        var destroyed = false
-        fun destroyOnce() {
-            if (!destroyed) {
-                destroyed = true
-                mapView.onPause()
-                mapView.onStop()
-                mapView.onDestroy()
-            }
-        }
-        val observer = LifecycleEventObserver { _, event ->
-            if (destroyed) return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_START -> mapView.onStart()
-                Lifecycle.Event.ON_RESUME -> mapView.onResume()
-                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
-                Lifecycle.Event.ON_STOP -> mapView.onStop()
-                Lifecycle.Event.ON_DESTROY -> destroyOnce()
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            destroyOnce()
-        }
-    }
+    BindMapViewLifecycle(mapView = mapView, lifecycleOwner = lifecycleOwner)
 
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current

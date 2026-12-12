@@ -60,7 +60,8 @@ data class StopBoardDeparture(
     val hasRealtimeSignal: Boolean,
     val isApproaching: Boolean,
     val isOnDemand: Boolean,
-    val matchedVehicleId: String?
+    val matchedVehicleId: String?,
+    val effectiveDepartureEpochMs: Long = 0L
 )
 
 @Immutable
@@ -91,10 +92,33 @@ object StopVirtualBoardBuilder {
 
     const val DEFAULT_WINDOW_MINUTES: Int = 120
     const val DEFAULT_MAX_DEPARTURES: Int = 40
+    /** Порог удаления ушедших рейсов с виртуального табло остановки: 30 секунд (30_000 мс) после расчётного отправления. */
+    const val DEPARTED_CUTOFF_SEC: Int = 30
+    const val DEPARTED_CUTOFF_MS: Long = DEPARTED_CUTOFF_SEC * 1_000L
     /** Максимальное расстояние между платформами с одним названием для объединения в один кружок на карте. */
     const val SAME_NAME_CLUSTER_RADIUS_METERS: Double = 650.0
     private const val MAX_LOOKBACK_FOR_DELAYED_SEC: Int = 45 * 60
     private const val OVERNIGHT_CUTOFF_SEC: Int = 5 * 3600
+
+    /**
+     * Фильтрует отправления табло относительно текущего системного времени [nowEpochMs]:
+     * удаляет рейсы, фактическое/расчётное время отправления которых прошло более [cutoffMs] назад
+     * (`effectiveDepartureEpochMs < nowEpochMs - cutoffMs`), и учитывает выбранный фильтр линии [lineFilter].
+     */
+    fun filterActiveDepartures(
+        departures: List<StopBoardDeparture>,
+        nowEpochMs: Long,
+        lineFilter: String? = null,
+        cutoffMs: Long = DEPARTED_CUTOFF_MS
+    ): List<StopBoardDeparture> {
+        val cleanLine = lineFilter?.trim()?.takeIf { it.isNotEmpty() }
+        val cutoffEpochMs = nowEpochMs - cutoffMs
+        return departures.filter { dep ->
+            val timeOk = dep.effectiveDepartureEpochMs == 0L || dep.effectiveDepartureEpochMs >= cutoffEpochMs
+            val lineOk = cleanLine == null || dep.routeShortName.equals(cleanLine, ignoreCase = true)
+            timeOk && lineOk
+        }
+    }
 
     /**
      * Объединяет отдельные платформы [StopPlatformInfo] с одинаковым нормализованным названием
@@ -184,7 +208,8 @@ object StopVirtualBoardBuilder {
         windowMinutes: Int = DEFAULT_WINDOW_MINUTES,
         maxDepartures: Int = DEFAULT_MAX_DEPARTURES,
         nowEpochMs: Long = System.currentTimeMillis(),
-        zonesOverride: List<String>? = null
+        zonesOverride: List<String>? = null,
+        routeShortNameFilter: String? = null
     ): StopVirtualBoard {
         val windowSec = windowMinutes.coerceIn(15, 360) * 60
         val vehicleByTripKey = buildVehicleLookup(vehicles)
@@ -260,19 +285,21 @@ object StopVirtualBoardBuilder {
                             val stopSeq = pos + 1
                             val liveDelay = delayProvider(tripId, sId, stopSeq)
                             val matchedVehicle = findVehicleForTrip(tripId, vehicleByTripKey)
-                            val effectiveDelay = liveDelay ?: matchedVehicle?.inferredDelaySeconds ?: 0
+                            val rawDelay = liveDelay ?: matchedVehicle?.inferredDelaySeconds ?: 0
+                            // На начальной конечной остановке (pos == 0) транспорт в отстое перед стартом рейса
+                            // не может отправляться «przed czasem» (отрицательные задержки обнуляем).
+                            val effectiveDelay = if (pos == 0 && rawDelay < 0) 0 else rawDelay
                             val hasRealtime = liveDelay != null || matchedVehicle != null
                             val predSec = effectiveSchedSec + effectiveDelay
                             val deltaSec = predSec - nowTimeSec
 
                             if (deltaSec > windowSec) return
 
-                            val isApproaching = when {
-                                deltaSec > 0 -> deltaSec <= 59
-                                deltaSec >= -DepartureStatusResolver.STATIC_DEPARTURE_GRACE_SEC -> true
-                                matchedVehicle != null && -deltaSec <= DepartureStatusResolver.SPATIAL_LOCK_GRACE_SEC -> true
-                                else -> return
-                            }
+                            val effectiveDepartureEpochMs = nowEpochMs + deltaSec * 1_000L
+                            // Удаляем рейсы, фактическое/расчётное время отправления которых прошло более 30 секунд назад
+                            if (effectiveDepartureEpochMs < nowEpochMs - DEPARTED_CUTOFF_MS) return
+
+                            val isApproaching = deltaSec <= 59
 
                             departures.add(
                                 StopBoardDeparture(
@@ -292,7 +319,8 @@ object StopVirtualBoardBuilder {
                                     hasRealtimeSignal = hasRealtime,
                                     isApproaching = isApproaching,
                                     isOnDemand = sched.tripIsOnDemandAt(tIdx, pos),
-                                    matchedVehicleId = matchedVehicle?.vehicleId
+                                    matchedVehicleId = matchedVehicle?.vehicleId,
+                                    effectiveDepartureEpochMs = effectiveDepartureEpochMs
                                 )
                             )
                         }
@@ -357,10 +385,16 @@ object StopVirtualBoardBuilder {
             )
         )
 
-        val limitedDepartures = if (departures.size > maxDepartures) {
-            departures.subList(0, maxDepartures).toList()
+        val cleanLineFilter = routeShortNameFilter?.trim()?.takeIf { it.isNotEmpty() }
+        val filteredForBoard = if (cleanLineFilter != null) {
+            departures.filter { it.routeShortName.equals(cleanLineFilter, ignoreCase = true) }
         } else {
             departures
+        }
+        val limitedDepartures = if (filteredForBoard.size > maxDepartures) {
+            filteredForBoard.subList(0, maxDepartures).toList()
+        } else {
+            filteredForBoard
         }
 
         val resolvedZones = (zonesOverride?.takeIf { it.isNotEmpty() } ?: listOf(primaryPlatform.zoneId))
