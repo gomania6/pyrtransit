@@ -920,7 +920,8 @@ object GeneralizedCostRanker {
                 true
             } else {
                 val nearbyInWindow = nearbyFast.filter { n ->
-                    abs(n.arrivalTimeSec - j.arrivalTimeSec) <= RoutingConfig.LONG_WALK_COMPARISON_WINDOW_SEC
+                    n.departureTimeSec >= j.departureTimeSec - 5 * 60 &&
+                        abs(n.arrivalTimeSec - j.arrivalTimeSec) <= RoutingConfig.LONG_WALK_COMPARISON_WINDOW_SEC
                 }
                 if (nearbyInWindow.isEmpty()) {
                     true

@@ -2756,6 +2756,88 @@ class RaptorEngine(
         return IntArray(0)
     }
 
+    /**
+     * Проверяет, находится ли стартовая точка в редкой пригородной зоне:
+     * возвращает `true`, если с найденных остановок доступно `<= SPARSE_ORIGIN_MAX_UNIQUE_LINES` (2)
+     * уникальных разрешённых линий или `<= SPARSE_ORIGIN_MAX_HOUR_DEPARTURES` (3) отправлений за ближайший час.
+     * В плотном центре города завершается досрочно за < 0.1 мс.
+     */
+    private fun isSparseOriginAccess(
+        data: RaptorSchedule,
+        accesses: List<OriginAccess>,
+        referenceTimeSec: Int,
+        tripSettings: TripSettings
+    ): Boolean {
+        if (accesses.isEmpty()) return true
+        val windowEndSec = referenceTimeSec + 3600
+        val uniqueLines = HashSet<String>(8)
+        var departuresInHour = 0
+        val seenTrips = HashSet<Int>(8)
+        for (access in accesses) {
+            val stopIdx = access.stopIdx
+            if (stopIdx !in 0 until data.stopCount) continue
+            val minStopDep = referenceTimeSec + access.walkSeconds
+            val maxStopDep = windowEndSec + access.walkSeconds
+            val pStart = data.stopPatternStart(stopIdx)
+            val pEnd = data.stopPatternEnd(stopIdx)
+            for (idx in pStart until pEnd) {
+                val p = data.stopPatternAt(idx)
+                val shortName = data.patternRouteShortName[p]
+                if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) continue
+                val pos = data.stopPatternPosAt(idx)
+                if (pos >= data.patternStopCount(p) - 1) continue
+                uniqueLines.add(shortName.trim().uppercase())
+
+                if (departuresInHour <= RoutingConfig.SPARSE_ORIGIN_MAX_HOUR_DEPARTURES) {
+                    val tStart = data.patternTripStart(p)
+                    val tEnd = data.patternTripEnd(p)
+                    var lo = tStart
+                    var hi = tEnd
+                    while (lo < hi) {
+                        val mid = (lo + hi) ushr 1
+                        if (data.tripDepartureAt(mid, pos) < minStopDep) lo = mid + 1 else hi = mid
+                    }
+                    for (t in lo until tEnd) {
+                        if (!data.isTripActiveOnTargetDay(t)) continue
+                        val sched = data.tripDepartureAt(t, pos)
+                        if (sched > maxStopDep) break
+                        if (!data.tripCanBoardAt(t, pos)) continue
+                        if (tripSettings.lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
+                        if (seenTrips.add(t)) {
+                            departuresInHour++
+                            if (departuresInHour > RoutingConfig.SPARSE_ORIGIN_MAX_HOUR_DEPARTURES) break
+                        }
+                    }
+                    if (departuresInHour <= RoutingConfig.SPARSE_ORIGIN_MAX_HOUR_DEPARTURES &&
+                        minStopDep < 6 * 3600 &&
+                        data.hasOvernightTrips
+                    ) {
+                        for (t in tEnd - 1 downTo tStart) {
+                            if (data.tripFirstDepartureSec(t) < OVERNIGHT_SCAN_FLOOR_SEC) break
+                            if (!data.isTripActiveOnPrevDay(t)) continue
+                            val rawSched = data.tripDepartureAt(t, pos)
+                            if (rawSched < 86_400) continue
+                            if (!data.tripCanBoardAt(t, pos)) continue
+                            if (tripSettings.lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
+                            val effDep = rawSched - 86_400
+                            if (effDep in minStopDep..maxStopDep && seenTrips.add(t)) {
+                                departuresInHour++
+                                if (departuresInHour > RoutingConfig.SPARSE_ORIGIN_MAX_HOUR_DEPARTURES) break
+                            }
+                        }
+                    }
+                }
+                if (uniqueLines.size > RoutingConfig.SPARSE_ORIGIN_MAX_UNIQUE_LINES &&
+                    departuresInHour > RoutingConfig.SPARSE_ORIGIN_MAX_HOUR_DEPARTURES
+                ) {
+                    return false
+                }
+            }
+        }
+        return uniqueLines.size <= RoutingConfig.SPARSE_ORIGIN_MAX_UNIQUE_LINES ||
+            departuresInHour <= RoutingConfig.SPARSE_ORIGIN_MAX_HOUR_DEPARTURES
+    }
+
     private fun resolveGeneralQuery(
         data: RaptorSchedule,
         originStopId: String?,
@@ -2832,7 +2914,7 @@ class RaptorEngine(
             )
             originAccesses = ownAccesses + nearbyAccesses
         } else {
-            originAccesses = findNearbyAccesses(
+            val initialAccesses = findNearbyAccesses(
                 data = data,
                 lat = originLat,
                 lon = originLon,
@@ -2844,6 +2926,28 @@ class RaptorEngine(
                 excludedDiagnosticsOut = diagExcluded,
                 usedOutOfRadiusFallbackOut = fallbackFlag
             )
+            val canExpandSparse = tripSettings.maxAccessWalkMinutes >= RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES &&
+                (effectiveOriginRadiusMeters < RoutingConfig.SPARSE_ORIGIN_MAX_WALK_METERS ||
+                    effectiveAccessWalkSec < RoutingConfig.SPARSE_ORIGIN_MAX_WALK_SECONDS)
+            originAccesses = if (canExpandSparse && isSparseOriginAccess(data, initialAccesses, referenceTimeSec, tripSettings)) {
+                val sparseRadius = maxOf(effectiveOriginRadiusMeters, RoutingConfig.SPARSE_ORIGIN_MAX_WALK_METERS)
+                val sparseWalkSec = maxOf(effectiveAccessWalkSec, RoutingConfig.SPARSE_ORIGIN_MAX_WALK_SECONDS)
+                diagExcluded?.clear()
+                findNearbyAccesses(
+                    data = data,
+                    lat = originLat,
+                    lon = originLon,
+                    maxMeters = sparseRadius,
+                    tripSettings = tripSettings,
+                    maxStopGroups = maxStopGroups,
+                    maxRoadWalkMeters = nightRoadCapMeters?.let { maxOf(it, sparseRadius) },
+                    maxWalkSeconds = sparseWalkSec,
+                    excludedDiagnosticsOut = diagExcluded,
+                    usedOutOfRadiusFallbackOut = fallbackFlag
+                ).ifEmpty { initialAccesses }
+            } else {
+                initialAccesses
+            }
             if (originAccesses.isEmpty()) return null
             resolvedOriginLat = originLat
             resolvedOriginLon = originLon
@@ -3037,7 +3141,7 @@ class RaptorEngine(
         )
         val diagExcluded = if (collectOriginDiagnostics) ArrayList<OriginStopCandidateDiagnostic>() else null
         val fallbackFlag = if (collectOriginDiagnostics) BooleanArray(1) else null
-        val rawAccesses = findNearbyAccesses(
+        val initialRawAccesses = findNearbyAccesses(
             data = data,
             lat = originLat,
             lon = originLon,
@@ -3048,6 +3152,27 @@ class RaptorEngine(
             excludedDiagnosticsOut = diagExcluded,
             usedOutOfRadiusFallbackOut = fallbackFlag
         )
+        val canExpandSparse = tripSettings.maxAccessWalkMinutes >= RoutingConfig.DEFAULT_ACCESS_WALK_MINUTES &&
+            (effectiveWalkRadius < RoutingConfig.SPARSE_ORIGIN_MAX_WALK_METERS ||
+                effectiveAccessWalkSec < RoutingConfig.SPARSE_ORIGIN_MAX_WALK_SECONDS)
+        val rawAccesses = if (canExpandSparse && isSparseOriginAccess(data, initialRawAccesses, referenceTimeSec, tripSettings)) {
+            val sparseRadius = maxOf(effectiveWalkRadius, RoutingConfig.SPARSE_ORIGIN_MAX_WALK_METERS)
+            val sparseWalkSec = maxOf(effectiveAccessWalkSec, RoutingConfig.SPARSE_ORIGIN_MAX_WALK_SECONDS)
+            diagExcluded?.clear()
+            findNearbyAccesses(
+                data = data,
+                lat = originLat,
+                lon = originLon,
+                maxMeters = sparseRadius,
+                tripSettings = tripSettings,
+                maxRoadWalkMeters = if (isNightWalkWindow) maxOf(RoutingConfig.NIGHT_MAX_WALK_METERS, sparseRadius) else null,
+                maxWalkSeconds = sparseWalkSec,
+                excludedDiagnosticsOut = diagExcluded,
+                usedOutOfRadiusFallbackOut = fallbackFlag
+            ).ifEmpty { initialRawAccesses }
+        } else {
+            initialRawAccesses
+        }
         val accesses = rawAccesses.filter { it.stopIdx !in ownTargetSet }
         if (accesses.isEmpty()) return null
         return ResolvedQuery(

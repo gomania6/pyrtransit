@@ -64,6 +64,16 @@ object RoutingConfig {
     const val NIGHT_MAX_ACCESS_WALK_SECONDS: Int = 30 * 60
     const val NIGHT_WALK_ONLY_MAX_METERS: Double = 2300.0
 
+    /**
+     * Адаптивное расширение стартового пешего подхода для пригородов и зон с редким транспортом:
+     * если в стандартном радиусе доступно `<= 2` уникальных линий или `<= 3` отправлений за 60 мин,
+     * радиус автоматически расширяется до 1600 м и 20 мин пешком (не ниже пользовательского лимита).
+     */
+    const val SPARSE_ORIGIN_MAX_UNIQUE_LINES: Int = 2
+    const val SPARSE_ORIGIN_MAX_HOUR_DEPARTURES: Int = 3
+    const val SPARSE_ORIGIN_MAX_WALK_METERS: Double = 1600.0
+    const val SPARSE_ORIGIN_MAX_WALK_SECONDS: Int = 20 * 60
+
     /** Пороги анти-спама длинными подходами днём при наличии >= 2 быстрых вариантов в радиусе 500 м (внутри 25-минутного окна прибытия). */
     const val NEARBY_FAST_STOP_RADIUS_METERS: Int = 500
     const val LONG_WALK_SUPPRESS_THRESHOLD_SEC: Int = 15 * 60
