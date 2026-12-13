@@ -8,7 +8,7 @@
   <p>
     <img src="https://img.shields.io/badge/API-26%2B-15803D?style=flat-square&logo=android&logoColor=white" alt="Min SDK 26+" />
     <img src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0.21" />
-    <img src="https://img.shields.io/badge/Version-1.0.22.121226-0D3D27?style=flat-square" alt="Version 1.0.22.121226" />
+    <img src="https://img.shields.io/badge/Version-1.0.23.131226-0D3D27?style=flat-square" alt="Version 1.0.23.131226" />
     <a href="https://github.com/gomania6/pyrtransit/releases/latest">
       <img src="https://img.shields.io/github/v/release/gomania6/pyrtransit?style=flat-square&color=0284C7&label=Release" alt="Latest Release" />
     </a>
@@ -70,9 +70,9 @@ Aplikacja obsługuje tramwaje i autobusy **ZTM Poznań** (strefy **A / B / C / D
 
 ### Current Project Status
 - **Application ID:** `pl.poznan.pyrtransit`
-- **Version:** `1.0.22.121226` (`versionCode = 23`)
+- **Version:** `1.0.23.131226` (`versionCode = 24`)
 - **Latest snapshot in `version.json`:** `3,553` stops (`198` rail stops), `1,963` patterns, `52,771` trips (`1,484` rail trips), `1,214,779` stop times, `14,542` precomputed transfers.
-- **Unit tests:** `249/249 passed` across 38 test source files (verified via `:app:testDebugUnitTest`).
+- **Unit tests:** `253/253 passed` across 39 test suites (verified via `:app:testDebugUnitTest`).
 - **Release build:** Signed `app-release.apk` builds with R8 minification, `shrinkResources`, and `lintVitalRelease` (`arm64-v8a`, `armeabi-v7a`).
 - **Source availability:** Source-available for non-commercial use under [PolyForm Noncommercial 1.0.0](LICENSE) (visual branding and name reserved).
 
@@ -208,7 +208,7 @@ flowchart TB
         Room["Room DBs<br/>(GtfsDatabase fallback,<br/>UserNavigationDatabase)"]
         Prefs["PreferencesRepository<br/>(DataStore)"]
         Ped["PedestrianRouter<br/>(PTWG A* + WalkingRouteProvider)"]
-        Geo["AddressSearchProvider<br/>(FTS5 + Room cache + Photon/Nominatim)"]
+        Geo["AddressSearchProvider<br/>(Offline SQLite FTS5 + Room cache + Android Geocoder)"]
         RT["RealtimeRepository<br/>(GtfsRtClient + Wire Protobuf)"]
         Aux["VehicleDictionaryRepository<br/>SalesPointsRepository<br/>ZtmAlertsRepository"]
         Sync["GtfsSyncWorker<br/>PrebuiltDbDownloader / MapDownloader"]
@@ -217,7 +217,7 @@ flowchart TB
     subgraph External["External Open-Data Sources"]
         ZTM["ZTM Poznań GTFS / GTFS-RT<br/>Vehicle Dict / Sales API / Alerts"]
         GHR["GitHub Releases<br/>(schedule-latest, schedule-prev, map-v1)"]
-        OSM["OSM Services<br/>(OSRM Foot / Photon / Nominatim)"]
+        OSM["OSM Services<br/>(Debug-only OSRM Foot / System Geocoder)"]
     end
 
     VMs --> RE
@@ -352,9 +352,10 @@ Defined in [`RaptorRouteCache.kt`](app/src/main/java/pl/poznan/pyrtransit/domain
 | **ZTM Alerts (*Komunikaty*)** | `feeds.pb` → RSS (`ztm.poznan.pl/pl/komunikaty/rss`) / HTML fallback | Cached locally in `ztm_alerts_cache.json` (in-memory/disk TTL managed by `ZtmAlertsRepository`). | Last cached alerts available offline |
 | **Vehicle Equipment Dictionary** | `ztm.poznan.pl/.../getGtfsRtFile?file=vehicle_dictionary.csv` | Cached atomically in `ztm_vehicle_dictionary.csv`; synced every **5 days** in background. | **100% offline** from cache |
 | **Ticket Sales Network** | `ztm.poznan.pl/wp-json/ztm-api/v1/getSalesNetwork` (fallback: `sprzedaz-biletow` page) | Cached atomically in `ztm_sales_points.json` (active points only); synced every **7 days** in background. | **100% offline** from cache |
-| **Vector Map, Pedestrian Graph & Address DB** | Protomaps build + OpenStreetMap (via `pyosmium`) | Manual CI workflow `.github/workflows/build-poznan-map.yml` (`workflow_dispatch`, bbox `16.65,52.28,17.15,52.53`, `maxzoom=15`) → GitHub Releases (`map-v1`). Verified by SHA-256 and atomically replaced. | **100% offline** once downloaded |
-| **Geocoding (online fallback)** | `Photon` → `Nominatim` → Android `Geocoder` | Used only when offline FTS5 DB & Room `geocoded_address_cache` lack matches; hard `1500 ms` timeout; results saved to Room. | Local FTS5 + Room cache work offline |
-| **Walking Route Refinement** | `routing.openstreetmap.de/routed-foot/route/v1/foot/...` (OSRM) | Non-blocking background refinement (`callTimeout = 2000 ms`) for legs not covered by local `pedestrian_graph.bin`. | Offline A* / `haversine` estimate works offline |
+| **Vector Map, Pedestrian Graph & Address DB** | Protomaps build + OpenStreetMap (via `pyosmium`) | Manual CI workflow `.github/workflows/build-poznan-map.yml` (`workflow_dispatch`, bbox `16.65,52.28,17.15,52.53`, `maxzoom=15`) → GitHub Releases (`map-v1`). Verified by SHA-256 and atomically replaced. | Offline geometry/routing/addresses once downloaded *(map text glyphs currently fetch from `protomaps.github.io` until cached)* |
+| **Geocoding** | Offline SQLite FTS5 (`poznan_addresses.db`) + Room `geocoded_address_cache` with fallback to system `Android Geocoder` *(no public Photon/Nominatim demo instances in production builds)* | Used offline-first; system `Android Geocoder` is only queried when local FTS5 & Room cache have no matches (`1500 ms` timeout), and results are cached in Room. | Local FTS5 + Room cache work 100% offline |
+| **Walking Route Refinement** | Offline `pedestrian_graph.bin` A* *(+ optional OSRM `routing.openstreetmap.de` in `debug` builds only; disabled in `release`)* | Non-blocking background refinement (`callTimeout = 2000 ms`) in debug builds only. | Offline A* / `haversine` estimate works offline |
+| **Open-Source Licenses** | Built-in `OpenSourceLicensesScreen` backed by generated `app/src/main/assets/licenses/third_party_licenses.json` (`122` production dependencies) | Generated and verified via Gradle (`:app:generateThirdPartyLicenses` / `:app:verifyThirdPartyLicenses`). | **100% offline** (bundled in APK assets) |
 
 *No API keys, tokens, or private endpoints are required or committed in the repository.*
 
@@ -474,7 +475,7 @@ pyrtransit/
 No Android Studio installation is required — everything runs via the Gradle Wrapper and Android SDK command-line tools.
 
 ### Prerequisites
-- **JDK 17 or JDK 21** (Gradle `8.9` + AGP `8.7.3` compile to JVM 17; local builds in this workspace use **JDK 21**).
+- **JDK 21** (or **JDK 17**): Gradle `8.9` + AGP `8.7.3` compile to JVM 17 and are **incompatible with JDK 25+**. If multiple JDKs are installed on your system, explicitly set `JAVA_HOME` to **JDK 21** before invoking Gradle.
 - **Android SDK** with `platforms;android-35` and `build-tools` configured in `local.properties` (`sdk.dir=...`).
 
 ### Clone the Repository
@@ -511,8 +512,16 @@ Alternatively, supply environment variables: `KEYSTORE_PATH`, `KEYSTORE_PASSWORD
 Output: `app/build/outputs/apk/release/app-release.apk` (minified with R8, `shrinkResources`, ABIs `arm64-v8a` & `armeabi-v7a`).
 
 ### Run Unit Tests
+Currently **253 unit tests** across **39 test suites**:
 ```bash
 ./gradlew :app:testDebugUnitTest
+```
+
+### Generate & Verify Third-Party Open-Source Licenses
+Regenerates and verifies `app/src/main/assets/licenses/third_party_licenses.json` (122 production dependencies displayed in `OpenSourceLicensesScreen`):
+```bash
+./gradlew :app:generateThirdPartyLicenses
+./gradlew :app:verifyThirdPartyLicenses
 ```
 
 ### Install and Launch via `adb`
@@ -567,6 +576,7 @@ See [`AGENT.md`](AGENT.md) and [`changelog.md`](changelog.md): when making meani
 - **No automated CI build/test workflow for Android APK:** `.github/workflows/` currently automates schedule and map data releases, not Android Gradle builds/tests.
 - **Manual map rebuilds:** `build-poznan-map.yml` is triggered manually (`workflow_dispatch`) rather than on a schedule.
 - **Real-device performance variance:** Synthetic JVM benchmarks do not fully represent low-end Android storage/CPU variance during cold `Full` searches on sparse suburban routes.
+- **Upstream MapLibre native license notices:** The upstream AAR `org.maplibre.gl:android-sdk:11.13.5` does not bundle nested `LICENSE`/`NOTICE` files for statically linked native C/C++ dependencies inside `libmaplibre.so` (`third_party_licenses.json` displays the root `BSD-2-Clause` license declared in its POM).
 
 ### Suggested Future Roadmap *(Planned / Ideas — Not Currently Implemented)*
 - Wire `RaptorRouteCache.singleFlight()` and diagnose why consecutive device searches reported `Cache: MISS` in `RouteTimeline`.

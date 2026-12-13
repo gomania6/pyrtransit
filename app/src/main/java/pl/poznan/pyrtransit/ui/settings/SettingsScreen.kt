@@ -206,6 +206,7 @@ private enum class SettingsSubpage {
     DATA_AND_SCHEDULE,
     APPEARANCE,
     ABOUT,
+    OPEN_SOURCE_LICENSES,
     DEVELOPER
 }
 
@@ -227,7 +228,11 @@ fun SettingsScreen(
     var toastMessage by remember { mutableStateOf<PyrToastMessage?>(null) }
 
     BackHandler(enabled = currentSubpage != SettingsSubpage.ROOT) {
-        currentSubpage = SettingsSubpage.ROOT
+        currentSubpage = if (currentSubpage == SettingsSubpage.OPEN_SOURCE_LICENSES) {
+            SettingsSubpage.ABOUT
+        } else {
+            SettingsSubpage.ROOT
+        }
     }
 
     val topBarTitle = when (currentSubpage) {
@@ -238,6 +243,7 @@ fun SettingsScreen(
         SettingsSubpage.DATA_AND_SCHEDULE -> s.settingsDataScheduleCategoryTitle
         SettingsSubpage.APPEARANCE -> s.appearanceSection
         SettingsSubpage.ABOUT -> s.aboutSectionTitle
+        SettingsSubpage.OPEN_SOURCE_LICENSES -> s.openSourceLicensesTitle
         SettingsSubpage.DEVELOPER -> s.devModeSectionTitle()
     }
 
@@ -269,7 +275,9 @@ fun SettingsScreen(
                             if (showNavBack) {
                                 IconButton(
                                     onClick = {
-                                        if (currentSubpage != SettingsSubpage.ROOT) {
+                                        if (currentSubpage == SettingsSubpage.OPEN_SOURCE_LICENSES) {
+                                            currentSubpage = SettingsSubpage.ABOUT
+                                        } else if (currentSubpage != SettingsSubpage.ROOT) {
                                             currentSubpage = SettingsSubpage.ROOT
                                         } else {
                                             onBack()
@@ -352,10 +360,15 @@ fun SettingsScreen(
                             tone = PyrToastTone.Success
                         )
                     },
+                    onOpenThirdPartyLicenses = {
+                        currentSubpage = SettingsSubpage.OPEN_SOURCE_LICENSES
+                    },
                     onShowToast = { msg, tone ->
                         toastMessage = PyrToastMessage(text = msg, tone = tone)
                     }
                 )
+
+                SettingsSubpage.OPEN_SOURCE_LICENSES -> OpenSourceLicensesSubpage()
 
                 SettingsSubpage.DEVELOPER -> DeveloperSubpage(
                     storage = storage,
@@ -1973,6 +1986,7 @@ private fun AboutSubpage(
     storage: StorageStatusInfo,
     isDeveloperModeEnabled: Boolean,
     onEnableDeveloperMode: () -> Unit,
+    onOpenThirdPartyLicenses: () -> Unit,
     onShowToast: (String, PyrToastTone) -> Unit
 ) {
     val s = LocalStrings.current
@@ -2074,6 +2088,15 @@ private fun AboutSubpage(
                     )
                 }
             }
+        }
+
+        item {
+            SettingsCategoryCard(
+                icon = Icons.Default.Info,
+                title = s.openSourceLicensesTitle,
+                subtitle = s.openSourceLicensesSubtitle,
+                onClick = onOpenThirdPartyLicenses
+            )
         }
     }
 }

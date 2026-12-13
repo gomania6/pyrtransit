@@ -6,7 +6,9 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.view.Gravity
 import androidx.compose.runtime.staticCompositionLocalOf
+import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.PropertyFactory
@@ -15,6 +17,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
 import org.maplibre.geojson.Feature
 import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.Point
+import pl.poznan.pyrtransit.config.AppConfig
 import java.io.File
 
 val LocalShowMapLandmarks = staticCompositionLocalOf { true }
@@ -28,6 +31,25 @@ object OfflineMapStyleHelper {
 
     private const val SOURCE_POZNAN_POIS = "offdojade-poznan-pois-source"
     private const val LAYER_POZNAN_POIS = "offdojade-poznan-pois-layer"
+
+    /**
+     * Ensures MapLibre's built-in attribution control (`i`) is enabled and positioned clear of
+     * bottom navigation bars, action cards, and bottom sheets on interactive map screens.
+     */
+    fun configureMapAttribution(
+        map: MapLibreMap,
+        gravity: Int = Gravity.TOP or Gravity.START,
+        leftPx: Int = 0,
+        topPx: Int = 0,
+        rightPx: Int = 0,
+        bottomPx: Int = 0
+    ) {
+        map.uiSettings.apply {
+            isAttributionEnabled = true
+            attributionGravity = gravity
+            setAttributionMargins(leftPx, topPx, rightPx, bottomPx)
+        }
+    }
 
     private data class PoznanLandmark(
         val id: String,
@@ -84,11 +106,12 @@ object OfflineMapStyleHelper {
                 {
                   "version": 8,
                   "name": "Poznan Offline ${if (isDarkTheme) "Dark" else "Light"}",
-                  "glyphs": "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf",
+                  "glyphs": "${AppConfig.PROTOMAPS_GLYPHS_URL}",
                   "sources": {
                     "poznan": {
                       "type": "vector",
-                      "url": "$uri"
+                      "url": "$uri",
+                      "attribution": "© OpenStreetMap contributors (ODbL) · Protomaps"
                     }
                   },
                   "layers": [

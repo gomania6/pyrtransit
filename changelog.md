@@ -9,6 +9,20 @@
 
 ---
 
+## [1.0.23.131226] (`versionCode = 24`) — 2026-12-13
+
+### Исправление поиска пригородных связок (`716 + 727`) и устранение 4-часовых прыжков в `Full` поиске
+- **Разнообразие маршрутов в стартовом веере (`RaptorEngine.kt`, `RoutingConfig.kt`):**
+  - В `findNearbyAccesses` (этапы `boundedInRadius` и `topGroups`) введён двухпроходный отбор: сначала выбирается ближайшая платформа (и её остановочная группа) для каждой уникальной разрешённой линии в радиусе ходьбы (`default = 10 мин / ~833 м`), а затем оставшийся лимит добивается ближайшими остановками.
+  - В `resolveGeneralQuery` расширен радиус кластера явно выбранной стартовой остановки (`STOP_ORIGIN_MAX_WALK_RADIUS_METERS = 900.0 м`, до ~10 мин пешком) для подхвата пригородных линий на соседних остановках (например, `716` в 9 мин от `Komorniki/Centrum`).
+- **Ограничение шага времени в `searchUpcomingJourneys` (`RaptorEngine.kt`, `RoutingConfig.kt`):**
+  - Добавлен лимит `MAX_UPCOMING_JUMP_MINUTES = 25`: при переходе от Этапа 1 (Range-RAPTOR) к Этапу 2 и внутри цикла Этапа 2 курсор не перепрыгивает через 3–4 часа, сохраняя промежуточные утренние/дневные рейсы (`10:00`, `10:35`, `11:10`).
+- **Документация (`README.md`):**
+  - Обновлены разделы `Data Sources and Updates`, `Building and Running` и `Limitations and Roadmap` по итогам финального аудита сборки (офлайн SQLite FTS5 + `Android Geocoder`, `OpenSourceLicensesScreen` на 122 зависимости, требование JDK 21 / несовместимость Gradle 8.9 с JDK 25+, команды `:app:generateThirdPartyLicenses` / `:app:verifyThirdPartyLicenses`, ограничение по `libmaplibre.so`).
+- **Тесты и релизная сборка:** добавлен регрессионный тест `komornikiCentrumToSkorzewoKosciol_finds716Plus727FirstAndKeepsMorningDeparturesWithout4HourGap` (`Stage1RangeRaptorEnhancementsTest`), **253/253 passed** (39 тестовых классов), собран подписанный релизный `app-release.apk` (R8 + `lintVitalRelease`).
+
+---
+
 ## [1.0.22.121226] (`versionCode = 23`) — 2026-12-12
 
 ### Устранение 3.9-секундной задержки на ночных/пригородных маршрутах (`DualSlot` после 22:00)

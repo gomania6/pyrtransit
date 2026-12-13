@@ -97,8 +97,10 @@ class RouteResultsDateAndWalkConfigTest {
     @Test
     fun routingConfig_walkingAndParetoParametersMatchUpdatedValues() {
         assertEquals(2.8, RoutingConfig.FINAL_WALK_WEIGHT, 0.0001)
-        assertEquals(1.15, RoutingConfig.WALK_SPEED_MPS, 0.0001)
-        assertEquals(1.15, WalkingPace.NORMAL.speedMps, 0.0001)
+        assertEquals(1.35, RoutingConfig.WALK_SPEED_MPS, 0.0001)
+        assertEquals(1.05, WalkingPace.SLOW.speedMps, 0.0001)
+        assertEquals(1.35, WalkingPace.NORMAL.speedMps, 0.0001)
+        assertEquals(1.60, WalkingPace.FAST.speedMps, 0.0001)
         assertEquals(3, RoutingConfig.PARETO_BAG_CAPACITY)
     }
 

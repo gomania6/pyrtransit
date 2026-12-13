@@ -1,9 +1,43 @@
 package pl.poznan.pyrtransit.config
 
+import pl.poznan.pyrtransit.BuildConfig
+
 /**
  * Централизованная конфигурация всех URL-источников и параметров Zero-Backend архитектуры.
  */
 object AppConfig {
+
+    /** Единый User-Agent приложения для внешних HTTP-запросов (требуется политиками OSM/Photon/OSRM). */
+    const val APP_USER_AGENT = "PyrTransit/${BuildConfig.VERSION_NAME} (+https://github.com/gomania6/pyrtransit)"
+
+    // -------------------------------------------------------------------------
+    // 0. Внешние общественные/демо-эндпоинты и флаги dev/prod
+    // -------------------------------------------------------------------------
+    /**
+     * Публичный демо-сервер Photon (Komoot).
+     * Fair-use без SLA; не предназначен для высоконагруженного продакшена.
+     * По умолчанию отключён в release-сборках (`BuildConfig.ENABLE_PUBLIC_DEMO_PHOTON = false`);
+     * в release используются офлайн-БД FTS5, локальный Room-кэш и системный Android Geocoder.
+     */
+    const val PHOTON_API_URL = "https://photon.komoot.io/api/"
+    val ENABLE_PUBLIC_DEMO_PHOTON: Boolean = BuildConfig.ENABLE_PUBLIC_DEMO_PHOTON
+
+    /**
+     * Публичный демо-сервер OSRM Foot (FOSSGIS / routing.openstreetmap.de).
+     * Ограничение 1 req/s, без SLA, не предназначен для продакшен-приложений.
+     * По умолчанию отключён в release-сборках (`BuildConfig.ENABLE_PUBLIC_DEMO_OSRM = false`);
+     * в release используются офлайн-граф `pedestrian_graph.bin` (A*) и детерминированный fallback.
+     */
+    const val OSRM_FOOT_BASE_URL = "https://routing.openstreetmap.de/routed-foot/route/v1/foot"
+    val ENABLE_PUBLIC_DEMO_OSRM: Boolean = BuildConfig.ENABLE_PUBLIC_DEMO_OSRM
+
+    /**
+     * Шрифтовые глифы Protomaps (GitHub Pages).
+     * Требует интернет при первом рендеринге текстовых подписей на карте (до локального кэширования).
+     * См. ATTRIBUTION.md для подробностей и рекомендаций по self-hosting / локальному бандлингу.
+     */
+    const val PROTOMAPS_GLYPHS_URL =
+        "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf"
 
     // -------------------------------------------------------------------------
     // 1. ZTM Poznań — Статический GTFS (расписания, остановки, тарифные зоны)

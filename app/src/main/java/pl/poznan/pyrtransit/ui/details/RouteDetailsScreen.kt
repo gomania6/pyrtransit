@@ -3032,6 +3032,14 @@ private fun OfflineRouteMapView(
                 if (lifecycleState.isDestroyed) return@getMapAsync
                 if (mapInstance !== map) {
                     mapInstance = map
+                    val leftPx = (8 * context.resources.displayMetrics.density).toInt()
+                    val topPx = (12 * context.resources.displayMetrics.density).toInt()
+                    OfflineMapStyleHelper.configureMapAttribution(
+                        map = map,
+                        gravity = android.view.Gravity.TOP or android.view.Gravity.START,
+                        leftPx = leftPx,
+                        topPx = topPx
+                    )
                 }
                 if (!clickListenerAttached) {
                     clickListenerAttached = true

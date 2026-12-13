@@ -621,7 +621,7 @@ class RaptorEngineTest {
             StopEntity("S1", "S1", "Komorniki", 52.340, 16.810, "B", "1"),
             StopEntity("S2", "S2", "Górczyn", 52.382, 16.878, "A", "1"),
             StopEntity("S3", "S3", "Bałtyk", 52.404, 16.906, "A", "1"),
-            StopEntity("S4", "S4", "Rondo Kaponiera", 52.408, 16.912, "A", "1")
+            StopEntity("S4", "S4", "Rondo Kaponiera", 52.418, 16.928, "A", "1")
         )
         val routes = listOf(
             RouteEntity("R250", "ztm", "250", "250", 3, "000000", "FFFFFF"),

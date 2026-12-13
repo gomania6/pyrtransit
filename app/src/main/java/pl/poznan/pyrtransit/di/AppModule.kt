@@ -62,7 +62,14 @@ val appModule = module {
         )
     }
     single { WalkingRouteProvider(get()) }
-    single { PedestrianRouter(androidContext(), get<WalkingRouteProvider>()) }
+    single {
+        val onlineFetcher = if (pl.poznan.pyrtransit.config.AppConfig.ENABLE_PUBLIC_DEMO_OSRM) {
+            get<WalkingRouteProvider>()
+        } else {
+            null
+        }
+        PedestrianRouter(androidContext(), onlineFetcher)
+    }
     single { MapDownloader(androidContext(), get(), get()) }
     single {
         PrebuiltDbDownloader(

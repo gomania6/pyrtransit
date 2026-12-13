@@ -40,6 +40,11 @@ data class AppExtendedStrings(
     val aboutScheduleUpdatedLabel: (String, String) -> String,
     val aboutDataAttribution: String,
     val aboutDisclaimer: String,
+    val openSourceLicensesTitle: String,
+    val openSourceLicensesSubtitle: String,
+    val openSourceLicensesIntro: String,
+    val openSourceLicensesLoading: String,
+    val openSourceLicensesMissingAsset: String,
 
     // Settings submenus & Map/GPS options
     val settingsMoreCategoriesHeader: String,
@@ -445,6 +450,11 @@ data class AppStrings(
     val aboutScheduleUpdatedLabel: (String, String) -> String get() = ext.aboutScheduleUpdatedLabel
     val aboutDataAttribution: String get() = ext.aboutDataAttribution
     val aboutDisclaimer: String get() = ext.aboutDisclaimer
+    val openSourceLicensesTitle: String get() = ext.openSourceLicensesTitle
+    val openSourceLicensesSubtitle: String get() = ext.openSourceLicensesSubtitle
+    val openSourceLicensesIntro: String get() = ext.openSourceLicensesIntro
+    val openSourceLicensesLoading: String get() = ext.openSourceLicensesLoading
+    val openSourceLicensesMissingAsset: String get() = ext.openSourceLicensesMissingAsset
     val settingsMoreCategoriesHeader: String get() = ext.settingsMoreCategoriesHeader
     val settingsNotificationsCategoryTitle: String get() = ext.settingsNotificationsCategoryTitle
     val settingsNotificationsCategoryDesc: String get() = ext.settingsNotificationsCategoryDesc
@@ -888,8 +898,13 @@ private val RussianStrings = AppStrings(
         aboutScheduleUpdatedLabel = { date, feedVer ->
             if (feedVer.isNotBlank()) "База расписаний: $date • версия $feedVer" else "База расписаний: $date"
         },
-        aboutDataAttribution = "Расписания и данные реального времени: ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie, Polregio (агрегатор mkuran.pl). Карты и геоданные: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
-        aboutDisclaimer = "PyrTransit — независимый некоммерческий проект с открытым исходным кодом, не связанный с ZTM Poznań или какой-либо другой компанией.",
+        aboutDataAttribution = "Расписания и данные реального времени: ZTM Poznań (Otwarte Dane; данные обработаны и адаптированы PyrTransit — 60-дневное окно, упрощение геометрии линий, расчёт пересадок и объединение с ж/д), Koleje Wielkopolskie, Polregio (данные: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Карты и геоданные: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
+        aboutDisclaimer = "PyrTransit — независимый некоммерческий проект с доступным исходным кодом (PolyForm Noncommercial 1.0.0), не связанный с ZTM Poznań или какой-либо другой компанией.",
+        openSourceLicensesTitle = "Лицензии сторонних библиотек",
+        openSourceLicensesSubtitle = "Тексты лицензий и уведомления NOTICE (Apache 2.0, BSD-2-Clause)",
+        openSourceLicensesIntro = "Ниже перечислены сторонние библиотеки и уведомления NOTICE, входящие в сборку приложения.",
+        openSourceLicensesLoading = "Загрузка списка лицензий…",
+        openSourceLicensesMissingAsset = "Файл third_party_licenses.json не сгенерирован в этой сборке. Выполните ./gradlew :app:generateThirdPartyLicenses перед релизной сборкой.",
         settingsMoreCategoriesHeader = "Дополнительно",
         settingsNotificationsCategoryTitle = "Уведомления и смарт-часы",
         settingsNotificationsCategoryDesc = "Оповещения о выходе, вибрация, дублирование на часы",
@@ -1246,8 +1261,13 @@ private val UkrainianStrings = AppStrings(
         aboutScheduleUpdatedLabel = { date, feedVer ->
             if (feedVer.isNotBlank()) "База розкладів: $date • версія $feedVer" else "База розкладів: $date"
         },
-        aboutDataAttribution = "Розклади та дані реального часу: ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie, Polregio (агрегатор mkuran.pl). Карти та геодані: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
-        aboutDisclaimer = "PyrTransit — незалежний некомерційний проєкт із відкритим кодом, не пов'язаний із ZTM Poznań чи будь-якою іншою компанією.",
+        aboutDataAttribution = "Розклади та дані реального часу: ZTM Poznań (Otwarte Dane; дані оброблені й адаптовані PyrTransit — 60-денне вікно, спрощення геометрії ліній, розрахунок пересадок та об'єднання із залізницею), Koleje Wielkopolskie, Polregio (дані: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Карти та геодані: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
+        aboutDisclaimer = "PyrTransit — незалежний некомерційний проєкт із доступним вихідним кодом (PolyForm Noncommercial 1.0.0), не пов'язаний із ZTM Poznań чи будь-якою іншою компанією.",
+        openSourceLicensesTitle = "Ліцензії сторонніх бібліотек",
+        openSourceLicensesSubtitle = "Тексти ліцензій і повідомлення NOTICE (Apache 2.0, BSD-2-Clause)",
+        openSourceLicensesIntro = "Нижче наведено сторонні бібліотеки та повідомлення NOTICE, включені до збірки застосунку.",
+        openSourceLicensesLoading = "Завантаження списку ліцензій…",
+        openSourceLicensesMissingAsset = "Файл third_party_licenses.json не згенеровано в цій збірці. Виконайте ./gradlew :app:generateThirdPartyLicenses перед релізною збіркою.",
         settingsMoreCategoriesHeader = "Додатково",
         settingsNotificationsCategoryTitle = "Сповіщення та смарт-годинник",
         settingsNotificationsCategoryDesc = "Попередження про вихід, вібрація, годинник",
@@ -1650,8 +1670,13 @@ private val PolishStrings = AppStrings(
         aboutScheduleUpdatedLabel = { date, feedVer ->
             if (feedVer.isNotBlank()) "Baza rozkładów: $date • wersja $feedVer" else "Baza rozkładów: $date"
         },
-        aboutDataAttribution = "Rozkłady jazdy i dane czasu rzeczywistego: ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie, Polregio (agregator mkuran.pl). Mapy i geodane: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
-        aboutDisclaimer = "PyrTransit to niezależny, niekomercyjny projekt open-source, niezwiązany z ZTM Poznań ani żadną inną firmą.",
+        aboutDataAttribution = "Rozkłady jazdy i dane czasu rzeczywistego: ZTM Poznań (Otwarte Dane; dane przetworzone i dostosowane przez PyrTransit — okno 60 dni, uproszczenie geometrii tras, czasy przesiadek i połączenie z koleją), Koleje Wielkopolskie, Polregio (dane: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Mapy i geodane: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
+        aboutDisclaimer = "PyrTransit to niezależny, niekomercyjny projekt z dostępnym kodem źródłowym (PolyForm Noncommercial 1.0.0), niezwiązany z ZTM Poznań ani żadną inną firmą.",
+        openSourceLicensesTitle = "Licencje bibliotek zewnętrznych",
+        openSourceLicensesSubtitle = "Teksty licencji i noty NOTICE (Apache 2.0, BSD-2-Clause)",
+        openSourceLicensesIntro = "Poniżej znajdują się biblioteki zewnętrzne oraz wymagane noty NOTICE zawarte w tej wersji aplikacji.",
+        openSourceLicensesLoading = "Wczytywanie licencji…",
+        openSourceLicensesMissingAsset = "Plik third_party_licenses.json nie został wygenerowany w tej kompilacji. Uruchom ./gradlew :app:generateThirdPartyLicenses przed budową wydania.",
         settingsMoreCategoriesHeader = "Więcej",
         settingsNotificationsCategoryTitle = "Powiadomienia i smartwatch",
         settingsNotificationsCategoryDesc = "Alerty wysiadania, wibracje, dublowanie na zegarek",
@@ -2057,8 +2082,13 @@ private val EnglishStrings = AppStrings(
         aboutScheduleUpdatedLabel = { date, feedVer ->
             if (feedVer.isNotBlank()) "Schedule database: $date • version $feedVer" else "Schedule database: $date"
         },
-        aboutDataAttribution = "Schedules and real-time data: ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie, Polregio (aggregator mkuran.pl). Maps and geodata: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
-        aboutDisclaimer = "PyrTransit is an independent, non-commercial open-source project not affiliated with ZTM Poznań or any other company.",
+        aboutDataAttribution = "Schedules and real-time data: ZTM Poznań (Otwarte Dane; processed and adapted by PyrTransit — 60-day schedule window, shape simplification, transfer buffers, and rail merging), Koleje Wielkopolskie, Polregio (data: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Maps and geodata: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
+        aboutDisclaimer = "PyrTransit is an independent, non-commercial source-available project (PolyForm Noncommercial 1.0.0) not affiliated with ZTM Poznań or any other company.",
+        openSourceLicensesTitle = "Open-source licenses",
+        openSourceLicensesSubtitle = "Third-party license texts and NOTICE disclosures (Apache 2.0, BSD-2-Clause)",
+        openSourceLicensesIntro = "The following third-party software libraries and NOTICE disclosures are included in this application.",
+        openSourceLicensesLoading = "Loading licenses…",
+        openSourceLicensesMissingAsset = "third_party_licenses.json was not generated in this build. Run ./gradlew :app:generateThirdPartyLicenses before assembling a release.",
         settingsMoreCategoriesHeader = "More",
         settingsNotificationsCategoryTitle = "Notifications & Smartwatch",
         settingsNotificationsCategoryDesc = "Exit alerts, vibration, smartwatch mirroring",
@@ -2445,8 +2475,13 @@ private val GermanStrings = AppStrings(
         aboutScheduleUpdatedLabel = { date, feedVer ->
             if (feedVer.isNotBlank()) "Fahrplandatenbank: $date • Version $feedVer" else "Fahrplandatenbank: $date"
         },
-        aboutDataAttribution = "Fahrpläne und Echtzeitdaten: ZTM Poznań (Otwarte Dane), Koleje Wielkopolskie, Polregio (Aggregator mkuran.pl). Karten und Geodaten: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
-        aboutDisclaimer = "PyrTransit ist ein unabhängiges, nicht-kommerzielles Open-Source-Projekt ohne Verbindung zu ZTM Poznań oder einem anderen Unternehmen.",
+        aboutDataAttribution = "Fahrpläne und Echtzeitdaten: ZTM Poznań (Otwarte Dane; von PyrTransit verarbeitet und angepasst — 60-Tage-Fenster, Linienvereinfachung, Umstiegszeiten und Zusammenführung mit Regionalzügen), Koleje Wielkopolskie, Polregio (Daten: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Karten und Geodaten: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
+        aboutDisclaimer = "PyrTransit ist ein unabhängiges, nicht-kommerzielles Source-Available-Projekt (PolyForm Noncommercial 1.0.0) ohne Verbindung zu ZTM Poznań oder einem anderen Unternehmen.",
+        openSourceLicensesTitle = "Open-Source-Lizenzen",
+        openSourceLicensesSubtitle = "Lizenztexte und NOTICE-Hinweise von Drittanbietern (Apache 2.0, BSD-2-Clause)",
+        openSourceLicensesIntro = "Nachfolgend sind die in dieser App enthaltenen Drittanbieter-Bibliotheken und NOTICE-Hinweise aufgeführt.",
+        openSourceLicensesLoading = "Lizenzen werden geladen…",
+        openSourceLicensesMissingAsset = "third_party_licenses.json wurde in diesem Build nicht generiert. Führen Sie vor dem Release-Build ./gradlew :app:generateThirdPartyLicenses aus.",
         settingsMoreCategoriesHeader = "Mehr",
         settingsNotificationsCategoryTitle = "Benachrichtigungen & Smartwatch",
         settingsNotificationsCategoryDesc = "Ausstiegsalarme, Vibration, Uhr-Spiegelung",

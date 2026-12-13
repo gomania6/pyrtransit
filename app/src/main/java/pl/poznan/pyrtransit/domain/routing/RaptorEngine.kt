@@ -533,16 +533,21 @@ class RaptorEngine(
         val collectedByRouteKey = LinkedHashMap<String, RawCandidate>()
         val distinctFirstTrips = HashSet<Int>(limit * 3)
         val distinctLastTrips = HashSet<Int>(limit * 3)
-        val rangeWindowEnd = departureTimeSec + RANGE_RAPTOR_WINDOW_SEC
+        val isNightWindow = RoutingConfig.isNightWalkWindowSec(departureTimeSec)
         val maxWindowEnd = departureTimeSec + if (isEvening) EVENING_SEARCH_HORIZON_SEC else UPCOMING_SEARCH_HORIZON_SEC
         val stage2Target = maxOf(limit + 6, (limit * 3) / 2)
         val stage2LastTripTarget = limit
-        val maxProbesForSearch = maxRangeProbesOverride ?: if (fastFirstPass) {
+        val baseMaxProbes = maxRangeProbesOverride ?: if (fastFirstPass) {
             FAST_FIRST_PASS_PROBES
         } else if (limit <= 5) {
             minOf(MAX_RANGE_PROBES, 10)
         } else {
             MAX_RANGE_PROBES
+        }
+        val maxProbesForSearch = if (isNightWindow && !fastFirstPass && maxRangeProbesOverride == null) {
+            minOf(baseMaxProbes, NIGHT_MAX_RANGE_PROBES)
+        } else {
+            baseMaxProbes
         }
 
         var hasTramOnlySoFar = false
@@ -585,14 +590,37 @@ class RaptorEngine(
         // без сканирования всего 210-минутного окна и без тяжёлых итераций Stage 2.
         scratch.prepareMasks(data, resolved, tripSettings)
         val tProbe0 = System.nanoTime()
+        // В ночном окне (22:00–05:00) проверяем самое раннее реальное прибытие на целевые остановки:
+        // 1) если за весь горизонт поиска к цели не приходит ни один разрешённый рейс — мгновенный выход (< 1 мс);
+        // 2) если первый рейс к цели только через 2.5+ часа (например, запрос в 01:30, первый автобус в 04:45),
+        //    сдвигаем старт сканирования ближе к первой реальной волне, не прогоняя пустые ночные пробы.
+        val effectiveSearchStart = if (isNightWindow) {
+            val earliestTargetArr = findEarliestTargetArrivalSec(
+                data = data,
+                query = resolved,
+                afterSec = departureTimeSec,
+                maxEndSec = maxWindowEnd,
+                tripDelayByIdx = tripDelayByIdx,
+                tripSettings = tripSettings,
+                scratch = scratch
+            )
+            if (earliestTargetArr == Int.MAX_VALUE) {
+                coreAcc[0] += (System.nanoTime() - tProbe0)
+                return emptyList()
+            }
+            maxOf(departureTimeSec, earliestTargetArr - NIGHT_MAX_JOURNEY_LEAD_SEC)
+        } else {
+            departureTimeSec
+        }
+        val rangeWindowEnd = minOf(effectiveSearchStart + RANGE_RAPTOR_WINDOW_SEC, maxWindowEnd)
         val rangeProbeTimes = if (fastFirstPass) {
             val probeCount = maxProbesForSearch.coerceIn(1, 3)
-            IntArray(probeCount) { idx -> departureTimeSec + idx * FAST_FIRST_PASS_SLICE_STEP_SEC }
+            IntArray(probeCount) { idx -> effectiveSearchStart + idx * FAST_FIRST_PASS_SLICE_STEP_SEC }
         } else {
             collectRangeDepartureProbes(
                 data = data,
                 query = resolved,
-                windowStartSec = departureTimeSec,
+                windowStartSec = effectiveSearchStart,
                 windowEndSec = rangeWindowEnd,
                 tripDelayByIdx = tripDelayByIdx,
                 tripSettings = tripSettings,
@@ -687,19 +715,25 @@ class RaptorEngine(
         // Этап 2: Если в базовом окне Range-RAPTOR набралось меньше целевых уникальных отправлений или
         // уникальных финальных рейсов (`distinctLastTrips < limit`, например пригородный автобус ходит раз в 20–30 мин
         // при частых городских подвозах) — продолжаем сканирование до maxWindowEnd (без rangeBest-ограничения).
-        // Важно: если Этап 1 (с `useRangeBestPruning = true`, где не включается ослабление CONVENIENT/BEST_MAX_TRANSFER_WAIT)
-        // не нашёл ни одного маршрута, Этап 2 обязан стартовать с `departureTimeSec`, а не перепрыгивать через 3.5 часа.
+        // Важно: если Этап 1 не нашёл ни одного маршрута или оставил дыру > MAX_UPCOMING_JUMP_SEC до rangeWindowEnd
+        // (например, пригородные стыковки после 09:31 были отсечены в Stage 1), продолжаем с `afterLatest`,
+        // а не перепрыгиваем сразу на 3.5 часа вперёд.
         val latestOriginDepInWindow = collectedByRouteKey.values.maxOfOrNull { it.departureTimeSec }
+        val afterLatestOriginDep = (latestOriginDepInWindow ?: (effectiveSearchStart - 60)) + 60
         var cursorTime = if (collectedByRouteKey.isEmpty()) {
-            departureTimeSec
+            if (!fastFirstPass && isNightWindow && rangeProbeTimes.isNotEmpty()) {
+                rangeWindowEnd + 60
+            } else {
+                effectiveSearchStart
+            }
+        } else if (rangeProbeTimes.isNotEmpty() && (rangeWindowEnd + 60) - afterLatestOriginDep <= MAX_UPCOMING_JUMP_SEC) {
+            maxOf(rangeWindowEnd + 60, afterLatestOriginDep)
         } else {
-            maxOf(
-                if (rangeProbeTimes.isNotEmpty()) rangeWindowEnd + 60 else departureTimeSec,
-                (latestOriginDepInWindow ?: (departureTimeSec - 60)) + 60
-            )
+            afterLatestOriginDep
         }
         var iterations = 0
         var stagnantIterations = 0
+        var consecutiveEmptyStage2 = 0
         val maxIterations = maxStage2IterationsOverride ?: if (fastFirstPass) {
             0
         } else if (isEvening) {
@@ -736,11 +770,20 @@ class RaptorEngine(
                 deferFinalRanking = true
             )
             if (batch.isEmpty()) {
+                consecutiveEmptyStage2++
+                if (consecutiveEmptyStage2 >= 3 && collectedByRouteKey.isNotEmpty()) {
+                    break
+                }
+                val emptyAdvanceSec = when {
+                    consecutiveEmptyStage2 >= 3 -> 60 * 60
+                    consecutiveEmptyStage2 == 2 -> 30 * 60
+                    else -> EMPTY_STEP_SEC
+                }
                 val tNext0 = System.nanoTime()
                 val nextDep = findNextOriginDepartureSec(
                     data = data,
                     query = resolved,
-                    afterSec = cursorTime + 60,
+                    afterSec = cursorTime + emptyAdvanceSec,
                     maxEndSec = maxWindowEnd,
                     tripDelayByIdx = tripDelayByIdx,
                     tripSettings = tripSettings
@@ -749,6 +792,7 @@ class RaptorEngine(
                 cursorTime = if (nextDep != Int.MAX_VALUE) nextDep else break
                 continue
             }
+            consecutiveEmptyStage2 = 0
 
             val tAccept0 = System.nanoTime()
             val prevFirstTripCount = distinctFirstTrips.size
@@ -772,10 +816,29 @@ class RaptorEngine(
                     break
                 }
             }
-            cursorTime = when {
+            val rawNextCursor = when {
                 addedNewFinalWave -> maxOf(cursorTime + 60, minOriginDepartureInBatch + 60)
                 stagnantIterations >= 2 -> maxOf(cursorTime + 15 * 60, minOriginDepartureInBatch + 60)
                 else -> maxOf(cursorTime + 5 * 60, minOriginDepartureInBatch + 60)
+            }
+            cursorTime = if (rawNextCursor - cursorTime > MAX_UPCOMING_JUMP_SEC) {
+                val tNext0 = System.nanoTime()
+                val nextDep = findNextOriginDepartureSec(
+                    data = data,
+                    query = resolved,
+                    afterSec = cursorTime + 60,
+                    maxEndSec = minOf(rawNextCursor, maxWindowEnd),
+                    tripDelayByIdx = tripDelayByIdx,
+                    tripSettings = tripSettings
+                )
+                coreAcc[0] += (System.nanoTime() - tNext0)
+                if (nextDep != Int.MAX_VALUE && nextDep < rawNextCursor) {
+                    minOf(nextDep, cursorTime + MAX_UPCOMING_JUMP_SEC)
+                } else {
+                    minOf(rawNextCursor, cursorTime + MAX_UPCOMING_JUMP_SEC)
+                }
+            } else {
+                rawNextCursor
             }
         }
 
@@ -1389,7 +1452,20 @@ class RaptorEngine(
                         simpleOptions
                     }
                 }
-                RoutePreference.CONVENIENT -> simpleOptions
+                RoutePreference.CONVENIENT -> {
+                    if (!tripSettings.avoidTransfers) {
+                        withoutMicroHops.filter { j ->
+                            j.transferCount <= 1 ||
+                                (j.transferCount == 2 && shouldPreserveTwoTransferRaw(
+                                    candidate = j,
+                                    simpleRoutes = simpleOptions,
+                                    arrivalToleranceSec = CONVENIENT_TWO_TRANSFER_ARRIVAL_TOLERANCE_SEC
+                                ))
+                        }
+                    } else {
+                        simpleOptions
+                    }
+                }
             }
         } else {
             withoutMicroHops
@@ -1763,24 +1839,26 @@ class RaptorEngine(
         return kept.ifEmpty { listOf(candidates.minBy { it.arrivalTimeSec }) }
     }
 
+    /**
+     * Локальная проверка доминирования 2-пересадочного маршрута [candidate] относительно каждого
+     * 0–1-пересадочного маршрута `s` из [simpleRoutes]:
+     * 2-пересадочный маршрут сохраняется, если НЕ существует такого `s`, который доминирует его
+     * по времени с допуском: `s.departureTimeSec >= candidate.departureTimeSec - departureToleranceSec`
+     * (выход не раньше чем на 5 мин) И `s.arrivalTimeSec <= candidate.arrivalTimeSec + arrivalToleranceSec`
+     * (прибытие не позже чем на 8 мин в `BEST`/`FASTEST`, либо на 15 мин в `CONVENIENT`).
+     */
     private fun shouldPreserveTwoTransferRaw(
         candidate: RawCandidate,
-        simpleRoutes: List<RawCandidate>
+        simpleRoutes: List<RawCandidate>,
+        departureToleranceSec: Int = TWO_TRANSFER_DEPARTURE_TOLERANCE_SEC,
+        arrivalToleranceSec: Int = FASTEST_TWO_TRANSFER_MIN_SAVING_SEC
     ): Boolean {
         if (simpleRoutes.isEmpty()) return true
-        val bestSimpleArrival = simpleRoutes.minOf { it.arrivalTimeSec }
-        if (candidate.arrivalTimeSec <= bestSimpleArrival - RoutingConfig.FASTEST_TWO_TRANSFER_MIN_SAVING_SEC) {
-            return true
+        val locallyDominated = simpleRoutes.any { simple ->
+            simple.departureTimeSec >= candidate.departureTimeSec - departureToleranceSec &&
+                simple.arrivalTimeSec <= candidate.arrivalTimeSec + arrivalToleranceSec
         }
-        val candidateDurationSec = (candidate.arrivalTimeSec - candidate.departureTimeSec).coerceAtLeast(0)
-        val bestSimpleDurationSec = simpleRoutes.minOf { (it.arrivalTimeSec - it.departureTimeSec).coerceAtLeast(0) }
-        if (candidateDurationSec <= bestSimpleDurationSec - RoutingConfig.FASTEST_TWO_TRANSFER_MIN_SAVING_SEC) {
-            return true
-        }
-        return simpleRoutes.any { simple ->
-            candidate.arrivalTimeSec <= simple.arrivalTimeSec + 120 &&
-                candidate.departureTimeSec >= simple.departureTimeSec + 6 * 60
-        }
+        return !locallyDominated
     }
 
     private fun pruneStrictlyDominatedRaw(
@@ -2178,18 +2256,61 @@ class RaptorEngine(
         if (allInRadius.isEmpty()) return emptyList()
 
         // Ограничиваем предварительную выборку ближайшими релевантными остановками,
-        // чтобы не раздувать начальный/финальный фронт и удерживать бюджет < 30 мс.
+        // но гарантируем покрытие всех уникальных маршрутов (route_id / shortName) в пешем радиусе:
+        // сначала берём ближайшую платформу (и её группу платформ) для каждой уникальной линии в радиусе ходьбы,
+        // а затем добиваем оставшийся лимит ближайшими остановками.
         val boundedInRadius = if (!railOnly && allInRadius.size > RoutingConfig.MAX_ACCESS_PREFILTER_STOPS) {
             allInRadius.sortBy { it.second }
-            val top = ArrayList<Pair<Int, Double>>(RoutingConfig.MAX_ACCESS_PREFILTER_STOPS + 8)
+            val top = ArrayList<Pair<Int, Double>>(RoutingConfig.MAX_ACCESS_PREFILTER_STOPS + 16)
             val seen = HashSet<Int>(RoutingConfig.MAX_ACCESS_PREFILTER_STOPS * 2)
-            for (idx in 0 until RoutingConfig.MAX_ACCESS_PREFILTER_STOPS) {
-                val pair = allInRadius[idx]
-                top.add(pair)
-                seen.add(pair.first)
+            val coveredRoutes = HashSet<String>(64)
+            val selectedGroups = HashSet<Int>(32)
+
+            // Проход 1: ближайшая платформа для каждой уникальной разрешённой линии в радиусе ходьбы
+            for (pair in allInRadius) {
+                val stopIdx = pair.first
+                var bringsNewRoute = false
+                val pStart = data.stopPatternStart(stopIdx)
+                val pEnd = data.stopPatternEnd(stopIdx)
+                for (k in pStart until pEnd) {
+                    val p = data.stopPatternAt(k)
+                    val shortName = data.patternRouteShortName[p]
+                    if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) continue
+                    if (shortName !in coveredRoutes) {
+                        bringsNewRoute = true
+                        break
+                    }
+                }
+                if (bringsNewRoute) {
+                    for (k in pStart until pEnd) {
+                        val p = data.stopPatternAt(k)
+                        val shortName = data.patternRouteShortName[p]
+                        if (tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) {
+                            coveredRoutes.add(shortName)
+                        }
+                    }
+                    if (seen.add(stopIdx)) {
+                        top.add(pair)
+                    }
+                    selectedGroups.add(data.stopGroupIds[stopIdx])
+                }
             }
-            for (idx in RoutingConfig.MAX_ACCESS_PREFILTER_STOPS until allInRadius.size) {
-                val pair = allInRadius[idx]
+            // Подтягиваем встречные платформы выбранных групп (чтобы не потерять нужное направление)
+            for (pair in allInRadius) {
+                val stopIdx = pair.first
+                if (data.stopGroupIds[stopIdx] in selectedGroups && seen.add(stopIdx)) {
+                    top.add(pair)
+                }
+            }
+            // Проход 2: добиваем оставшийся лимит ближайшими остановками
+            for (pair in allInRadius) {
+                if (top.size >= RoutingConfig.MAX_ACCESS_PREFILTER_STOPS) break
+                if (seen.add(pair.first)) {
+                    top.add(pair)
+                }
+            }
+            // Проход 3: сохраняем все ж/д станции в радиусе
+            for (pair in allInRadius) {
                 if (data.stopIsRail[pair.first] && seen.add(pair.first)) {
                     top.add(pair)
                 }
@@ -2456,15 +2577,62 @@ class RaptorEngine(
             }
             .sortedWith(compareBy<List<OriginAccess>>({ it.first().walkSeconds }, { it.first().distanceMeters }, { it.first().stopIdx }))
 
-        val topRegular = sortedGroups.take(maxStopGroups)
-        val topGroups = if (!railOnly && sortedGroups.size > topRegular.size) {
-            val topSet = topRegular.toHashSet()
-            val extraRail = sortedGroups.filter { members ->
-                members !in topSet && members.any { data.stopIsRail[it.stopIdx] }
+        val topGroups = if (!railOnly && sortedGroups.size > maxStopGroups) {
+            val selected = ArrayList<List<OriginAccess>>(maxStopGroups + 8)
+            val selectedSet = HashSet<List<OriginAccess>>(maxStopGroups * 2)
+            val coveredGroupRoutes = HashSet<String>(64)
+
+            // Проход 1: ближайшая остановочная группа для каждой уникальной разрешённой линии в радиусе ходьбы
+            for (members in sortedGroups) {
+                var bringsNewRoute = false
+                for (acc in members) {
+                    val pStart = data.stopPatternStart(acc.stopIdx)
+                    val pEnd = data.stopPatternEnd(acc.stopIdx)
+                    for (k in pStart until pEnd) {
+                        val p = data.stopPatternAt(k)
+                        val shortName = data.patternRouteShortName[p]
+                        if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) continue
+                        if (shortName !in coveredGroupRoutes) {
+                            bringsNewRoute = true
+                            break
+                        }
+                    }
+                    if (bringsNewRoute) break
+                }
+                if (bringsNewRoute) {
+                    for (acc in members) {
+                        val pStart = data.stopPatternStart(acc.stopIdx)
+                        val pEnd = data.stopPatternEnd(acc.stopIdx)
+                        for (k in pStart until pEnd) {
+                            val p = data.stopPatternAt(k)
+                            val shortName = data.patternRouteShortName[p]
+                            if (tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) {
+                                coveredGroupRoutes.add(shortName)
+                            }
+                        }
+                    }
+                    if (selectedSet.add(members)) {
+                        selected.add(members)
+                    }
+                }
             }
-            topRegular + extraRail
+            // Проход 2: добиваем оставшийся лимит ближайшими группами
+            for (members in sortedGroups) {
+                if (selected.size >= maxStopGroups) break
+                if (selectedSet.add(members)) {
+                    selected.add(members)
+                }
+            }
+            // Проход 3: сохраняем ж/д станции
+            for (members in sortedGroups) {
+                if (members !in selectedSet && members.any { data.stopIsRail[it.stopIdx] }) {
+                    selectedSet.add(members)
+                    selected.add(members)
+                }
+            }
+            selected
         } else {
-            topRegular
+            sortedGroups.take(maxStopGroups)
         }
 
         if (excludedDiagnosticsOut != null && sortedGroups.size > topGroups.size) {
@@ -2515,16 +2683,23 @@ class RaptorEngine(
         ownStopSet: Set<Int>,
         excludeStopSet: Set<Int>,
         tripSettings: TripSettings,
-        allowRegularNearby: Boolean
+        allowRegularNearby: Boolean,
+        regularMaxMeters: Double = PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS,
+        maxStopGroups: Int = MAX_ACCESS_STOP_GROUPS,
+        maxRoadWalkMeters: Double? = null,
+        maxWalkSeconds: Int? = null
     ): List<OriginAccess> {
         val regular = if (allowRegularNearby) {
             findNearbyAccesses(
                 data = data,
                 lat = lat,
                 lon = lon,
-                maxMeters = PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS,
+                maxMeters = regularMaxMeters,
                 tripSettings = tripSettings,
-                allowOutOfRadiusFallback = false
+                maxStopGroups = maxStopGroups,
+                allowOutOfRadiusFallback = false,
+                maxRoadWalkMeters = maxRoadWalkMeters,
+                maxWalkSeconds = maxWalkSeconds
             ).filter { it.stopIdx !in ownStopSet && it.stopIdx !in excludeStopSet }
         } else {
             emptyList()
@@ -2630,8 +2805,18 @@ class RaptorEngine(
                     distanceSource = WalkDistanceSource.EXACT_STOP
                 )
             }
-            // Stop Cluster (350 м обычные остановки, 700 м ж/д станции PKM/KW/REG)
+            // Stop Cluster вокруг выбранной остановки: в режимах BEST/FASTEST (и вечером)
+            // охватываем радиус пользовательского пешего подхода (до ~10 мин / 900 м),
+            // чтобы находить пригородные линии на соседних остановках (например, 716 в 9 мин от Komorniki/Centrum).
             val allowRegular = tripSettings.routePreference != RoutePreference.CONVENIENT || isEveningOrNight
+            val stopOriginMaxMeters = maxOf(
+                PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS,
+                minOf(effectiveOriginRadiusMeters, RoutingConfig.STOP_ORIGIN_MAX_WALK_RADIUS_METERS)
+            )
+            val stopOriginMaxWalkSec = minOf(
+                effectiveAccessWalkSec,
+                TripSettings(walkingPace = tripSettings.walkingPace).effectiveAccessWalkDurationLimitSec(isNightWalkWindow)
+            )
             val nearbyAccesses = findStopClusterWithRailAccesses(
                 data = data,
                 lat = resolvedOriginLat,
@@ -2639,7 +2824,11 @@ class RaptorEngine(
                 ownStopSet = ownOriginSet,
                 excludeStopSet = emptySet(),
                 tripSettings = tripSettings,
-                allowRegularNearby = allowRegular
+                allowRegularNearby = allowRegular,
+                regularMaxMeters = stopOriginMaxMeters,
+                maxStopGroups = maxStopGroups,
+                maxRoadWalkMeters = nightRoadCapMeters,
+                maxWalkSeconds = stopOriginMaxWalkSec
             )
             originAccesses = ownAccesses + nearbyAccesses
         } else {
@@ -2681,7 +2870,27 @@ class RaptorEngine(
             resolvedTargetLat = data.stopLats[ownTargets[0]]
             resolvedTargetLon = data.stopLons[ownTargets[0]]
             resolvedTargetStopName = data.stopNames[ownTargets[0]]
-            // Финишный Stop Cluster: 350 м для обычных остановок + 700 м для ж/д станций (PKM / KW / REG)
+            // Финишный Stop Cluster: в режимах BEST/FASTEST (и вечером) расширяем радиус до пользовательского
+            // лимита (до 900 м / ~10 мин пешком) аналогично стартовой остановке, чтобы RAPTOR мог высадить
+            // на ближайшем трамвае/магистральной линии (например, у Termy Maltańskie) без лишней пересадки;
+            // в режиме CONVENIENT днём сохраняем компактный кластер 350 м (+ 700 м для ж/д станций).
+            val expandTargetCluster = tripSettings.routePreference != RoutePreference.CONVENIENT || isEveningOrNight
+            val stopTargetMaxMeters = if (expandTargetCluster) {
+                maxOf(
+                    PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS,
+                    minOf(effectiveFinalRadiusMeters, RoutingConfig.STOP_ORIGIN_MAX_WALK_RADIUS_METERS)
+                )
+            } else {
+                PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS
+            }
+            val stopTargetMaxWalkSec = if (expandTargetCluster) {
+                minOf(
+                    effectiveAccessWalkSec,
+                    TripSettings(walkingPace = tripSettings.walkingPace).effectiveAccessWalkDurationLimitSec(isNightWalkWindow)
+                )
+            } else {
+                null
+            }
             val nearbyEgress = findStopClusterWithRailAccesses(
                 data = data,
                 lat = resolvedTargetLat,
@@ -2689,7 +2898,11 @@ class RaptorEngine(
                 ownStopSet = ownTargetSet,
                 excludeStopSet = emptySet(),
                 tripSettings = tripSettings,
-                allowRegularNearby = true
+                allowRegularNearby = true,
+                regularMaxMeters = stopTargetMaxMeters,
+                maxStopGroups = maxStopGroups,
+                maxRoadWalkMeters = nightRoadCapMeters,
+                maxWalkSeconds = stopTargetMaxWalkSec
             )
             targetStopIndices = (ownTargets.toList() + nearbyEgress.map { it.stopIdx }).toIntArray()
             targetEgressMap = nearbyEgress.associateBy { it.stopIdx }
@@ -2787,6 +3000,26 @@ class RaptorEngine(
         if (targetIndices.isEmpty()) return null
         val ownTargetSet = targetIndices.toHashSet()
         val firstTarget = targetIndices[0]
+        val isNightWalkWindow = RoutingConfig.isNightWalkWindowSec(referenceTimeSec)
+        val effectiveAccessWalkSec = tripSettings.effectiveAccessWalkDurationLimitSec(isNightWalkWindow)
+        val effectivePrefilterRadius = tripSettings.effectiveAccessPrefilterRadiusMeters(isNightWalkWindow)
+        val expandTargetCluster = tripSettings.routePreference != RoutePreference.CONVENIENT || isNightWalkWindow
+        val stopTargetMaxMeters = if (expandTargetCluster) {
+            maxOf(
+                PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS,
+                minOf(effectivePrefilterRadius, RoutingConfig.STOP_ORIGIN_MAX_WALK_RADIUS_METERS)
+            )
+        } else {
+            PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS
+        }
+        val stopTargetMaxWalkSec = if (expandTargetCluster) {
+            minOf(
+                effectiveAccessWalkSec,
+                TripSettings(walkingPace = tripSettings.walkingPace).effectiveAccessWalkDurationLimitSec(isNightWalkWindow)
+            )
+        } else {
+            null
+        }
         val nearbyEgress = findStopClusterWithRailAccesses(
             data = data,
             lat = data.stopLats[firstTarget],
@@ -2794,13 +3027,13 @@ class RaptorEngine(
             ownStopSet = ownTargetSet,
             excludeStopSet = emptySet(),
             tripSettings = tripSettings,
-            allowRegularNearby = true
+            allowRegularNearby = true,
+            regularMaxMeters = stopTargetMaxMeters,
+            maxWalkSeconds = stopTargetMaxWalkSec
         )
-        val isNightWalkWindow = RoutingConfig.isNightWalkWindowSec(referenceTimeSec)
-        val effectiveAccessWalkSec = tripSettings.effectiveAccessWalkDurationLimitSec(isNightWalkWindow)
         val effectiveWalkRadius = maxOf(
             maxOriginWalkMeters,
-            tripSettings.effectiveAccessPrefilterRadiusMeters(isNightWalkWindow)
+            effectivePrefilterRadius
         )
         val diagExcluded = if (collectOriginDiagnostics) ArrayList<OriginStopCandidateDiagnostic>() else null
         val fallbackFlag = if (collectOriginDiagnostics) BooleanArray(1) else null
@@ -2875,6 +3108,19 @@ class RaptorEngine(
             allowRegularNearby = allowRegularOrigin
         )
 
+        val effectiveStopPrefilterRadius = tripSettings.effectiveAccessPrefilterRadiusMeters(isEveningOrNight)
+        val effectiveStopWalkSec = minOf(
+            tripSettings.effectiveAccessWalkDurationLimitSec(isEveningOrNight),
+            TripSettings(walkingPace = tripSettings.walkingPace).effectiveAccessWalkDurationLimitSec(isEveningOrNight)
+        )
+        val stopClusterMaxMeters = if (allowRegularOrigin) {
+            maxOf(
+                PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS,
+                minOf(effectiveStopPrefilterRadius, RoutingConfig.STOP_ORIGIN_MAX_WALK_RADIUS_METERS)
+            )
+        } else {
+            PoznanHubTransferMatrix.STOP_CLUSTER_RADIUS_METERS
+        }
         val nearbyTargetEgress = findStopClusterWithRailAccesses(
             data = data,
             lat = targetLat,
@@ -2882,7 +3128,9 @@ class RaptorEngine(
             ownStopSet = ownTargetSet,
             excludeStopSet = ownOriginSet,
             tripSettings = tripSettings,
-            allowRegularNearby = true
+            allowRegularNearby = true,
+            regularMaxMeters = stopClusterMaxMeters,
+            maxWalkSeconds = if (allowRegularOrigin) effectiveStopWalkSec else null
         )
 
         return ResolvedQuery(
@@ -3052,6 +3300,82 @@ class RaptorEngine(
      */
     private fun buildTripDelayArray(data: RaptorSchedule, tripDelays: Map<String, Int>): IntArray? =
         data.resolveTripDelayArray(tripDelays)
+
+    /**
+     * Находит ближайшее фактическое время прибытия любого разрешённого рейса на целевые остановки
+     * начиная с [afterSec] (включительно) в пределах [maxEndSec].
+     * Позволяет в ночном окне мгновенно отсечь полностью пустые интервалы без прогона десятков проб RAPTOR.
+     */
+    private fun findEarliestTargetArrivalSec(
+        data: RaptorSchedule,
+        query: ResolvedQuery,
+        afterSec: Int,
+        maxEndSec: Int,
+        tripDelayByIdx: IntArray?,
+        tripSettings: TripSettings,
+        scratch: RaptorScratch? = null
+    ): Int {
+        var earliestArr = Int.MAX_VALUE
+        val precomputedAllowedPattern = if (scratch != null && scratch.cachedDataRef === data && scratch.cachedSettings == tripSettings) {
+            scratch.allowedPattern
+        } else {
+            null
+        }
+        for (stopIdx in query.targetStopIndices) {
+            if (stopIdx !in 0 until data.stopCount) continue
+            val pStart = data.stopPatternStart(stopIdx)
+            val pEnd = data.stopPatternEnd(stopIdx)
+            for (idx in pStart until pEnd) {
+                val p = data.stopPatternAt(idx)
+                val lineAllowed = if (precomputedAllowedPattern != null) {
+                    precomputedAllowedPattern[p]
+                } else {
+                    tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p])
+                }
+                if (!lineAllowed) continue
+                val pos = data.stopPatternPosAt(idx)
+                if (pos <= 0) continue
+                val tStart = data.patternTripStart(p)
+                val tEnd = data.patternTripEnd(p)
+                val floor = afterSec - MAX_EXPECTED_DELAY_SEC
+                var lo = tStart
+                var hi = tEnd
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (data.tripArrivalAt(mid, pos) < floor) lo = mid + 1 else hi = mid
+                }
+                for (t in lo until tEnd) {
+                    if (!data.isTripActiveOnTargetDay(t)) continue
+                    val sched = data.tripArrivalAt(t, pos)
+                    if (sched > maxEndSec + MAX_EXPECTED_EARLY_SEC) break
+                    if (!data.tripCanAlightAt(t, pos)) continue
+                    if (tripSettings.lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
+                    val delay = if (tripDelayByIdx != null) tripDelayByIdx[t] else 0
+                    val effArr = sched + delay
+                    if (effArr in afterSec..maxEndSec) {
+                        if (effArr < earliestArr) earliestArr = effArr
+                        break
+                    }
+                }
+                if (afterSec < 6 * 3600 && data.hasOvernightTrips) {
+                    for (t in tEnd - 1 downTo tStart) {
+                        if (data.tripFirstDepartureSec(t) < OVERNIGHT_SCAN_FLOOR_SEC) break
+                        if (!data.isTripActiveOnPrevDay(t)) continue
+                        val rawSched = data.tripArrivalAt(t, pos)
+                        if (rawSched < 86_400) continue
+                        if (!data.tripCanAlightAt(t, pos)) continue
+                        if (tripSettings.lowFloorOnly && data.tripWheelchairAccessible(t) != 1) continue
+                        val delay = if (tripDelayByIdx != null) tripDelayByIdx[t] else 0
+                        val effArr = (rawSched - 86_400) + delay
+                        if (effArr in afterSec..maxEndSec && effArr < earliestArr) {
+                            earliestArr = effArr
+                        }
+                    }
+                }
+            }
+        }
+        return earliestArr
+    }
 
     /**
      * Находит ближайшее фактическое время отправления любого разрешённого рейса со стартовых остановок
@@ -6123,7 +6447,9 @@ class RaptorEngine(
                 originName = originName,
                 targetLat = targetLat,
                 targetLon = targetLon,
-                targetName = targetName
+                targetName = targetName,
+                maxRangeProbesOverride = 6,
+                maxStage2IterationsOverride = 2
             ).map { tagDate(it, searchDate) }
             combined.addAll(nightPrevResults)
         }
@@ -6457,6 +6783,9 @@ class RaptorEngine(
         private const val EVENING_SEARCH_HORIZON_SEC = RoutingConfig.EVENING_SEARCH_HORIZON_SEC
         private const val RANGE_RAPTOR_WINDOW_SEC = RoutingConfig.RANGE_RAPTOR_WINDOW_SEC
         private const val MAX_RANGE_PROBES = RoutingConfig.MAX_RANGE_PROBES
+        private const val NIGHT_MAX_RANGE_PROBES = 10
+        private const val NIGHT_MAX_JOURNEY_LEAD_SEC = 150 * 60
+        private const val MAX_UPCOMING_JUMP_SEC = RoutingConfig.MAX_UPCOMING_JUMP_SEC
         private const val MAX_ACCESS_STOP_GROUPS = RoutingConfig.MAX_ACCESS_STOP_GROUPS
         private const val MULTI_SOURCE_WALK_RADIUS_METERS = RoutingConfig.MAX_INITIAL_WALK_METERS
         private const val WAVE_GROUPING_WINDOW_SEC = RoutingConfig.WAVE_GROUPING_WINDOW_SEC
@@ -6492,6 +6821,8 @@ class RaptorEngine(
         private const val RAIL_STOP_PREFIX = "rail_"
         private const val MIN_SIMPLE_ROUTES_TO_HIDE_TWO_TRANSFERS = RoutingConfig.MIN_SIMPLE_ROUTES_TO_HIDE_TWO_TRANSFERS
         private const val FASTEST_TWO_TRANSFER_MIN_SAVING_SEC = RoutingConfig.FASTEST_TWO_TRANSFER_MIN_SAVING_SEC
+        private const val TWO_TRANSFER_DEPARTURE_TOLERANCE_SEC = 5 * 60
+        private const val CONVENIENT_TWO_TRANSFER_ARRIVAL_TOLERANCE_SEC = 15 * 60
         private const val MAX_MODAL_ALT_DELAY_SEC = RoutingConfig.MAX_MODAL_ALT_DELAY_SEC
 
         private const val MIN_TRANSIT_LEG_DISPLACEMENT_METERS = RoutingConfig.MIN_TRANSIT_LEG_DISPLACEMENT_METERS

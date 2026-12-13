@@ -72,7 +72,7 @@ class PedestrianRouter {
 
     constructor(
         context: Context,
-        walkingRouteProvider: OnlineWalkingRouteFetcher
+        walkingRouteProvider: OnlineWalkingRouteFetcher?
     ) {
         this.graphFileProvider = { File(context.filesDir, AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME) }
         this.walkingRouteProvider = walkingRouteProvider

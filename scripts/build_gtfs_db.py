@@ -1601,6 +1601,15 @@ def build_hybrid_artifacts(
 
     resolved_zip_sha256 = ztm_zip_sha256 or sha256_file(zip_path)
     resolved_feed_version = feed_version or extract_feed_version(zip_path)
+    attributions_meta: list[dict[str, str]] = []
+    attributions_meta.extend(extract_gtfs_attributions(zip_path, "ztm"))
+    if rail_zip_path is not None and rail_zip_path.exists() and rail_trips_count > 0:
+        # Exclude operator-only attribution records for agencies not imported by RAIL_AGENCIES (e.g., KM)
+        attributions_meta.extend(
+            extract_gtfs_attributions(rail_zip_path, "rail", allowed_operator_ids=RAIL_AGENCIES)
+        )
+    if ska_zip_path is not None and ska_zip_path.exists() and ska_trips_count > 0:
+        attributions_meta.extend(extract_gtfs_attributions(ska_zip_path, "ska"))
     cur.executemany(
         "INSERT INTO meta VALUES (?, ?)",
         [
@@ -1648,9 +1657,49 @@ def build_hybrid_artifacts(
         "ska_stops_count": ska_stops_count,
         "ska_routes_count": ska_routes_count,
         "ska_trips_count": ska_trips_count,
+        "attributions": attributions_meta,
     }
-    (output_dir / "version.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
+    (output_dir / "version.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return metadata
+
+
+def extract_gtfs_attributions(
+    zip_path: Path | None,
+    source_label: str,
+    allowed_operator_ids: set[str] | None = None,
+) -> list[dict[str, str]]:
+    """Extracts relevant `attributions.txt` records from a GTFS archive for `version.json` metadata."""
+    if zip_path is None or not zip_path.is_file():
+        return []
+    out: list[dict[str, str]] = []
+    try:
+        with zipfile.ZipFile(zip_path, "r") as zf:
+            for row in read_zip_csv(zf, "attributions.txt"):
+                org = row.get("organization_name", "").strip()
+                if not org:
+                    continue
+                attr_id = row.get("attribution_id", "").strip()
+                is_operator = row.get("is_operator", "").strip() == "1"
+                is_authority = row.get("is_authority", "").strip() == "1"
+                is_producer = row.get("is_producer", "").strip() == "1"
+                if (
+                    allowed_operator_ids is not None
+                    and is_operator
+                    and not is_authority
+                    and not is_producer
+                    and attr_id
+                    and attr_id not in allowed_operator_ids
+                ):
+                    continue
+                out.append({
+                    "source": source_label,
+                    "attribution_id": attr_id,
+                    "organization_name": org,
+                    "attribution_url": row.get("attribution_url", "").strip(),
+                })
+    except Exception:
+        return []
+    return out
 
 
 def sha256_file(path: Path) -> str:

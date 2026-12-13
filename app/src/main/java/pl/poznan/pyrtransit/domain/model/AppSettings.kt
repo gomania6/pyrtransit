@@ -78,9 +78,9 @@ enum class RoutePreference(val key: String) {
 }
 
 enum class WalkingPace(val key: String, val speedMps: Double) {
-    SLOW("slow", 0.95),
+    SLOW("slow", 1.05),
     NORMAL("normal", RoutingConfig.WALK_SPEED_MPS),
-    FAST("fast", 1.55);
+    FAST("fast", 1.60);
 
     companion object {
         fun fromKey(key: String?): WalkingPace =

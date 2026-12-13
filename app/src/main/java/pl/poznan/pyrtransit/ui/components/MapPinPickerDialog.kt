@@ -339,7 +339,17 @@ fun MapPinPickerDialog(
                 modifier = Modifier.fillMaxSize(),
                 update = { mv ->
                     mv.getMapAsync { map ->
-                        mapInstance = map
+                        if (mapInstance !== map) {
+                            mapInstance = map
+                            val leftPx = (8 * context.resources.displayMetrics.density).toInt()
+                            val topPx = (76 * context.resources.displayMetrics.density).toInt()
+                            OfflineMapStyleHelper.configureMapAttribution(
+                                map = map,
+                                gravity = android.view.Gravity.TOP or android.view.Gravity.START,
+                                leftPx = leftPx,
+                                topPx = topPx
+                            )
+                        }
 
                         fun syncStopsSource(style: Style, groups: List<StopGroup>) {
                             if (renderedStopGroups === groups && style.getSource(SOURCE_PIN_PICKER_STOPS) != null) return

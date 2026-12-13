@@ -72,13 +72,13 @@ class WalkingRouteProvider(
 
         val url = String.format(
             Locale.US,
-            "https://routing.openstreetmap.de/routed-foot/route/v1/foot/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+            "${pl.poznan.pyrtransit.config.AppConfig.OSRM_FOOT_BASE_URL}/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
             fromLon, fromLat, toLon, toLat
         )
 
         val req = Request.Builder()
             .url(url)
-            .header("User-Agent", "PyrTransit-Poznan/1.0")
+            .header("User-Agent", pl.poznan.pyrtransit.config.AppConfig.APP_USER_AGENT)
             .build()
 
         val body = suspendCancellableCoroutine<String?> { cont ->

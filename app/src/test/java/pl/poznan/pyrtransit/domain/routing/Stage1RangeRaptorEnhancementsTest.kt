@@ -1012,4 +1012,181 @@ class Stage1RangeRaptorEnhancementsTest {
         )
         assertEquals(sec(17, 40), results.first().transitDepartureTimeSec)
     }
+
+    /**
+     * Регрессионный сценарий 10: Пригородная связка `Komorniki/Centrum -> Skórzewo/Kościół` в `09:08`.
+     * - У старта `Komorniki/Centrum` (0 мин пешком) ходит объездная связка `703 + 182 + 729` (09:31 -> 10:50, 79 мин)
+     *   и ещё 40 ближних остановок линии 703 (проверяет, что `MAX_ACCESS_PREFILTER_STOPS = 36` и `MAX_ACCESS_STOP_GROUPS`
+     *   не отсекают остановку с уникальной линией `716`).
+     * - В ~9 минутах пешком (~520 м по прямой) находится остановка линии `716` (09:20, 10:00, 10:35, 11:10, 11:46),
+     *   стыкующаяся с `727` до `Skórzewo/Kościół` (~43 мин итого).
+     * - Алгоритм обязан:
+     *   1) найти и поставить на 1-е место связку `716 + 727` (`09:20 -> 09:54`, ~43 мин);
+     *   2) вернуть последующие рейсы `10:00`, `10:35`, `11:10` без 4-часовой дыры до `13:29`.
+     */
+    @Test
+    fun komornikiCentrumToSkorzewoKosciol_finds716Plus727FirstAndKeepsMorningDeparturesWithout4HourGap() {
+        val originLat = 52.3375
+        val originLon = 16.8140
+        // ~520 м по прямой (~9 мин пешком с учётом 1.25x и 1.15 м/с) — в пределах дефолтного лимита 10 мин
+        val stop716Lat = 52.34218
+        val stop716Lon = 16.8140
+
+        val stops = mutableListOf(
+            StopEntity("KOM_CENTRUM", "KC1", "Komorniki/Centrum", originLat, originLon, "B", "1"),
+            StopEntity("KOM_716", "K716", "Komorniki/Polna", stop716Lat, stop716Lon, "B", "1"),
+            StopEntity("PLEW_HUB", "PL1", "Plewiska/Szkolna", 52.3680, 16.8050, "B", "1"),
+            StopEntity("GORCZYN", "GR1", "Górczyn PKM", 52.3760, 16.8850, "A", "1"),
+            StopEntity("OGRODY", "OG1", "Ogrody", 52.4110, 16.8850, "A", "1"),
+            StopEntity("SKORZEWO", "SK1", "Skórzewo/Kościół", 52.3920, 16.7880, "B", "1")
+        )
+        // Добавляем 40 более близких остановочных групп (50..440 м) с линией 703,
+        // чтобы KOM_716 оказался за пределами среза первых 36 остановок и 20 групп.
+        for (i in 1..40) {
+            val dLat = 0.00045 + i * 0.00008
+            val dLon = (i % 5 - 2) * 0.00015
+            stops.add(
+                StopEntity(
+                    stopId = "KOM_NEAR_$i",
+                    stopCode = "KN$i",
+                    stopName = "Komorniki/Boczna $i",
+                    stopLat = originLat + dLat,
+                    stopLon = originLon + dLon,
+                    zoneId = "B",
+                    platformCode = "1"
+                )
+            )
+        }
+
+        val routes = listOf(
+            RouteEntity("R_703", "ztm", "703", "Komorniki - Górczyn", 3, "0066CC", "FFFFFF"),
+            RouteEntity("R_182", "ztm", "182", "Górczyn - Ogrody", 3, "0066CC", "FFFFFF"),
+            RouteEntity("R_729", "ztm", "729", "Ogrody - Skórzewo", 3, "0066CC", "FFFFFF"),
+            RouteEntity("R_716", "ztm", "716", "Komorniki - Plewiska", 3, "0066CC", "FFFFFF"),
+            RouteEntity("R_727", "ztm", "727", "Plewiska - Skórzewo", 3, "0066CC", "FFFFFF")
+        )
+
+        val trips = mutableListOf<TripEntity>()
+        val stopTimes = mutableListOf<StopTimeEntity>()
+
+        // Объездная связка 703 + 182 + 729 (09:31 -> 10:50 = 79 мин, и 13:29 -> 14:48 = 79 мин)
+        for ((tag, depMin) in listOf("0931" to (9 * 60 + 31), "1329" to (13 * 60 + 29))) {
+            val t703 = "T703_$tag"
+            val t182 = "T182_$tag"
+            val t729 = "T729_$tag"
+            trips.add(TripEntity(t703, "R_703", "WK", "Górczyn PKM", 0, "SH_703"))
+            trips.add(TripEntity(t182, "R_182", "WK", "Ogrody", 0, "SH_182"))
+            trips.add(TripEntity(t729, "R_729", "WK", "Skórzewo/Kościół", 0, "SH_729"))
+
+            stopTimes.add(StopTimeEntity(t703, 1, "KOM_CENTRUM", depMin * 60, depMin * 60))
+            // Чтобы ближние остановки тоже имели линию 703
+            if (tag == "0931") {
+                for (i in 1..40) {
+                    val dummyTrip = "T703_DUMMY_$i"
+                    trips.add(TripEntity(dummyTrip, "R_703", "WK", "Górczyn PKM", 0, "SH_703"))
+                    stopTimes.add(StopTimeEntity(dummyTrip, 1, "KOM_NEAR_$i", (depMin + 1) * 60, (depMin + 1) * 60))
+                    stopTimes.add(StopTimeEntity(dummyTrip, 2, "GORCZYN", (depMin + 24) * 60, (depMin + 24) * 60))
+                }
+            }
+            stopTimes.add(StopTimeEntity(t703, 2, "GORCZYN", (depMin + 23) * 60, (depMin + 23) * 60))
+
+            stopTimes.add(StopTimeEntity(t182, 1, "GORCZYN", (depMin + 28) * 60, (depMin + 28) * 60))
+            stopTimes.add(StopTimeEntity(t182, 2, "OGRODY", (depMin + 51) * 60, (depMin + 51) * 60))
+
+            stopTimes.add(StopTimeEntity(t729, 1, "OGRODY", (depMin + 56) * 60, (depMin + 56) * 60))
+            stopTimes.add(StopTimeEntity(t729, 2, "SKORZEWO", (depMin + 79) * 60, (depMin + 79) * 60))
+        }
+
+        // Оптимальная пригородная связка 716 + 727: 09:20, 10:00, 10:35, 11:10, 11:46 (~43 мин от старта с 9 мин пешком)
+        val suburbanWaveMinutes = listOf(
+            9 * 60 + 20,
+            10 * 60 + 0,
+            10 * 60 + 35,
+            11 * 60 + 10,
+            11 * 60 + 46
+        )
+        for ((idx, depMin) in suburbanWaveMinutes.withIndex()) {
+            val t716 = "T716_$idx"
+            val t727 = "T727_$idx"
+            trips.add(TripEntity(t716, "R_716", "WK", "Plewiska/Szkolna", 0, "SH_716"))
+            trips.add(TripEntity(t727, "R_727", "WK", "Skórzewo/Kościół", 0, "SH_727"))
+
+            stopTimes.add(StopTimeEntity(t716, 1, "KOM_716", depMin * 60, depMin * 60))
+            stopTimes.add(StopTimeEntity(t716, 2, "PLEW_HUB", (depMin + 14) * 60, (depMin + 14) * 60))
+
+            stopTimes.add(StopTimeEntity(t727, 1, "PLEW_HUB", (depMin + 18) * 60, (depMin + 18) * 60))
+            stopTimes.add(StopTimeEntity(t727, 2, "SKORZEWO", (depMin + 34) * 60, (depMin + 34) * 60))
+        }
+
+        val data = TransitGraphBuilder.build(
+            serviceDateYyyymmdd = 20261212,
+            stops = stops,
+            routes = routes,
+            trips = trips,
+            stopTimes = stopTimes,
+            transfers = emptyList()
+        )
+        val engine = RaptorEngine()
+
+        // Проверяем оба сценария старта: по координатам/адресу (`originStopId = null`) и по остановке (`originStopId = "KOM_CENTRUM"`)
+        for (originId in listOf(null, "KOM_CENTRUM")) {
+            val results = engine.searchUpcomingJourneys(
+                data = data,
+                originStopId = originId,
+                originLat = originLat,
+                originLon = originLon,
+                targetStopId = "SKORZEWO",
+                departureTimeSec = sec(9, 8),
+                tripSettings = TripSettings(),
+                limit = 8,
+                originName = "Komorniki/Centrum",
+                targetLat = 52.3920,
+                targetLon = 16.7880,
+                targetName = "Skórzewo/Kościół"
+            )
+
+            assertTrue(
+                "originStopId=$originId: ожидается непустая выдача маршрутов",
+                results.isNotEmpty()
+            )
+            val first = results.first()
+            val firstLines = first.transitLegs.map { it.routeShortName }
+            assertEquals(
+                "originStopId=$originId: на 1-м месте обязана быть связка 716 + 727 (вместо объезда 703+182+729)",
+                listOf("716", "727"),
+                firstLines
+            )
+            assertEquals(
+                "originStopId=$originId: первый рейс 716 должен отправляться в 09:20",
+                sec(9, 20),
+                first.transitDepartureTimeSec
+            )
+            assertEquals(
+                "originStopId=$originId: прибытие в Skórzewo/Kościół должно быть в 09:54",
+                sec(9, 54),
+                first.arrivalTimeSec
+            )
+            assertTrue(
+                "originStopId=$originId: общая длительность 716+727 должна быть ~43 мин (<= 46 мин), actual=${first.totalDurationSeconds / 60} мин",
+                first.totalDurationSeconds <= 46 * 60
+            )
+
+            val deps716 = results
+                .filter { it.transitLegs.map { leg -> leg.routeShortName } == listOf("716", "727") }
+                .map { it.transitDepartureTimeSec }
+                .toSet()
+            assertTrue(
+                "originStopId=$originId: рейс 716+727 в 10:00 обязан попасть в выдачу (found=$deps716)",
+                sec(10, 0) in deps716
+            )
+            assertTrue(
+                "originStopId=$originId: рейс 716+727 в 10:35 обязан попасть в выдачу (found=$deps716)",
+                sec(10, 35) in deps716
+            )
+            assertTrue(
+                "originStopId=$originId: рейс 716+727 в 11:10 обязан попасть в выдачу (found=$deps716)",
+                sec(11, 10) in deps716
+            )
+        }
+    }
 }
