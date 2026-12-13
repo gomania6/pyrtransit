@@ -159,6 +159,153 @@ fun AppStrings.salesPointCompactTicketLine(hint: JourneySalesPointHint): String 
     }
 }
 
+/**
+ * Развёрнутая фраза способов оплаты для второй строки плашки билетомата (`• płatność kartą i gotówką`).
+ */
+fun AppStrings.salesPointPaymentSentence(payment: String): String? {
+    val cap = SalesPointFinder.parsePaymentCapabilities(payment)
+    return when {
+        cap.hasCard && cap.hasCash -> when (localeTag) {
+            "ru" -> "оплата картой и наличными"
+            "uk" -> "оплата карткою та готівкою"
+            "pl" -> "płatność kartą i gotówką"
+            "de" -> "Zahlung mit Karte und Bargeld"
+            else -> "card and cash payment"
+        }
+        cap.hasCard -> when (localeTag) {
+            "ru" -> "оплата только картой"
+            "uk" -> "оплата лише карткою"
+            "pl" -> "płatność tylko kartą"
+            "de" -> "nur Kartenzahlung"
+            else -> "card payment only"
+        }
+        cap.hasCash -> when (localeTag) {
+            "ru" -> "оплата наличными"
+            "uk" -> "оплата готівкою"
+            "pl" -> "płatność gotówką"
+            "de" -> "Barzahlung"
+            else -> "cash payment"
+        }
+        else -> null
+    }
+}
+
+/**
+ * Двухстрочное представление ближайшей точки продаж для нижней плашки карточки рекомендаций билета:
+ * first = заголовок (`Biletomat przy przystanku (177 m)` с неразрывным пробелом внутри скобок),
+ * second = детали без ведущей точки (`płatność kartą i gotówką`), либо null.
+ */
+fun AppStrings.salesPointTicketRowLines(hint: JourneySalesPointHint): Pair<String, String?> {
+    val distText = "${hint.distanceMeters}\u00A0$metersShort"
+    val paymentSentence = salesPointPaymentSentence(hint.point.payment)
+    val openShort = salesPointOpenStatusShort(hint.openStatus)
+
+    return if (hint.point.type == SalesPointType.B) {
+        val placePhrase = if (hint.isTransferStop) {
+            when (localeTag) {
+                "ru" -> "Билетомат на пересадке"
+                "uk" -> "Квиткомат на пересадці"
+                "pl" -> "Biletomat przy przesiadce"
+                "de" -> "Automat am Umstieg"
+                else -> "Ticket machine at transfer"
+            }
+        } else {
+            when (localeTag) {
+                "ru" -> "Билетомат у остановки"
+                "uk" -> "Квиткомат біля зупинки"
+                "pl" -> "Biletomat przy przystanku"
+                "de" -> "Automat an Haltestelle"
+                else -> "Ticket machine by stop"
+            }
+        }
+        val details = buildList {
+            if (!hint.openStatus.is24h) add(openShort)
+            if (paymentSentence != null) add(paymentSentence)
+        }.joinToString(" • ").takeIf { it.isNotEmpty() }
+        "$placePhrase ($distText)" to details
+    } else {
+        val typeName = salesPointShortTypeLabel(hint.point.type)
+        val header = if (hint.isTransferStop) {
+            when (localeTag) {
+                "ru" -> "$typeName (пересадка, $distText)"
+                "uk" -> "$typeName (пересадка, $distText)"
+                "pl" -> "$typeName (przesiadka, $distText)"
+                "de" -> "$typeName (Umstieg, $distText)"
+                else -> "$typeName (transfer, $distText)"
+            }
+        } else {
+            "$typeName ($distText)"
+        }
+        val details = buildList {
+            add(openShort)
+            if (paymentSentence != null) add(paymentSentence)
+        }.joinToString(" • ").takeIf { it.isNotEmpty() }
+        header to details
+    }
+}
+
+fun AppStrings.pekaTicketFooterNote(savingsFormatted: String?): String = if (savingsFormatted != null) {
+    when (localeTag) {
+        "ru" -> "Оплата с tPortmonetki • экономия $savingsFormatted"
+        "uk" -> "Оплата з tPortmonetki • економія $savingsFormatted"
+        "pl" -> "Opłata z tPortmonetki • oszczędzasz $savingsFormatted"
+        "de" -> "Zahlung per tPortmonetka • spare $savingsFormatted"
+        else -> "Paid via tPortmonetka • save $savingsFormatted"
+    }
+} else {
+    when (localeTag) {
+        "ru" -> "Оплата с tPortmonetki"
+        "uk" -> "Оплата з tPortmonetki"
+        "pl" -> "Opłata z tPortmonetki"
+        "de" -> "Zahlung per tPortmonetka"
+        else -> "Paid via tPortmonetka"
+    }
+}
+
+val AppStrings.standardTimeTicketFooterNote: String
+    get() = when (localeTag) {
+        "ru" -> "Стандартный временной билет"
+        "uk" -> "Стандартний часовий квиток"
+        "pl" -> "Standardowy bilet czasowy"
+        "de" -> "Standard-Zeitticket"
+        else -> "Standard time ticket"
+    }
+
+fun AppStrings.pekaStopsCountLabel(count: Int): String = when (localeTag) {
+    "pl" -> {
+        val mod10 = count % 10
+        val mod100 = count % 100
+        val word = when {
+            count == 1 -> "przystanek"
+            mod10 in 2..4 && mod100 !in 12..14 -> "przystanki"
+            else -> "przystanków"
+        }
+        "$count $word"
+    }
+    "ru" -> {
+        val mod10 = count % 10
+        val mod100 = count % 100
+        val word = when {
+            mod10 == 1 && mod100 != 11 -> "остановка"
+            mod10 in 2..4 && mod100 !in 12..14 -> "остановки"
+            else -> "остановок"
+        }
+        "$count $word"
+    }
+    "uk" -> {
+        val mod10 = count % 10
+        val mod100 = count % 100
+        val word = when {
+            mod10 == 1 && mod100 != 11 -> "зупинка"
+            mod10 in 2..4 && mod100 !in 12..14 -> "зупинки"
+            else -> "зупинок"
+        }
+        "$count $word"
+    }
+    "de" -> if (count == 1) "1 Haltestelle" else "$count Haltestellen"
+    else -> if (count == 1) "1 stop" else "$count stops"
+}
+
 val AppStrings.salesPointHoursWorkdaysShort: String
     get() = when (localeTag) {
         "ru" -> "Пн–Пт"

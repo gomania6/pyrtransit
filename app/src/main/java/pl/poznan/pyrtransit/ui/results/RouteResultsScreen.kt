@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -151,7 +150,6 @@ import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.CheapestTicketChoice
-import pl.poznan.pyrtransit.domain.model.JourneyAlternativeTag
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
@@ -932,33 +930,34 @@ fun RouteResultsScreen(
                                             .padding(vertical = 4.dp)
                                     )
                                 } else {
-                                    OutlinedButton(
-                                        onClick = viewModel::loadEarlierJourneys,
-                                        enabled = !state.isLoadingEarlier,
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 40.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(
+                                                enabled = !state.isLoadingEarlier,
+                                                onClick = viewModel::loadEarlierJourneys
+                                            )
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            if (!state.isLoadingEarlier) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.KeyboardDoubleArrowUp,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(17.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = if (state.isLoadingEarlier) s.loadingEarlier else s.loadEarlierDeparted,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                        if (!state.isLoadingEarlier) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardDoubleArrowUp,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
                                             )
                                         }
+                                        Text(
+                                            text = if (state.isLoadingEarlier) s.loadingEarlier else s.loadEarlierDeparted,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -1060,33 +1059,34 @@ fun RouteResultsScreen(
                                             .padding(vertical = 4.dp)
                                     )
                                 } else {
-                                    OutlinedButton(
-                                        onClick = viewModel::loadLaterJourneys,
-                                        enabled = !state.isLoadingLater,
+                                    Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = 40.dp),
-                                        shape = RoundedCornerShape(10.dp),
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(
+                                                enabled = !state.isLoadingLater,
+                                                onClick = viewModel::loadLaterJourneys
+                                            )
+                                            .padding(vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            if (!state.isLoadingLater) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.KeyboardDoubleArrowDown,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(17.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = if (state.isLoadingLater) s.loadingLater else s.loadLaterRoutes,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
+                                        if (!state.isLoadingLater) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.KeyboardDoubleArrowDown,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(14.dp)
                                             )
                                         }
+                                        Text(
+                                            text = if (state.isLoadingLater) s.loadingLater else s.loadLaterRoutes,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
                                 }
                             }
@@ -1541,30 +1541,6 @@ private fun MinimalJourneyCard(
                             compact = isCompactLegs,
                             showIcon = leg.isRail
                         )
-                    }
-                    if (journey.alternativeTag == JourneyAlternativeTag.DIRECT &&
-                        journey.transferCount == 0 &&
-                        journey.transitLegs.size == 1
-                    ) {
-                        val isDarkBadge = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                        val directFg = if (isDarkBadge) ZtmPoznanGreenLight else Color(0xFF0B6E4F)
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = directFg.copy(alpha = if (isDarkBadge) 0.16f else 0.11f),
-                            border = BorderStroke(0.7.dp, directFg.copy(alpha = 0.45f)),
-                            modifier = Modifier.align(Alignment.CenterVertically)
-                        ) {
-                            Text(
-                                text = s.directAlternativeTag,
-                                fontSize = 9.5.sp,
-                                lineHeight = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = directFg,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
                     }
                 }
 

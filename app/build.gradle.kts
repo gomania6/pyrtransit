@@ -21,8 +21,8 @@ android {
         applicationId = "pl.poznan.pyrtransit"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.0.23.131226"
+        versionCode = 27
+        versionName = "1.0.26.131226"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("ru", "uk", "pl", "en", "de")

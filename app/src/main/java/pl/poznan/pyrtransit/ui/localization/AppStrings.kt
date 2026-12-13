@@ -697,7 +697,7 @@ private val RussianStrings = AppStrings(
     catchTooTight = { d -> "Впритык / не успеть добежать ($d м)" },
     ticketRecommendationTitle = "Рекомендация по билету",
     timeTicketLabel = { "Временной $it" },
-    estimateMinutes = { "Оценка ~$it мин" },
+    estimateMinutes = { "Время в пути: ~$it мин" },
     cheaperBadge = "ВЫГОДНЕЕ",
 
     mapAndDetailsTitle = "Детали маршрута",
@@ -841,9 +841,9 @@ private val RussianStrings = AppStrings(
     vehicleEarlyBy = { "Опережает расписание на $it мин" },
     vehicleOnSchedule = "Едет по расписанию",
     ticket24hLabel = "24 часа",
-    tightFitWarningText = { pure, delay, buf, total, pureLbl, recLbl, price ->
-        val dPart = if (delay > 0) "опоздания +$delay мин и " else ""
-        "Чистое время $pure мин, но с учётом ${dPart}буфера +$buf мин ($total мин) билет на $pureLbl впритык — рекомендуем $recLbl ($price)"
+    tightFitWarningText = { pure, delay, buf, _, pureLbl, recLbl, price ->
+        val extra = if (delay > 0) "+$delay мин опоздания, +$buf мин запаса" else "+$buf мин запаса"
+        "Время в пути $pure мин ($extra). Билет $pureLbl впритык — советуем $recLbl ($price)."
     },
     filterRail = "Поезда",
     railTicketBadgeShort = "Билет KW / POLREGIO",
@@ -1060,7 +1060,7 @@ private val UkrainianStrings = AppStrings(
     catchTooTight = { d -> "Впритул / не встигнути ($d м)" },
     ticketRecommendationTitle = "Рекомендація квитка",
     timeTicketLabel = { "Часовий $it" },
-    estimateMinutes = { "Оцінка ~$it хв" },
+    estimateMinutes = { "Час у дорозі: ~$it хв" },
     cheaperBadge = "ВИГІДНІШЕ",
 
     mapAndDetailsTitle = "Деталі маршруту",
@@ -1204,9 +1204,9 @@ private val UkrainianStrings = AppStrings(
     vehicleEarlyBy = { "Випереджає розклад на $it хв" },
     vehicleOnSchedule = "Їде за розкладом",
     ticket24hLabel = "24 год",
-    tightFitWarningText = { pure, delay, buf, total, pureLbl, recLbl, price ->
-        val dPart = if (delay > 0) "запізнення +$delay хв і " else ""
-        "Чистий час $pure хв, але з урахуванням ${dPart}запасу +$buf хв ($total хв) квиток на $pureLbl впритул — рекомендуємо $recLbl ($price)"
+    tightFitWarningText = { pure, delay, buf, _, pureLbl, recLbl, price ->
+        val extra = if (delay > 0) "+$delay хв запізнення, +$buf хв запасу" else "+$buf хв запасу"
+        "Час у дорозі $pure хв ($extra). Квиток $pureLbl впритул — радимо $recLbl ($price)."
     },
     filterRail = "Поїзди",
     railTicketBadgeShort = "Квиток KW / POLREGIO",
@@ -1469,7 +1469,7 @@ private val PolishStrings = AppStrings(
     catchTooTight = { d -> "Na styk / trudno zdążyć ($d m)" },
     ticketRecommendationTitle = "Rekomendacja biletu",
     timeTicketLabel = { "Czasowy $it" },
-    estimateMinutes = { "Szac. ~$it min" },
+    estimateMinutes = { "Czas jazdy: ~$it min" },
     cheaperBadge = "TANIEJ",
 
     mapAndDetailsTitle = "Szczegóły trasy",
@@ -1613,9 +1613,9 @@ private val PolishStrings = AppStrings(
     vehicleEarlyBy = { "Przyspieszenie $it min" },
     vehicleOnSchedule = "Jedzie zgodnie z rozkładem",
     ticket24hLabel = "24 godz.",
-    tightFitWarningText = { pure, delay, buf, total, pureLbl, recLbl, price ->
-        val dPart = if (delay > 0) "opóźnienia +$delay min i " else ""
-        "Czas jazdy $pure min, ale z uwzględnieniem ${dPart}bufora +$buf min ($total min) bilet $pureLbl jest na styk — polecamy $recLbl ($price)"
+    tightFitWarningText = { pure, delay, buf, _, pureLbl, recLbl, price ->
+        val extra = if (delay > 0) "+$delay min opóźnienia, +$buf min bufora" else "+$buf min bufora"
+        "Czas jazdy $pure min ($extra). Bilet $pureLbl jest na styk — zalecamy $recLbl ($price)."
     },
     filterRail = "Pociągi",
     railTicketBadgeShort = "Bilet KW / POLREGIO",
@@ -1881,7 +1881,7 @@ private val EnglishStrings = AppStrings(
     catchTooTight = { d -> "Too tight / may miss ($d m)" },
     ticketRecommendationTitle = "Ticket recommendation",
     timeTicketLabel = { "Time ticket $it" },
-    estimateMinutes = { "Est. ~$it min" },
+    estimateMinutes = { "Ride time: ~$it min" },
     cheaperBadge = "CHEAPER",
 
     mapAndDetailsTitle = "Route details",
@@ -2025,9 +2025,9 @@ private val EnglishStrings = AppStrings(
     vehicleEarlyBy = { "Ahead of schedule by $it min" },
     vehicleOnSchedule = "Running on schedule",
     ticket24hLabel = "24 hours",
-    tightFitWarningText = { pure, delay, buf, total, pureLbl, recLbl, price ->
-        val dPart = if (delay > 0) "+$delay min delay and " else ""
-        "Pure ride is $pure min, but with ${dPart}+$buf min buffer ($total min) a $pureLbl ticket is tight — we recommend $recLbl ($price)"
+    tightFitWarningText = { pure, delay, buf, _, pureLbl, recLbl, price ->
+        val extra = if (delay > 0) "+$delay min delay, +$buf min buffer" else "+$buf min buffer"
+        "Ride time $pure min ($extra). A $pureLbl ticket is tight — we recommend $recLbl ($price)."
     },
     filterRail = "Trains",
     railTicketBadgeShort = "KW / POLREGIO ticket",
@@ -2274,7 +2274,7 @@ private val GermanStrings = AppStrings(
     catchTooTight = { d -> "Sehr knapp / evtl. verpasst ($d m)" },
     ticketRecommendationTitle = "Ticketempfehlung",
     timeTicketLabel = { "Zeitticket $it" },
-    estimateMinutes = { "Ca. ~$it Min." },
+    estimateMinutes = { "Fahrzeit: ~$it Min." },
     cheaperBadge = "GÜNSTIGER",
 
     mapAndDetailsTitle = "Routendetails",
@@ -2418,9 +2418,9 @@ private val GermanStrings = AppStrings(
     vehicleEarlyBy = { "$it Min. früher als Plan" },
     vehicleOnSchedule = "Fährt planmäßig",
     ticket24hLabel = "24 Std.",
-    tightFitWarningText = { pure, delay, buf, total, pureLbl, recLbl, price ->
-        val dPart = if (delay > 0) "+$delay Min. Verspätung und " else ""
-        "Reine Fahrzeit $pure Min., mit ${dPart}+$buf Min. Puffer ($total Min.) wird ein $pureLbl-Ticket knapp — empfohlen: $recLbl ($price)"
+    tightFitWarningText = { pure, delay, buf, _, pureLbl, recLbl, price ->
+        val extra = if (delay > 0) "+$delay Min. Verspätung, +$buf Min. Puffer" else "+$buf Min. Puffer"
+        "Fahrzeit $pure Min. ($extra). Ein $pureLbl-Ticket ist knapp — empfohlen: $recLbl ($price)."
     },
     filterRail = "Züge",
     railTicketBadgeShort = "KW / POLREGIO Ticket",

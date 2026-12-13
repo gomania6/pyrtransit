@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -63,6 +64,8 @@ import androidx.compose.ui.graphics.vector.VectorGroup
 import androidx.compose.ui.graphics.vector.VectorNode
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.toPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,15 +81,14 @@ import pl.poznan.pyrtransit.ui.designsystem.PyrCard
 import pl.poznan.pyrtransit.ui.designsystem.PyrHintBanner
 import pl.poznan.pyrtransit.ui.designsystem.PyrHintTone
 import pl.poznan.pyrtransit.ui.designsystem.PyrRadius
-import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentOption
-import pl.poznan.pyrtransit.ui.designsystem.PyrSegmentedRow
 import pl.poznan.pyrtransit.ui.designsystem.PyrSpacing
 import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.AppStrings
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.earlyDepartureBadge
 import pl.poznan.pyrtransit.ui.localization.onboardTicketMachineHint
-import pl.poznan.pyrtransit.ui.localization.salesPointCompactTicketLine
+import pl.poznan.pyrtransit.ui.localization.pekaStopsCountLabel
+import pl.poznan.pyrtransit.ui.localization.salesPointTicketRowLines
 import pl.poznan.pyrtransit.ui.theme.AmberDark
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
@@ -569,11 +571,11 @@ fun TicketRecommendationCard(
     }
 
     val zonesBadge = if (activeTicket.zones.isEmpty()) {
-        "${s.zonePrefix}: A"
+        "${s.zonePrefix} A"
     } else if (activeTicket.zones.size == 1) {
-        "${s.zonePrefix}: ${activeTicket.zones.first()}"
+        "${s.zonePrefix} ${activeTicket.zones.first()}"
     } else {
-        "${s.zonesPrefix}: ${activeTicket.zones.joinToString(" + ")}"
+        "${s.zonesPrefix} ${activeTicket.zones.joinToString(" + ")}"
     }
 
     val tokens = PyrTokens.current
@@ -584,17 +586,18 @@ fun TicketRecommendationCard(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.ConfirmationNumber,
                     contentDescription = null,
                     tint = tokens.accentPrimary,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Text(
                     text = s.ticketRecommendationTitle,
-                    style = MaterialTheme.typography.titleSmall,
+                    fontSize = 17.sp,
+                    lineHeight = 22.sp,
                     fontWeight = FontWeight.Bold,
                     color = tokens.textPrimary,
                     maxLines = 2,
@@ -602,55 +605,61 @@ fun TicketRecommendationCard(
                     modifier = Modifier.weight(1f)
                 )
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = tokens.accentPrimaryContainer
                 ) {
-                    Text(
-                        text = zonesBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        color = tokens.onAccentPrimaryContainer,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(tokens.accentPrimary)
+                        )
+                        Text(
+                            text = zonesBadge,
+                            fontSize = 12.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            color = tokens.onAccentPrimaryContainer
+                        )
+                    }
                 }
             }
             if (activeTicket.hasZtmLegs) {
-                Spacer(Modifier.height(10.dp))
-                PyrSegmentedRow(
-                    options = listOf(
-                        PyrSegmentOption(value = false, label = s.tariffNormal),
-                        PyrSegmentOption(value = true, label = s.tariffUlgowy)
-                    ),
-                    selected = showUlgowy,
-                    onSelect = { showUlgowy = it },
-                    equalWidth = true,
-                    compact = true,
-                    modifier = Modifier.fillMaxWidth()
+                Spacer(Modifier.height(14.dp))
+                TariffSegmentedPill(
+                    normalLabel = s.tariffNormal,
+                    ulgowyLabel = s.tariffUlgowy,
+                    showUlgowy = showUlgowy,
+                    onSelectUlgowy = { showUlgowy = it }
                 )
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(14.dp))
 
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(IntrinsicSize.Max),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val isPekaWinner = activeTicket.cheapestChoice == CheapestTicketChoice.PEKA_TPORTMONETKA
                     val isTimeWinner = activeTicket.cheapestChoice == CheapestTicketChoice.TIME_TICKET
 
-                    val pekaStopsLabel = if (activeTicket.pekaStopGroups.size > 1) {
-                        activeTicket.pekaStopGroups.joinToString("+")
+                    val pekaStopsSubtitle = if (activeTicket.pekaStopGroups.size > 1) {
+                        "${activeTicket.pekaStopGroups.joinToString("+")} ${s.stopsShort}"
                     } else {
-                        activeTicket.totalStopsPassed.toString()
+                        s.pekaStopsCountLabel(activeTicket.totalStopsPassed)
                     }
                     TicketOptionTile(
-                        title = "PEKA tPortmonetka",
-                        subtitle = "$pekaStopsLabel ${s.stopsShort}",
-                        price = ZtmTicketCalculator.formatPln(activeTicket.pekaCostPln),
+                        title = "PEKA\ntPortmonetka",
+                        subtitle = pekaStopsSubtitle,
+                        price = formatPlnComma(activeTicket.pekaCostPln),
                         isBest = isPekaWinner,
-                        bestBadge = s.cheaperBadge,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -678,9 +687,8 @@ fun TicketRecommendationCard(
                     TicketOptionTile(
                         title = timeTicketTitle,
                         subtitle = s.estimateMinutes(activeTicket.totalEstimatedMinutes),
-                        price = ZtmTicketCalculator.formatPln(activeTicket.recommendedTimeTicketPricePln),
+                        price = formatPlnComma(activeTicket.recommendedTimeTicketPricePln),
                         isBest = isTimeWinner,
-                        bestBadge = s.cheaperBadge,
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
@@ -701,9 +709,9 @@ fun TicketRecommendationCard(
                             activeTicket.recommendedTimeTicket.id,
                             activeTicket.recommendedTimeTicket.maxMinutes
                         ),
-                        ZtmTicketCalculator.formatPln(activeTicket.recommendedTimeTicketPricePln)
+                        formatPlnComma(activeTicket.recommendedTimeTicketPricePln)
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     PyrHintBanner(
                         text = localizedWarning,
                         tone = PyrHintTone.Warning,
@@ -713,7 +721,7 @@ fun TicketRecommendationCard(
             }
 
             if (activeTicket.hasRailLeg) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(10.dp))
                 PyrHintBanner(
                     text = if (activeTicket.isRailWithinPoznan) {
                         s.railTicketNoticeWithinPoznan
@@ -731,26 +739,24 @@ fun TicketRecommendationCard(
 
             if (showStationaryBoarding || showStationaryTransfer) {
                 val hint = nearbySalesPoint!!
-                Spacer(Modifier.height(8.dp))
-                PyrHintBanner(
-                    text = s.salesPointCompactTicketLine(hint),
-                    tone = PyrHintTone.Success,
-                    icon = Icons.Default.ConfirmationNumber,
+                val (primaryLine, detailsLine) = s.salesPointTicketRowLines(hint)
+                Spacer(Modifier.height(12.dp))
+                TicketSalesPointRow(
+                    primaryText = primaryLine,
+                    secondaryText = detailsLine?.let { "• $it" },
                     onClick = if (onNearbySalesPointClick != null) {
                         { onNearbySalesPointClick(hint) }
                     } else {
                         null
-                    },
-                    maxLines = 2
+                    }
                 )
             } else if (showOnboardMachine) {
                 val fleetNum = onboardTicketMachineVehicleNumber!!
-                Spacer(Modifier.height(8.dp))
-                PyrHintBanner(
-                    text = s.onboardTicketMachineHint(fleetNum),
-                    tone = PyrHintTone.Success,
-                    icon = Icons.Default.ConfirmationNumber,
-                    maxLines = 2
+                Spacer(Modifier.height(12.dp))
+                TicketSalesPointRow(
+                    primaryText = s.onboardTicketMachineHint(fleetNum),
+                    secondaryText = null,
+                    onClick = null
                 )
             }
         }
@@ -758,70 +764,205 @@ fun TicketRecommendationCard(
 }
 
 @Composable
+private fun TariffSegmentedPill(
+    normalLabel: String,
+    ulgowyLabel: String,
+    showUlgowy: Boolean,
+    onSelectUlgowy: (Boolean) -> Unit
+) {
+    val tokens = PyrTokens.current
+    val haptic = LocalHapticFeedback.current
+    val trackColor = if (tokens.isDark) tokens.surfaceElevated else tokens.surfaceInput
+    val selectedBg = if (tokens.isDark) Color(0xFF10B981) else tokens.accentPrimary
+
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = PyrRadius.PillShape,
+        color = trackColor
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val options = listOf(false to normalLabel, true to ulgowyLabel)
+            options.forEach { (isUlgowyOption, label) ->
+                val isSelected = showUlgowy == isUlgowyOption
+                val pillBg by animateColorAsState(
+                    targetValue = if (isSelected) selectedBg else Color.Transparent,
+                    animationSpec = tween(150),
+                    label = "tariffPillBg"
+                )
+                val pillTextColor by animateColorAsState(
+                    targetValue = if (isSelected) Color.White else tokens.textSecondary,
+                    animationSpec = tween(150),
+                    label = "tariffPillText"
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp)
+                        .clip(PyrRadius.PillShape)
+                        .background(pillBg)
+                        .clickable {
+                            if (!isSelected) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectUlgowy(isUlgowyOption)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = pillTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TicketSalesPointRow(
+    primaryText: String,
+    secondaryText: String?,
+    onClick: (() -> Unit)?
+) {
+    val tokens = PyrTokens.current
+    val rowShape = RoundedCornerShape(14.dp)
+    val bgColor = if (tokens.isDark) tokens.surfaceElevated else tokens.surfaceInput
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(rowShape)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
+        shape = rowShape,
+        color = bgColor,
+        border = BorderStroke(PyrSpacing.BorderWidth, tokens.borderSubtle.copy(alpha = 0.55f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.ConfirmationNumber,
+                contentDescription = null,
+                tint = tokens.textSecondary,
+                modifier = Modifier.size(19.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = primaryText,
+                    fontSize = 13.5.sp,
+                    lineHeight = 17.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = tokens.textPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!secondaryText.isNullOrBlank()) {
+                    Text(
+                        text = secondaryText,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = tokens.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (onClick != null) {
+                Icon(
+                    imageVector = Icons.Rounded.ChevronRight,
+                    contentDescription = null,
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun formatPlnComma(amount: Double): String =
+    ZtmTicketCalculator.formatPln(amount).replace('.', ',')
+
+@Composable
 private fun TicketOptionTile(
     title: String,
     subtitle: String,
     price: String,
     isBest: Boolean,
-    bestBadge: String,
     modifier: Modifier = Modifier
 ) {
     val tokens = PyrTokens.current
     val bestAccent = tokens.accentPrimary
+    val tileShape = RoundedCornerShape(14.dp)
     val bg = if (isBest) {
-        bestAccent.copy(alpha = if (tokens.isDark) 0.16f else 0.12f)
+        bestAccent.copy(alpha = if (tokens.isDark) 0.14f else 0.10f)
     } else {
-        tokens.surfaceInput
+        if (tokens.isDark) tokens.surfaceElevated.copy(alpha = 0.65f) else tokens.surfaceInput
     }
     Surface(
         modifier = modifier,
-        shape = PyrRadius.InputShape,
+        shape = tileShape,
         color = bg,
         border = BorderStroke(
-            PyrSpacing.BorderWidth,
-            if (isBest) bestAccent.copy(alpha = 0.55f) else tokens.borderSubtle
+            if (isBest) 1.25.dp else PyrSpacing.BorderWidth,
+            if (isBest) bestAccent.copy(alpha = if (tokens.isDark) 0.78f else 0.65f) else tokens.borderSubtle
         )
     ) {
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(10.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Column {
-                if (isBest) {
-                    Text(
-                        text = bestBadge,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = bestAccent,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    lineHeight = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = tokens.textPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = tokens.textSecondary,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = price,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                color = if (isBest) bestAccent else MaterialTheme.colorScheme.onSurface
-            )
+            Column {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = price,
+                    fontSize = 21.sp,
+                    lineHeight = 25.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    color = if (isBest) bestAccent else tokens.textPrimary
+                )
+            }
         }
     }
 }
