@@ -1,329 +1,583 @@
 (() => {
   'use strict';
 
-  const VERSION_MANIFEST_URL = './version.json';
-  const LANG_STORAGE_KEY = 'pyrtransit_lang';
-  const SUPPORTED_LANGS = ['pl', 'en', 'ru', 'uk'];
-
   const SHOTS = [
-    { src: 'screenshots/home.jpg', captionKey: 'shot.0' },
-    { src: 'screenshots/results.jpg', captionKey: 'shot.1' },
-    { src: 'screenshots/details.jpg', captionKey: 'shot.2' },
-    { src: 'screenshots/route-map.jpg', captionKey: 'shot.3' },
-    { src: 'screenshots/live-map.jpg', captionKey: 'shot.4' },
-    { src: 'screenshots/timetables.jpg', captionKey: 'shot.5' }
+    { src: 'screenshots/home.jpg', titleKey: 'gallery.s0.title', descKey: 'gallery.s0.desc' },
+    { src: 'screenshots/results.jpg', titleKey: 'gallery.s1.title', descKey: 'gallery.s1.desc' },
+    { src: 'screenshots/details.jpg', titleKey: 'gallery.s2.title', descKey: 'gallery.s2.desc' },
+    { src: 'screenshots/route-map.jpg', titleKey: 'gallery.s3.title', descKey: 'gallery.s3.desc' },
+    { src: 'screenshots/live-map.jpg', titleKey: 'gallery.s4.title', descKey: 'gallery.s4.desc' },
+    { src: 'screenshots/timetables.jpg', titleKey: 'gallery.s5.title', descKey: 'gallery.s5.desc' }
   ];
 
-  const FALLBACK_RELEASE = {
-    version: 'v1.0.6.111226',
-    releaseDate: '11.12.2026',
-    apkSizeMb: 25.1,
-    sha256: '520b847c6b6bb3f23e2215efa123177017da62d311d44fdc28f2a08ef54f5a60',
-    apkUrl: 'https://github.com/gomania6/pyrtransit/releases/latest/download/PyrTransit.apk',
-    releasesUrl: 'https://github.com/gomania6/pyrtransit/releases/latest',
-    changelog: [
-      'Połączenie słupków przystankowych o tej samej nazwie w jeden czytelny znacznik na mapie na żywo',
-      'Uproszczona, bardziej czytelna tablica wirtualna przystanku z kompaktowym znacznikiem strefy (A–D)',
-      'Nowa opcja automatycznych aktualizacji rozkładu i mapy przez Wi-Fi lub dane komórkowe',
-      'Dokładniejszy dobór najbliższego przystanku pieszego i szersze okno wyszukiwania połączeń'
-    ],
-    changelogI18n: {
-      pl: [
-        'Połączenie słupków przystankowych o tej samej nazwie w jeden czytelny znacznik na mapie na żywo',
-        'Uproszczona, bardziej czytelna tablica wirtualna przystanku z kompaktowym znacznikiem strefy (A–D)',
-        'Nowa opcja automatycznych aktualizacji rozkładu i mapy przez Wi-Fi lub dane komórkowe',
-        'Dokładniejszy dobór najbliższego przystanku pieszego i szersze okno wyszukiwania połączeń'
-      ],
-      en: [
-        'Merged same-name stop platforms into one marker on the live map',
-        'Simplified stop departure board with a compact zone badge (A–D)',
-        'Added Wi-Fi-only / mobile data toggle for automatic schedule and map updates',
-        'Improved nearest-stop pedestrian selection and wider departure search window'
-      ],
-      ru: [
-        'Платформы одноимённых остановок объединены в один маркер на живой карте',
-        'Упрощено табло остановки, зона (A–D) выведена компактным кружком',
-        'Добавлен выбор сети для автообновлений расписания и карты (Wi-Fi или мобильные данные)',
-        'Уточнён выбор ближайшей остановки пешком и расширено окно поиска рейсов'
-      ],
-      uk: [
-        'Платформи однойменних зупинок об’єднано в один маркер на живій карті',
-        'Спрощено табло зупинки, зона (A–D) виведена компактним кружком',
-        'Додано вибір мережі для автооновлень розкладу та карти (Wi-Fi або мобільні дані)',
-        'Уточнено вибір найближчої зупинки пішки та розширено вікно пошуку рейсів'
-      ]
-    }
-  };
-
-  const TRANSLATIONS = {
-    pl: {
-      pageTitle: 'PyrTransit — nawigator komunikacji w Poznaniu (ZTM i PKM)',
-      metaDesc: 'PyrTransit — nawigator komunikacji w Poznaniu (ZTM i PKM). Szuka tras w ułamku sekundy bez internetu, liczy bilety PEKA tPortmonetka i pilnuje przesiadek. Zero reklam.',
-      'units.mb': 'MB',
-      'nav.screens': 'Ekrany',
-      'nav.how': 'Jak to działa',
-      'hero.title': 'PyrTransit — nawigator komunikacji w Poznaniu (ZTM i PKM)',
-      'hero.subtitle': 'Szuka tras w ułamku sekundy bez internetu, liczy bilety PEKA tPortmonetka i pilnuje przesiadek. Zero reklam.',
-      'hero.downloadBtn': 'Pobierz APK (Android)',
-      'hero.installHint': 'Po pobraniu otwórz plik i zezwól przeglądarce na instalację. Przy pierwszym starcie aplikacja pobierze mapę i rozkład offline (~80 MB).',
-      'hero.shaToggle': 'SHA-256 i zmiany w wersji',
-      'hero.copy': 'Kopiuj',
-      'hero.copied': 'Skopiowano',
-      's1.title': 'Wyszukiwanie w 14 ms i bilety PEKA (Bejmy)',
-      's1.lead': 'Górczyn PKM → Uniwersytet Przyrodniczy: 10 wariantów od ręki, z odliczaniem na żywo i kosztem przejazdu.',
-      's1.f1': 'Pokazuje najbliższe odjazdy z licznikiem na żywo oraz alternatywne linie na tym samym odcinku.',
-      's1.f2': 'Ostrzega o krótkiej przesiadce i zatorach na trasie autobusu, zanim kurs ucieknie.',
-      's1.f3': 'W sekcji Bejmy porównuje PEKA tPortmonetkę (4,50 zł) z biletami czasowymi (15/45/90 min) z buforem na opóźnienia.',
-      's2.title': 'Mapa offline (PMTiles) i tryb „Jadę”',
-      's2.lead': 'Cały przebieg trasy na wektorowej mapie Poznania, osi czasu i w aktywnym prowadzeniu.',
-      's2.f1': 'Działa w tunelu PST i bez pakietu danych — mapa ulic, torowisk i rozkład są zapisane w telefonie.',
-      's2.f2': 'Czytelnie rozdziela kolory odcinków i zaznacza żywą pozycję tramwaju.',
-      's2.f3': 'Po kliknięciu „Jadę” podpowiada tempo kroku na przystanek, usypia GPS w pojeździe i wibruje przed wysiadką (także na smartwatchu).',
-      's3.title': 'Pojazdy na żywo, przystanki i rozkłady',
-      's3.lead': 'Podgląd wszystkich tramwajów i autobusów w mieście oraz pełne rozkłady w jednym miejscu.',
-      's3.f1': 'Na mapie Live ZTM widać wszystkie kursy w ruchu z filtrem na bimby, autobusy i konkretne linie.',
-      's3.f2': 'Dotknięcie przystanku otwiera zbiorczą tablicę odjazdów ze wszystkich słupków razem, ze znacznikiem strefy A–D.',
-      's3.f3': 'W rozkładach są osobne zakładki na bimby, autobusy i pociągi (KW/Polregio), szybka lista ostatnich linii oraz bieżące Komunikaty ZTM.',
-      'how.title': 'Jak to działa',
-      'how.h1': 'Szybkie wyszukiwanie bez sieci',
-      'how.d1': 'Rozkład ZTM Poznań, linii nocnych i pociągów KW/Polregio (3 556 przystanków, ponad 52 tys. kursów) jest skompilowany do binarnego grafu o wadze ~2 MB. Aplikacja otwiera go bezpośrednio z pamięci (mmap) bez SQLite, więc wyznaczenie trasy trwa kilka milisekund.',
-      'how.h2': 'Mapa offline i chodniki',
-      'how.d2': 'Mapa Poznania i okolic mieści się w pojedynczym pliku wektorowym PMTiles z OpenStreetMap, razem z lokalnym grafem przejść pieszych i wyszukiwarką adresów.',
-      'how.h3': 'Aktualność danych i prywatność',
-      'how.d3': 'Baza rozkładów buduje się automatycznie 3 razy dziennie z otwartych danych ZTM Poznań oraz Kolei Wielkopolskich / Polregio (mkuran.pl). Gdy masz internet, pozycje i opóźnienia (GTFS-RT) pobierają się prosto z ZTM. Aplikacja nie ma reklam, analityki ani własnego serwera — Twoja lokalizacja GPS nie opuszcza telefonu.',
-      'footer.note': 'Niezależny projekt niekomercyjny (PolyForm Noncommercial 1.0.0). Nie jest powiązany z ZTM Poznań.',
-      'footer.issue': 'Zgłoś błąd lub pomysł',
-      'footer.releases': 'Wydania',
-      'shot.0': 'Ekran główny w motywie Bimba & Bus: szybkie skróty Chata / Fyrtel i historia podróży.',
-      'shot.1': 'Wyniki Górczyn PKM → Uniwersytet Przyrodniczy (14 ms) z licznikami na żywo i ceną PEKA tPortmonetka.',
-      'shot.2': 'Szczegóły przesiadki na Dworcu Zachodnim, alternatywy (5, 14) i rekomendacja biletu Bejmy.',
-      'shot.3': 'Mapa wektorowa offline (PMTiles) z trasą 17 → 11, osią czasu i przyciskiem trybu Jadę.',
-      'shot.4': 'Mapa pojazdów na żywo Live ZTM (415 pojazdów) z filtrami Bimby / Autobusy i tablicami przystanków.',
-      'shot.5': 'Rozkłady statyczne dla bimb, autobusów i pociągów oraz bieżące Komunikaty ZTM.'
-    },
-
-    en: {
-      pageTitle: 'PyrTransit — public transit navigator for Poznań (ZTM & PKM)',
-      metaDesc: 'PyrTransit — public transit navigator for Poznań (ZTM & PKM). Finds routes in a fraction of a second without internet, calculates PEKA tPortmonetka fares, and watches your transfers. Zero ads.',
-      'units.mb': 'MB',
-      'nav.screens': 'Screens',
-      'nav.how': 'How it works',
-      'hero.title': 'PyrTransit — public transit navigator for Poznań (ZTM & PKM)',
-      'hero.subtitle': 'Finds routes in a fraction of a second without internet, calculates PEKA tPortmonetka fares, and watches your transfers. Zero ads.',
-      'hero.downloadBtn': 'Download APK (Android)',
-      'hero.installHint': 'Open the downloaded APK and allow browser installation. On first launch, the app downloads the offline map and schedule (~80 MB).',
-      'hero.shaToggle': 'SHA-256 and changelog',
-      'hero.copy': 'Copy',
-      'hero.copied': 'Copied',
-      's1.title': '14 ms routing and PEKA tickets (Bejmy)',
-      's1.lead': 'Górczyn PKM → Uniwersytet Przyrodniczy: 10 options right away, with live countdowns and fares.',
-      's1.f1': 'Shows live countdowns alongside alternative lines serving the same segment.',
-      's1.f2': 'Flags tight transfers and bus congestion before a connection slips away.',
-      's1.f3': 'Compares PEKA tPortmonetka (4.50 zł) against 15/45/90-minute tickets with a delay buffer.',
-      's2.title': 'Offline map (PMTiles) and “Jadę” mode',
-      's2.lead': 'Full route geometry on a Poznań vector map, clear timeline, and live trip guidance.',
-      's2.f1': 'Works inside the PST tunnel and without mobile data — streets, tracks, and schedules live on your phone.',
-      's2.f2': 'Color-codes each leg and plots the live tram position.',
-      's2.f3': 'Tapping “Jadę” guides your walking pace, puts GPS to sleep on board, and vibrates before your exit (smartwatches supported).',
-      's3.title': 'Live vehicles, stop boards, and timetables',
-      's3.lead': 'Every active tram and bus across Poznań plus full offline timetables in one place.',
-      's3.f1': 'Live ZTM map shows all active vehicles with quick filters for trams, buses, and specific lines.',
-      's3.f2': 'Tapping any stop opens a unified departure board across all platforms with its A–D zone badge.',
-      's3.f3': 'Separate tabs for trams, buses, and trains (KW/Polregio), recent lines, and live ZTM service alerts.',
-      'how.title': 'How it works',
-      'how.h1': 'Fast routing without internet',
-      'how.d1': 'ZTM Poznań, night lines, and KW/Polregio schedules (3,556 stops, 52k+ trips) compile into a ~2 MB binary graph. The app maps it straight into memory (mmap) without SQLite, computing routes in a few milliseconds.',
-      'how.h2': 'Offline map and walkways',
-      'how.d2': 'Poznań and surrounding municipalities live inside a single OpenStreetMap PMTiles vector file, paired with a local pedestrian graph and offline address search.',
-      'how.h3': 'Data freshness and privacy',
-      'how.d3': 'The schedule bundle rebuilds automatically 3 times a day from ZTM Poznań Open Data and Koleje Wielkopolskie / Polregio (mkuran.pl). When online, live GTFS-RT delays come directly from ZTM. No ads, no analytics, no backend server — your GPS stays on your device.',
-      'footer.note': 'Independent non-commercial project (PolyForm Noncommercial 1.0.0). Not affiliated with ZTM Poznań.',
-      'footer.issue': 'Report bug or idea',
-      'footer.releases': 'Releases',
-      'shot.0': 'Home screen in the Bimba & Bus theme with quick shortcuts and trip history.',
-      'shot.1': 'Górczyn PKM → Uniwersytet Przyrodniczy results (14 ms) with live countdowns and PEKA fares.',
-      'shot.2': 'Transfer details at Dworzec Zachodni, alternative lines (5, 14), and Bejmy ticket recommendation.',
-      'shot.3': 'Offline PMTiles vector map showing lines 17 → 11, vertical timeline, and the Jadę button.',
-      'shot.4': 'Live ZTM vehicle map (415 vehicles) with tram/bus filters and interactive stop boards.',
-      'shot.5': 'Static timetables for trams, buses, and trains alongside ZTM service notices.'
-    },
-
-    ru: {
-      pageTitle: 'PyrTransit — навигатор транспорта Познани (ZTM и PKM)',
-      metaDesc: 'PyrTransit — навигатор транспорта Познани (ZTM и PKM). Ищет маршруты за доли секунды без интернета, считает билеты PEKA tPortmonetka и следит за пересадками. Без рекламы.',
-      'units.mb': 'МБ',
-      'nav.screens': 'Экраны',
-      'nav.how': 'Как устроено',
-      'hero.title': 'PyrTransit — навигатор транспорта Познани (ZTM и PKM)',
-      'hero.subtitle': 'Ищет маршруты за доли секунды без интернета, считает билеты PEKA tPortmonetka и следит за пересадками. Без рекламы.',
-      'hero.downloadBtn': 'Скачать APK (Android)',
-      'hero.installHint': 'После скачивания откройте файл и разрешите браузеру установку. При первом запуске приложение скачает карту и расписание (~80 МБ).',
-      'hero.shaToggle': 'SHA-256 и список изменений',
-      'hero.copy': 'Копировать',
-      'hero.copied': 'Скопировано',
-      's1.title': 'Поиск за 14 мс и билеты PEKA (Bejmy)',
-      's1.lead': 'Górczyn PKM → Uniwersytet Przyrodniczy: 10 вариантов сразу, с живыми таймерами и ценой поездки.',
-      's1.f1': 'Показывает ближайшие отправления с живым отсчётом и альтернативные линии на том же участке.',
-      's1.f2': 'Предупреждает о короткой пересадке и заторах на маршруте, пока рейс не ушёл.',
-      's1.f3': 'В блоке Bejmy сравнивает PEKA tPortmonetka (4,50 zł) с временными билетами (15/45/90 мин) с буфером на задержки.',
-      's2.title': 'Офлайн-карта (PMTiles) и режим «Jadę»',
-      's2.lead': 'Весь маршрут на векторной карте Познани, шкала времени и активное сопровождение.',
-      's2.f1': 'Работает в тоннеле PST и без мобильного интернета — карта улиц, путей и расписание хранятся в телефоне.',
-      's2.f2': 'Наглядно разделяет этапы по цвету и показывает живой трамвай на карте.',
-      's2.f3': 'По кнопке «Jadę» подсказывает темп шага до остановки, усыпляет GPS в салоне и вибрирует перед выходом (включая смарт-часы).',
-      's3.title': 'Живой транспорт, остановки и расписания',
-      's3.lead': 'Все трамваи и автобусы города на одной карте плюс полные расписания под рукой.',
-      's3.f1': 'На карте Live ZTM видно все рейсы в движении с фильтром на трамваи, автобусы и отдельные линии.',
-      's3.f2': 'Нажатие на остановку открывает общее табло отправлений со всех платформ сразу, со значком зоны A–D.',
-      's3.f3': 'В расписаниях отдельные вкладки на трамваи, автобусы и поезда (KW/Polregio), недавние линии и актуальные Komunikaty ZTM.',
-      'how.title': 'Как это работает',
-      'how.h1': 'Быстрый поиск без интернета',
-      'how.d1': 'Расписания ZTM Poznań, ночных линий и поездов KW/Polregio (3 556 остановок, более 52 тыс. рейсов) скомпилированы в бинарный граф ~2 МБ. Приложение открывает его напрямую через mmap без SQLite, поэтому расчёт маршрута занимает несколько миллисекунд.',
-      'how.h2': 'Офлайн-карта и пешеходные дорожки',
-      'how.d2': 'Карта Познани и агломерации помещается в один векторный файл PMTiles из OpenStreetMap вместе с локальным графом тротуаров и поиском адресов.',
-      'how.h3': 'Актуальность данных и приватность',
-      'how.d3': 'База расписаний пересобирается автоматически 3 раза в день из открытых данных ZTM Poznań и Koleje Wielkopolskie / Polregio (mkuran.pl). При наличии сети задержки (GTFS-RT) загружаются напрямую с ZTM. Без рекламы, аналитики и собственного сервера — геолокация GPS остаётся только на телефоне.',
-      'footer.note': 'Независимый некоммерческий проект (PolyForm Noncommercial 1.0.0). Не связан с ZTM Poznań.',
-      'footer.issue': 'Сообщить об ошибке или идее',
-      'footer.releases': 'Релизы',
-      'shot.0': 'Главный экран в теме Bimba & Bus: быстрые кнопки Chata / Fyrtel и история поездок.',
-      'shot.1': 'Результаты Górczyn PKM → Uniwersytet Przyrodniczy (14 мс) с живыми таймерами и ценой PEKA.',
-      'shot.2': 'Детали пересадки на Dworzec Zachodni, альтернативы (5, 14) и расчёт билета Bejmy.',
-      'shot.3': 'Векторная офлайн-карта (PMTiles) с маршрутом 17 → 11, таймлайном и кнопкой Jadę.',
-      'shot.4': 'Живая карта транспорта Live ZTM (415 машин) с фильтрами трамваев/автобусов и табло остановок.',
-      'shot.5': 'Статические расписания трамваев, автобусов и поездов плюс актуальные Komunikaty ZTM.'
-    },
-
-    uk: {
-      pageTitle: 'PyrTransit — навігатор транспорту Познані (ZTM і PKM)',
-      metaDesc: 'PyrTransit — навігатор транспорту Познані (ZTM і PKM). Шукає маршрути за частки секунди без інтернету, рахує квитки PEKA tPortmonetka та стежить за пересадками. Без реклами.',
-      'units.mb': 'МБ',
-      'nav.screens': 'Екрани',
-      'nav.how': 'Як це працює',
-      'hero.title': 'PyrTransit — навігатор транспорту Познані (ZTM і PKM)',
-      'hero.subtitle': 'Шукає маршрути за частки секунди без інтернету, рахує квитки PEKA tPortmonetka та стежить за пересадками. Без реклами.',
-      'hero.downloadBtn': 'Завантажити APK (Android)',
-      'hero.installHint': 'Після завантаження відкрийте файл і дозвольте браузеру встановлення. Під час першого запуску застосунок завантажить карту і розклад (~80 МБ).',
-      'hero.shaToggle': 'SHA-256 і список змін',
-      'hero.copy': 'Копіювати',
-      'hero.copied': 'Скопійовано',
-      's1.title': 'Пошук за 14 мс і квитки PEKA (Bejmy)',
-      's1.lead': 'Górczyn PKM → Uniwersytet Przyrodniczy: 10 варіантів одразу, з живими таймерами та ціною поїздки.',
-      's1.f1': 'Показує найближчі відправлення з живим відліком та альтернативні лінії на тій самій ділянці.',
-      's1.f2': 'Попереджає про коротку пересадку та затори на маршруті, поки рейс не пішов.',
-      's1.f3': 'У блоці Bejmy порівнює PEKA tPortmonetka (4,50 zł) з часовими квитками (15/45/90 хв) із буфером на затримки.',
-      's2.title': 'Офлайн-карта (PMTiles) і режим «Jadę»',
-      's2.lead': 'Увесь маршрут на векторній карті Познані, шкала часу та активний супровід.',
-      's2.f1': 'Працює в тунелі PST і без мобільного інтернету — карта вулиць, колій і розклад зберігаються в телефоні.',
-      's2.f2': 'Наочно розділяє етапи за кольором і показує живий трамвай на карті.',
-      's2.f3': 'За кнопкою «Jadę» підказує темп кроку до зупинки, присипляє GPS у салоні та вібрує перед виходом (включно зі смарт-годинником).',
-      's3.title': 'Живий транспорт, зупинки й розклади',
-      's3.lead': 'Усі трамваї й автобуси міста на одній карті плюс повні розклади під рукою.',
-      's3.f1': 'На карті Live ZTM видно всі рейси в русі із фільтром на трамваї, автобуси та окремі лінії.',
-      's3.f2': 'Натискання на зупинку відкриває спільне табло відправлень з усіх платформ одразу, зі значком зони A–D.',
-      's3.f3': 'У розкладах окремі вкладки на трамваї, автобуси й потяги (KW/Polregio), недавні лінії та актуальні Komunikaty ZTM.',
-      'how.title': 'Як це працює',
-      'how.h1': 'Швидкий пошук без інтернету',
-      'how.d1': 'Розклади ZTM Poznań, нічних ліній і потягів KW/Polregio (3 556 зупинок, понад 52 тис. рейсів) скомпільовані в бінарний граф ~2 МБ. Застосунок відкриває його напряму через mmap без SQLite, тому розрахунок маршруту триває кілька мілісекунд.',
-      'how.h2': 'Офлайн-карта й пішохідні доріжки',
-      'how.d2': 'Карта Познані та агломерації міститься в одному векторному файлі PMTiles з OpenStreetMap разом із локальним графом тротуарів і пошуком адрес.',
-      'how.h3': 'Актуальність даних і приватність',
-      'how.d3': 'База розкладів перезбирається автоматично 3 рази на добу з відкритих даних ZTM Poznań і Koleje Wielkopolskie / Polregio (mkuran.pl). За наявності мережі затримки (GTFS-RT) завантажуються напряму із ZTM. Без реклами, аналітики й власного сервера — геолокація GPS залишається лише на телефоні.',
-      'footer.note': 'Незалежний некомерційний проєкт (PolyForm Noncommercial 1.0.0). Не пов’язаний із ZTM Poznań.',
-      'footer.issue': 'Повідомити про помилку або ідею',
-      'footer.releases': 'Релізи',
-      'shot.0': 'Головний екран у темі Bimba & Bus: швидкі кнопки Chata / Fyrtel та історія поїздок.',
-      'shot.1': 'Результати Górczyn PKM → Uniwersytet Przyrodniczy (14 мс) із живими таймерами та ціною PEKA.',
-      'shot.2': 'Деталі пересадки на Dworzec Zachodni, альтернативи (5, 14) і розрахунок квитка Bejmy.',
-      'shot.3': 'Векторна офлайн-карта (PMTiles) із маршрутом 17 → 11, таймлайном і кнопкою Jadę.',
-      'shot.4': 'Жива карта транспорту Live ZTM (415 машин) із фільтрами трамваїв/автобусів і табло зупинок.',
-      'shot.5': 'Статичні розклади трамваїв, автобусів і потягів плюс актуальні Komunikaty ZTM.'
-    }
-  };
+  const FOCUSABLE_SELECTOR =
+    'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
   const state = {
-    lang: 'pl',
+    releasesResult: null,
+    runsResult: null,
+    activeChangelogTab: 'app',
     shotIndex: 0,
-    release: FALLBACK_RELEASE,
-    lastFocusEl: null
+    lastFocusEl: null,
+    touchStartX: null,
+    isRefreshingReleases: false,
+    isRefreshingRuns: false
   };
 
-  function detectInitialLanguage() {
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  /* ==========================================================================
+     Clipboard (Reliable with Fallback + Explicit Error Feedback)
+     ========================================================================== */
+
+  function fallbackCopyText(text) {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.top = '-9999px';
+    textarea.style.left = '-9999px';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+
+    let copied = false;
     try {
-      const saved = localStorage.getItem(LANG_STORAGE_KEY);
-      if (saved && SUPPORTED_LANGS.includes(saved)) return saved;
+      textarea.focus();
+      textarea.select();
+      textarea.setSelectionRange(0, text.length);
+      copied = document.execCommand('copy');
     } catch (_) {
-      // ignore storage errors
+      copied = false;
+    } finally {
+      document.body.removeChild(textarea);
     }
-    return 'pl';
+    return copied;
   }
 
-  function formatDecimal(str, lang) {
-    return lang === 'en' ? str : str.replace('.', ',');
-  }
+  async function copyText(text, btn) {
+    if (!text) return false;
+    const i18n = window.PyrI18n;
+    let succeeded = false;
 
-  function renderRelease() {
-    const rel = state.release || FALLBACK_RELEASE;
-    const unit = TRANSLATIONS[state.lang]['units.mb'] || 'MB';
-    const sizeNum = Number(rel.apkSizeMb);
-    const sizeStr = formatDecimal(Number.isFinite(sizeNum) && sizeNum > 0 ? sizeNum.toFixed(1) : '25.1', state.lang);
-
-    const downloadBtn = document.getElementById('download-apk-btn');
-    const ghLink = document.getElementById('release-github-link');
-    const metaEl = document.getElementById('release-meta');
-    const shaEl = document.getElementById('release-sha');
-    const changelogEl = document.getElementById('release-changelog');
-
-    if (downloadBtn) downloadBtn.href = rel.apkUrl || FALLBACK_RELEASE.apkUrl;
-    if (ghLink) ghLink.href = rel.releasesUrl || FALLBACK_RELEASE.releasesUrl;
-    if (metaEl) {
-      metaEl.textContent = `${rel.version || FALLBACK_RELEASE.version} • ${rel.releaseDate || FALLBACK_RELEASE.releaseDate} • ~${sizeStr} ${unit} • Android 8.0+`;
-    }
-    if (shaEl && rel.sha256) shaEl.textContent = rel.sha256;
-
-    if (changelogEl) {
-      const items =
-        (rel.changelogI18n && Array.isArray(rel.changelogI18n[state.lang]) && rel.changelogI18n[state.lang]) ||
-        (Array.isArray(rel.changelog) && rel.changelog) ||
-        FALLBACK_RELEASE.changelog;
-      changelogEl.textContent = '';
-      items.forEach((line) => {
-        const li = document.createElement('li');
-        li.textContent = line;
-        changelogEl.appendChild(li);
-      });
-    }
-  }
-
-  async function loadVersionManifest() {
-    try {
-      const res = await fetch(VERSION_MANIFEST_URL, { cache: 'no-cache' });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data && typeof data === 'object' && data.version) {
-        state.release = Object.assign({}, FALLBACK_RELEASE, data);
-        renderRelease();
+    if (navigator.clipboard && window.isSecureContext && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        succeeded = true;
+      } catch (_) {
+        succeeded = false;
       }
-    } catch (_) {
-      // Static HTML fallback already rendered
     }
+
+    if (!succeeded) {
+      succeeded = fallbackCopyText(text);
+    }
+
+    if (btn) {
+      if (btn._copyTimer) clearTimeout(btn._copyTimer);
+      btn.classList.remove('btn-copy-error');
+      if (succeeded) {
+        btn.textContent = i18n.t('common.copied');
+      } else {
+        btn.classList.add('btn-copy-error');
+        btn.textContent = i18n.t('common.copyFailed');
+      }
+      btn._copyTimer = setTimeout(() => {
+        btn.classList.remove('btn-copy-error');
+        btn.textContent = i18n.t('common.copy');
+        btn._copyTimer = null;
+      }, succeeded ? 1600 : 2400);
+    }
+
+    return succeeded;
+  }
+
+  function statusBadgeClass(status) {
+    switch (status) {
+      case 'available':
+      case 'success':
+        return 'status-badge badge-ok';
+      case 'partial':
+      case 'inProgress':
+        return 'status-badge badge-warn';
+      case 'missing':
+      case 'failed':
+        return 'status-badge badge-err';
+      case 'cancelled':
+      case 'unknown':
+      default:
+        return 'status-badge badge-muted';
+    }
+  }
+
+  function renderTimestamps(res, successElId, attemptRowId, attemptElId) {
+    const i18n = window.PyrI18n;
+    const successEl = document.getElementById(successElId);
+    const attemptRow = document.getElementById(attemptRowId);
+    const attemptEl = document.getElementById(attemptElId);
+
+    if (successEl) {
+      successEl.textContent = res && res.lastSuccessAt ? i18n.formatDateTime(res.lastSuccessAt) : '—';
+    }
+    if (attemptRow && attemptEl) {
+      const showAttempt = Boolean(res && res.lastAttemptAt && res.lastAttemptAt !== res.lastSuccessAt);
+      attemptRow.hidden = !showAttempt;
+      if (showAttempt) {
+        attemptEl.textContent = i18n.formatDateTime(res.lastAttemptAt);
+      }
+    }
+  }
+
+  /* ==========================================================================
+     Hero Release Metadata Hydration
+     ========================================================================== */
+
+  function renderHeroRelease() {
+    const i18n = window.PyrI18n;
+    const gh = window.PyrGitHub;
+    const summaryEl = document.getElementById('hero-release-summary');
+    const downloadBtn = document.getElementById('hero-download-btn');
+    const releaseLink = document.getElementById('hero-release-link');
+    const shaEl = document.getElementById('hero-sha-value');
+    const copyBtn = document.getElementById('hero-copy-sha');
+
+    const res = state.releasesResult;
+    if (!res || !Array.isArray(res.data)) {
+      if (summaryEl) summaryEl.textContent = 'PyrTransit.apk • Android 8.0+';
+      if (shaEl) {
+        shaEl.textContent = res && res.error
+          ? i18n.t('datacenter.status.failed')
+          : i18n.t('datacenter.loadingShort');
+      }
+      if (copyBtn) copyBtn.disabled = true;
+      return;
+    }
+
+    const appRelease = res.data.find((r) => r && r.tag_name === 'app');
+    const apkAsset = appRelease && Array.isArray(appRelease.assets)
+      ? appRelease.assets.find((a) => a.name && a.name.toLowerCase().endsWith('.apk'))
+      : null;
+
+    if (apkAsset) {
+      if (downloadBtn && apkAsset.browser_download_url) {
+        downloadBtn.href = apkAsset.browser_download_url;
+      }
+      if (releaseLink && appRelease.html_url) {
+        releaseLink.href = appRelease.html_url;
+      }
+
+      const updatedDate = i18n.formatDate(apkAsset.updated_at || appRelease.published_at);
+      const sizeStr = i18n.formatBytes(apkAsset.size);
+      if (summaryEl) {
+        summaryEl.textContent = `${apkAsset.name} • ${sizeStr} • ${updatedDate} • Android 8.0+`;
+      }
+
+      const sha = gh.extractSha256(apkAsset.digest);
+      if (shaEl) {
+        shaEl.textContent = sha || i18n.t('common.notPublished');
+      }
+      if (copyBtn) {
+        copyBtn.disabled = !sha;
+        copyBtn.dataset.copyValue = sha || '';
+      }
+    } else {
+      if (summaryEl) summaryEl.textContent = 'PyrTransit.apk • Android 8.0+';
+      if (shaEl) shaEl.textContent = i18n.t('common.notPublished');
+      if (copyBtn) copyBtn.disabled = true;
+    }
+  }
+
+  /* ==========================================================================
+     D. Data Center Rendering (Including Additional Release Assets)
+     ========================================================================== */
+
+  function buildAssetRow(item, isSecondary = false) {
+    const i18n = window.PyrI18n;
+    const isMissing = item.status === 'missing';
+    let rowClass = 'dc-asset-row';
+    if (isMissing) rowClass += ' asset-missing';
+    if (isSecondary) rowClass += ' asset-secondary';
+
+    const row = el('div', rowClass);
+
+    const top = el('div', 'dc-asset-top');
+    const left = el('div', 'dc-tag-row');
+    left.appendChild(el('span', 'dc-asset-name', item.name));
+
+    if (!isSecondary) {
+      const badgeKey = `datacenter.status.${item.status}`;
+      left.appendChild(el('span', statusBadgeClass(item.status), i18n.t(badgeKey)));
+    }
+    top.appendChild(left);
+
+    const right = el('div', 'dc-asset-right');
+    if (item.asset) {
+      right.appendChild(el('span', 'dc-asset-size', i18n.formatBytes(item.asset.size)));
+      if (item.asset.browser_download_url) {
+        const dl = el('a', 'dc-download-link', i18n.t('common.download'));
+        dl.href = item.asset.browser_download_url;
+        dl.rel = 'noopener noreferrer';
+        dl.setAttribute('download', item.name);
+        right.appendChild(dl);
+      }
+    }
+    top.appendChild(right);
+    row.appendChild(top);
+
+    if (item.asset) {
+      const hashLine = el('div', 'dc-asset-hash');
+      const leftHash = el('span');
+      leftHash.appendChild(document.createTextNode(`${i18n.t('datacenter.checksum')} `));
+      if (item.sha256) {
+        const shortHash = `${item.sha256.slice(0, 16)}…${item.sha256.slice(-8)}`;
+        const codeEl = el('code', '', shortHash);
+        codeEl.title = item.sha256;
+        leftHash.appendChild(codeEl);
+      } else {
+        leftHash.appendChild(el('code', '', i18n.t('common.notPublished')));
+      }
+      hashLine.appendChild(leftHash);
+
+      if (item.sha256) {
+        const copyBtn = el('button', 'btn-mini-light', i18n.t('common.copy'));
+        copyBtn.type = 'button';
+        copyBtn.addEventListener('click', () => copyText(item.sha256, copyBtn));
+        hashLine.appendChild(copyBtn);
+      }
+      row.appendChild(hashLine);
+    }
+
+    return row;
+  }
+
+  function renderDataCenter() {
+    const i18n = window.PyrI18n;
+    const gh = window.PyrGitHub;
+    const grid = document.getElementById('dc-grid');
+    const banner = document.getElementById('dc-banner');
+
+    if (!grid) return;
+
+    const res = state.releasesResult;
+    renderTimestamps(res, 'dc-last-success', 'dc-attempt-row', 'dc-last-attempt');
+
+    if (banner) {
+      if (res && res.error) {
+        banner.hidden = false;
+        const isWarn = res.isStale || res.error.code === 'RATE_LIMIT';
+        banner.className = isWarn ? 'api-banner banner-warn' : 'api-banner';
+        banner.textContent = '';
+
+        const errText = res.isStale
+          ? i18n.t('datacenter.staleWarning')
+          : res.error.code === 'RATE_LIMIT'
+            ? i18n.t('datacenter.errorRateLimit')
+            : i18n.t('datacenter.errorGeneric');
+
+        const link = el('a', '', 'GitHub Releases ↗');
+        link.href = `https://github.com/${gh.REPO}/releases`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        banner.appendChild(el('span', '', errText));
+        banner.appendChild(link);
+      } else {
+        banner.hidden = true;
+      }
+    }
+
+    const evaluated = gh.evaluateCategories(res ? res.data : null, res ? res.error : null);
+    grid.textContent = '';
+
+    evaluated.forEach((entry) => {
+      const card = el('article', 'dc-card');
+
+      // Card Header
+      const header = el('div', 'dc-card-header');
+      const titleGroup = el('div', 'dc-card-title-group');
+      const tagRow = el('div', 'dc-tag-row');
+      tagRow.appendChild(el('span', 'tag-pill', entry.category.tag));
+      titleGroup.appendChild(tagRow);
+      titleGroup.appendChild(el('h3', '', i18n.t(entry.category.titleKey)));
+      titleGroup.appendChild(el('p', 'dc-card-desc', i18n.t(entry.category.descKey)));
+      header.appendChild(titleGroup);
+
+      header.appendChild(
+        el('span', statusBadgeClass(entry.status), i18n.t(`datacenter.status.${entry.status}`))
+      );
+      card.appendChild(header);
+
+      // Dates box
+      if (entry.release) {
+        const dates = el('div', 'dc-dates');
+        const pubSpan = el('span');
+        pubSpan.appendChild(el('strong', '', `${i18n.t('datacenter.publishedAt')} `));
+        pubSpan.appendChild(document.createTextNode(i18n.formatDateTime(entry.release.published_at)));
+        dates.appendChild(pubSpan);
+
+        if (entry.latestAssetUpdate) {
+          const updSpan = el('span');
+          updSpan.appendChild(el('strong', '', `${i18n.t('datacenter.assetsUpdated')} `));
+          updSpan.appendChild(document.createTextNode(i18n.formatDateTime(entry.latestAssetUpdate)));
+          dates.appendChild(updSpan);
+        }
+        card.appendChild(dates);
+      } else if (entry.status === 'missing') {
+        card.appendChild(el('p', 'dc-card-desc', i18n.t('datacenter.missingReleaseNote')));
+      }
+
+      // Expected assets
+      const assetsWrap = el('div', 'dc-assets-list');
+      entry.expected.forEach((item) => {
+        assetsWrap.appendChild(buildAssetRow(item, false));
+      });
+      card.appendChild(assetsWrap);
+
+      // Additional release assets (visually secondary, collapsible)
+      if (entry.additional && entry.additional.length > 0) {
+        const details = el('details', 'dc-additional');
+        const summary = el(
+          'summary',
+          'dc-additional-summary',
+          `${i18n.t('datacenter.additionalAssets')} (${entry.additional.length})`
+        );
+        details.appendChild(summary);
+
+        const extraList = el('div', 'dc-additional-list');
+        entry.additional.forEach((item) => {
+          extraList.appendChild(buildAssetRow(item, true));
+        });
+        details.appendChild(extraList);
+        card.appendChild(details);
+      }
+
+      // Footer
+      const footer = el('div', 'dc-card-footer');
+      const releaseName = entry.release && entry.release.name ? entry.release.name : entry.category.tag;
+      footer.appendChild(el('span', 'mono-meta', releaseName));
+
+      const ghLink = el('a', 'dc-gh-link', i18n.t('common.viewOnGithub'));
+      ghLink.href = entry.release && entry.release.html_url
+        ? entry.release.html_url
+        : `https://github.com/${gh.REPO}/releases/tag/${encodeURIComponent(entry.category.tag)}`;
+      ghLink.target = '_blank';
+      ghLink.rel = 'noopener noreferrer';
+      footer.appendChild(ghLink);
+
+      card.appendChild(footer);
+      grid.appendChild(card);
+    });
+  }
+
+  /* ==========================================================================
+     F. Infrastructure Status (GitHub Actions)
+     ========================================================================== */
+
+  function renderInfrastructureStatus() {
+    const i18n = window.PyrI18n;
+    const gh = window.PyrGitHub;
+    const container = document.getElementById('status-container');
+    const banner = document.getElementById('status-banner');
+    if (!container) return;
+
+    const res = state.runsResult;
+    renderTimestamps(res, 'status-last-success', 'status-attempt-row', 'status-last-attempt');
+
+    if (banner) {
+      if (res && res.error) {
+        banner.hidden = false;
+        const isWarn = res.isStale || res.error.code === 'RATE_LIMIT';
+        banner.className = isWarn ? 'api-banner banner-warn' : 'api-banner';
+        banner.textContent = '';
+
+        const errText = res.isStale
+          ? i18n.t('status.staleWarning')
+          : res.error.code === 'RATE_LIMIT'
+            ? i18n.t('datacenter.errorRateLimit')
+            : i18n.t('status.error');
+
+        banner.appendChild(el('span', '', errText));
+        const link = el('a', '', 'GitHub Actions ↗');
+        link.href = `https://github.com/${gh.REPO}/actions`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        banner.appendChild(link);
+      } else {
+        banner.hidden = true;
+      }
+    }
+
+    container.textContent = '';
+
+    if (!res || !Array.isArray(res.data)) {
+      container.appendChild(el('div', 'changelog-empty', i18n.t('status.error')));
+      return;
+    }
+
+    const runs = res.data;
+    if (runs.length === 0) {
+      container.appendChild(el('div', 'changelog-empty', i18n.t('status.empty')));
+      return;
+    }
+
+    const table = el('table', 'status-table');
+    const thead = el('thead');
+    const headRow = el('tr');
+    [
+      'status.colWorkflow',
+      'status.colTrigger',
+      'status.colCompleted',
+      'status.colConclusion',
+      'status.colLink'
+    ].forEach((k) => {
+      headRow.appendChild(el('th', '', i18n.t(k)));
+    });
+    thead.appendChild(headRow);
+    table.appendChild(thead);
+
+    const tbody = el('tbody');
+    runs.forEach((run) => {
+      const tr = el('tr');
+
+      tr.appendChild(el('td', 'run-name', run.name || 'Workflow'));
+
+      const tdEvent = el('td');
+      tdEvent.appendChild(el('span', 'run-event', run.event || '—'));
+      tr.appendChild(tdEvent);
+
+      tr.appendChild(el('td', 'run-time', i18n.formatDateTime(run.updated_at || run.created_at)));
+
+      const conclusion = gh.classifyWorkflowRun(run);
+      const tdStatus = el('td');
+      tdStatus.appendChild(
+        el('span', statusBadgeClass(conclusion), i18n.t(`status.label.${conclusion}`))
+      );
+      tr.appendChild(tdStatus);
+
+      const tdLink = el('td');
+      if (run.html_url) {
+        const a = el('a', 'run-link', i18n.t('status.openRun'));
+        a.href = run.html_url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        tdLink.appendChild(a);
+      } else {
+        tdLink.textContent = '—';
+      }
+      tr.appendChild(tdLink);
+
+      tbody.appendChild(tr);
+    });
+
+    table.appendChild(tbody);
+    container.appendChild(table);
+  }
+
+  /* ==========================================================================
+     G. Changelog Rendering
+     ========================================================================== */
+
+  function renderChangelog() {
+    const i18n = window.PyrI18n;
+    const gh = window.PyrGitHub;
+    const panel = document.getElementById('changelog-panel');
+    if (!panel) return;
+
+    panel.textContent = '';
+
+    const res = state.releasesResult;
+    if (!res || !Array.isArray(res.data)) {
+      panel.appendChild(el('div', 'changelog-empty', i18n.t('changelog.error')));
+      return;
+    }
+
+    const groups = gh.categorizeReleasesForChangelog(res.data);
+    const items = groups[state.activeChangelogTab] || [];
+
+    if (items.length === 0) {
+      panel.appendChild(el('div', 'changelog-empty', i18n.t('changelog.emptyCategory')));
+      return;
+    }
+
+    items.forEach((rel) => {
+      const entry = el('article', 'changelog-entry');
+      const top = el('div', 'changelog-entry-top');
+
+      const titleWrap = el('div', 'changelog-entry-title');
+      titleWrap.appendChild(el('span', 'tag-pill', rel.tag_name || 'release'));
+      titleWrap.appendChild(el('h3', '', rel.name || rel.tag_name));
+      top.appendChild(titleWrap);
+
+      const latestDate = gh.getLatestAssetTimestamp(rel) || rel.published_at;
+      top.appendChild(el('span', 'run-time', i18n.formatDateTime(latestDate)));
+      entry.appendChild(top);
+
+      const bodyText = typeof rel.body === 'string' && rel.body.trim()
+        ? rel.body.trim()
+        : i18n.t('changelog.noDescription');
+      entry.appendChild(el('p', 'changelog-body', bodyText));
+
+      const downloads = el('div', 'changelog-downloads');
+      if (Array.isArray(rel.assets)) {
+        rel.assets.slice(0, 6).forEach((asset) => {
+          if (!asset.browser_download_url) return;
+          const a = el('a', 'dc-download-link', `${asset.name} (${i18n.formatBytes(asset.size)})`);
+          a.href = asset.browser_download_url;
+          a.rel = 'noopener noreferrer';
+          a.setAttribute('download', asset.name);
+          downloads.appendChild(a);
+        });
+      }
+      if (rel.html_url) {
+        const ghLink = el('a', 'btn-mini-light', i18n.t('common.viewOnGithub'));
+        ghLink.href = rel.html_url;
+        ghLink.target = '_blank';
+        ghLink.rel = 'noopener noreferrer';
+        downloads.appendChild(ghLink);
+      }
+
+      entry.appendChild(downloads);
+      panel.appendChild(entry);
+    });
+  }
+
+  /* ==========================================================================
+     Lightbox (Focus Trap, Background Inert, Keyboard & Touch Swipe)
+     ========================================================================== */
+
+  function setBackgroundInert(isInert) {
+    document.querySelectorAll('body > header, body > main, body > footer, .skip-link').forEach((node) => {
+      if ('inert' in node) {
+        node.inert = isInert;
+      }
+      if (isInert) {
+        node.setAttribute('aria-hidden', 'true');
+      } else {
+        node.removeAttribute('aria-hidden');
+      }
+    });
   }
 
   function renderLightbox() {
+    const i18n = window.PyrI18n;
     const safeIdx = ((state.shotIndex % SHOTS.length) + SHOTS.length) % SHOTS.length;
     state.shotIndex = safeIdx;
     const shot = SHOTS[safeIdx];
-    const dict = TRANSLATIONS[state.lang];
 
     const imgEl = document.getElementById('lightbox-img');
+    const titleEl = document.getElementById('lightbox-title');
     const captionEl = document.getElementById('lightbox-caption');
     const counterEl = document.getElementById('lightbox-counter');
 
     if (imgEl) {
       imgEl.src = shot.src;
-      imgEl.alt = dict[shot.captionKey] || '';
+      imgEl.alt = i18n.t(shot.titleKey);
     }
-    if (captionEl) captionEl.textContent = dict[shot.captionKey] || '';
+    if (titleEl) titleEl.textContent = i18n.t(shot.titleKey);
+    if (captionEl) captionEl.textContent = i18n.t(shot.descKey);
     if (counterEl) counterEl.textContent = `${safeIdx + 1} / ${SHOTS.length}`;
   }
 
@@ -335,6 +589,7 @@
     state.shotIndex = index;
     renderLightbox();
     modal.hidden = false;
+    setBackgroundInert(true);
     document.body.style.overflow = 'hidden';
     if (closeBtn) closeBtn.focus();
   }
@@ -343,6 +598,7 @@
     const modal = document.getElementById('lightbox');
     if (!modal || modal.hidden) return;
     modal.hidden = true;
+    setBackgroundInert(false);
     document.body.style.overflow = '';
     if (state.lastFocusEl && typeof state.lastFocusEl.focus === 'function') {
       state.lastFocusEl.focus();
@@ -350,47 +606,198 @@
     state.lastFocusEl = null;
   }
 
-  function applyLanguage(lang) {
-    if (!SUPPORTED_LANGS.includes(lang)) return;
-    state.lang = lang;
+  function handleLightboxKeydown(e) {
+    const modal = document.getElementById('lightbox');
+    if (!modal || modal.hidden) return;
+
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeLightbox();
+      return;
+    }
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      state.shotIndex -= 1;
+      renderLightbox();
+      return;
+    }
+    if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      state.shotIndex += 1;
+      renderLightbox();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusables = Array.from(modal.querySelectorAll(FOCUSABLE_SELECTOR)).filter(
+        (node) => node.offsetParent !== null
+      );
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey) {
+        if (document.activeElement === first || !modal.contains(document.activeElement)) {
+          e.preventDefault();
+          last.focus();
+        }
+      } else if (document.activeElement === last || !modal.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  }
+
+  /* ==========================================================================
+     Independent Data Loading Orchestration
+     ========================================================================== */
+
+  function setButtonLoading(btnId, isLoading, idleKey) {
+    const i18n = window.PyrI18n;
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    const icon = btn.querySelector('.refresh-icon');
+    const label = btn.querySelector('span');
+    btn.disabled = isLoading;
+    if (icon) icon.classList.toggle('spinning', isLoading);
+    if (label) label.textContent = i18n.t(isLoading ? 'datacenter.refreshing' : idleKey);
+  }
+
+  async function loadReleases(force = false) {
+    if (state.isRefreshingReleases) return;
+    state.isRefreshingReleases = true;
+    setButtonLoading('dc-refresh-btn', true, 'datacenter.refresh');
 
     try {
-      localStorage.setItem(LANG_STORAGE_KEY, lang);
-    } catch (_) {
-      // ignore storage errors
+      state.releasesResult = await window.PyrGitHub.fetchReleases(force);
+      renderHeroRelease();
+      renderDataCenter();
+      renderChangelog();
+    } finally {
+      state.isRefreshingReleases = false;
+      setButtonLoading('dc-refresh-btn', false, 'datacenter.refresh');
     }
+  }
 
-    const dict = TRANSLATIONS[lang];
-    document.documentElement.lang = lang;
-    document.title = dict.pageTitle;
+  async function loadWorkflowRuns(force = false) {
+    if (state.isRefreshingRuns) return;
+    state.isRefreshingRuns = true;
+    setButtonLoading('status-refresh-btn', true, 'status.refresh');
 
-    const metaDesc = document.querySelector('meta[name="description"]');
-    if (metaDesc) metaDesc.setAttribute('content', dict.metaDesc);
+    try {
+      state.runsResult = await window.PyrGitHub.fetchWorkflowRuns(force);
+      renderInfrastructureStatus();
+    } finally {
+      state.isRefreshingRuns = false;
+      setButtonLoading('status-refresh-btn', false, 'status.refresh');
+    }
+  }
 
-    document.querySelectorAll('[data-i18n]').forEach((el) => {
-      const key = el.getAttribute('data-i18n');
-      if (key && dict[key] !== undefined) el.textContent = dict[key];
-    });
-
-    document.querySelectorAll('.lang-btn').forEach((btn) => {
-      const active = btn.getAttribute('data-lang') === lang;
-      btn.classList.toggle('active', active);
-      btn.setAttribute('aria-pressed', String(active));
-    });
-
-    renderRelease();
+  function renderDynamicSections() {
+    renderHeroRelease();
+    renderDataCenter();
+    renderInfrastructureStatus();
+    renderChangelog();
     const modal = document.getElementById('lightbox');
     if (modal && !modal.hidden) renderLightbox();
   }
 
+  /* ==========================================================================
+     Reveal Animations
+     ========================================================================== */
+
+  function initScrollReveal() {
+    const prefersReduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced || !('IntersectionObserver' in window)) return;
+
+    document.documentElement.classList.add('reveal-ready');
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('revealed');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.08, rootMargin: '0px 0px -30px 0px' }
+    );
+
+    document.querySelectorAll('[data-reveal]').forEach((node) => observer.observe(node));
+  }
+
+  /* ==========================================================================
+     Init
+     ========================================================================== */
+
   function init() {
+    const i18n = window.PyrI18n;
+
+    // Language switcher
     document.querySelectorAll('.lang-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         const lang = btn.getAttribute('data-lang');
-        if (lang) applyLanguage(lang);
+        if (lang) {
+          i18n.setLang(lang);
+          renderDynamicSections();
+        }
       });
     });
 
+    // Mobile nav toggle
+    const navToggle = document.getElementById('nav-toggle');
+    const mobileNav = document.getElementById('mobile-nav');
+    if (navToggle && mobileNav) {
+      navToggle.addEventListener('click', () => {
+        const expanded = navToggle.getAttribute('aria-expanded') === 'true';
+        navToggle.setAttribute('aria-expanded', String(!expanded));
+        mobileNav.hidden = expanded;
+      });
+      mobileNav.querySelectorAll('a').forEach((link) => {
+        link.addEventListener('click', () => {
+          navToggle.setAttribute('aria-expanded', 'false');
+          mobileNav.hidden = true;
+        });
+      });
+    }
+
+    // Hero SHA copy button
+    const heroCopyBtn = document.getElementById('hero-copy-sha');
+    if (heroCopyBtn) {
+      heroCopyBtn.addEventListener('click', () => {
+        const val = heroCopyBtn.dataset.copyValue;
+        if (val) copyText(val, heroCopyBtn);
+      });
+    }
+
+    // Independent manual refresh buttons
+    const dcRefreshBtn = document.getElementById('dc-refresh-btn');
+    if (dcRefreshBtn) {
+      dcRefreshBtn.addEventListener('click', () => loadReleases(true));
+    }
+
+    const statusRefreshBtn = document.getElementById('status-refresh-btn');
+    if (statusRefreshBtn) {
+      statusRefreshBtn.addEventListener('click', () => loadWorkflowRuns(true));
+    }
+
+    // Changelog tabs
+    document.querySelectorAll('[data-changelog-tab]').forEach((tabBtn) => {
+      tabBtn.addEventListener('click', () => {
+        const tab = tabBtn.getAttribute('data-changelog-tab');
+        if (!tab) return;
+        state.activeChangelogTab = tab;
+        document.querySelectorAll('[data-changelog-tab]').forEach((b) => {
+          const active = b.getAttribute('data-changelog-tab') === tab;
+          b.classList.toggle('active', active);
+          b.setAttribute('aria-selected', String(active));
+        });
+        renderChangelog();
+      });
+    });
+
+    // Gallery & Hero screenshots -> Lightbox
     document.querySelectorAll('[data-shot-index]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const idx = Number(btn.getAttribute('data-shot-index'));
@@ -402,42 +809,38 @@
     const nextBtn = document.getElementById('lightbox-next');
     const closeBtn = document.getElementById('lightbox-close');
     const backdrop = document.getElementById('lightbox-backdrop');
+    const panel = document.getElementById('lightbox-panel');
 
     if (prevBtn) prevBtn.addEventListener('click', () => { state.shotIndex -= 1; renderLightbox(); });
     if (nextBtn) nextBtn.addEventListener('click', () => { state.shotIndex += 1; renderLightbox(); });
     if (closeBtn) closeBtn.addEventListener('click', closeLightbox);
     if (backdrop) backdrop.addEventListener('click', closeLightbox);
 
-    document.addEventListener('keydown', (e) => {
-      const modal = document.getElementById('lightbox');
-      if (!modal || modal.hidden) return;
-      if (e.key === 'Escape') closeLightbox();
-      if (e.key === 'ArrowLeft') { state.shotIndex -= 1; renderLightbox(); }
-      if (e.key === 'ArrowRight') { state.shotIndex += 1; renderLightbox(); }
-    });
-
-    const copyBtn = document.getElementById('copy-sha-btn');
-    if (copyBtn) {
-      copyBtn.addEventListener('click', async () => {
-        const shaEl = document.getElementById('release-sha');
-        const val = shaEl ? shaEl.textContent.trim() : '';
-        if (!val) return;
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(val);
-          }
-          copyBtn.textContent = TRANSLATIONS[state.lang]['hero.copied'];
-          setTimeout(() => {
-            copyBtn.textContent = TRANSLATIONS[state.lang]['hero.copy'];
-          }, 1600);
-        } catch (_) {
-          // ignore clipboard errors
+    if (panel) {
+      panel.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length === 1) {
+          state.touchStartX = e.touches[0].clientX;
         }
-      });
+      }, { passive: true });
+
+      panel.addEventListener('touchend', (e) => {
+        if (state.touchStartX === null || !e.changedTouches || !e.changedTouches.length) return;
+        const deltaX = e.changedTouches[0].clientX - state.touchStartX;
+        state.touchStartX = null;
+        if (Math.abs(deltaX) > 40) {
+          state.shotIndex += deltaX < 0 ? 1 : -1;
+          renderLightbox();
+        }
+      }, { passive: true });
     }
 
-    applyLanguage(detectInitialLanguage());
-    loadVersionManifest();
+    document.addEventListener('keydown', handleLightboxKeydown);
+
+    // Apply initial language, reveal animations, and load GitHub data independently
+    i18n.setLang(i18n.detectInitialLang());
+    initScrollReveal();
+    loadReleases(false);
+    loadWorkflowRuns(false);
   }
 
   document.addEventListener('DOMContentLoaded', init);
