@@ -188,7 +188,41 @@ data class TransitJourney(
         get() = (doorArrivalTimeSec - departureTimeSec).coerceAtLeast(0)
 
     val totalDurationMinutes: Int
-        get() = (totalDurationSeconds + 59) / 60
+        get() = if (totalDurationSeconds <= 0) 0 else ((totalDurationSeconds + 30) / 60).coerceAtLeast(1)
+
+    /** Отображаемая длительность начального пешего подхода (в минутах), `0` если подхода нет или `<= 15 м`. */
+    val displayedInitialWalkMinutes: Int
+        get() {
+            val firstWalk = legs.firstOrNull() as? JourneyLeg.WalkLeg ?: return 0
+            return if (firstWalk.distanceMeters > 15) {
+                ((firstWalk.durationSec + 30) / 60).coerceAtLeast(1)
+            } else {
+                0
+            }
+        }
+
+    /**
+     * Отображаемая длительность от посадки на первый транспорт до прибытия «до двери» (в минутах):
+     * `doorArrivalTimeSec - transitDepartureTimeSec`, округление half-up (`+30 / 60`).
+     */
+    val displayedTransitSpanMinutes: Int
+        get() {
+            val spanSec = (doorArrivalTimeSec - transitDepartureTimeSec).coerceAtLeast(0)
+            return if (spanSec <= 0) 0 else ((spanSec + 30) / 60).coerceAtLeast(1)
+        }
+
+    /**
+     * Единая отображаемая общая длительность маршрута для всех экранов (список, детали, навигация):
+     * - для маршрутов с транспортом: `displayedInitialWalkMinutes + displayedTransitSpanMinutes`
+     *   (гарантирует точное совпадение всех длительностей на одной карточке и в деталях без ±1 мин);
+     * - для чисто пеших маршрутов: [totalDurationMinutes].
+     */
+    val displayedTotalDurationMinutes: Int
+        get() = if (transitLegs.isEmpty()) {
+            totalDurationMinutes
+        } else {
+            displayedInitialWalkMinutes + displayedTransitSpanMinutes
+        }
 
     val transitLegs: List<JourneyLeg.TransitLeg>
         get() = legs.filterIsInstance<JourneyLeg.TransitLeg>()

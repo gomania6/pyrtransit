@@ -266,13 +266,16 @@ object GeneralizedCostRanker {
         nowSec: Int,
         maxPastSec: Int = DEFAULT_DEPARTED_CUTOFF_SEC,
         delayLookup: ((tripId: String, stopId: String) -> Int?)? = null,
-        vehicles: List<LiveVehicle> = emptyList()
+        vehicles: List<LiveVehicle> = emptyList(),
+        droppedOut: MutableList<DroppedRouteDiagnostic>? = null
     ): List<TransitJourney> {
         val cutoffSec = nowSec - maxPastSec
         return journeys.filter { journey ->
             if (journey.isFutureDay) return@filter true
             val firstLeg = journey.transitLegs.firstOrNull()
-                ?: return@filter journey.transitDepartureTimeSec >= cutoffSec
+                ?: return@filter (journey.transitDepartureTimeSec >= cutoffSec).also { kept ->
+                    if (!kept) droppedOut?.add(toDroppedDiagnostic(journey, DropReason.DEPARTED))
+                }
             val liveDelay = delayLookup?.invoke(firstLeg.tripId, firstLeg.boardingStop.stopId)
             val matchedVehicle = if (vehicles.isNotEmpty()) {
                 DepartureStatusResolver.findVehicleForLeg(firstLeg, vehicles)
@@ -289,7 +292,11 @@ object GeneralizedCostRanker {
             if (resolved.status !is DepartureStatus.Departed) {
                 return@filter true
             }
-            resolved.predictedDepartureSec >= cutoffSec
+            val kept = resolved.predictedDepartureSec >= cutoffSec
+            if (!kept) {
+                droppedOut?.add(toDroppedDiagnostic(journey, DropReason.DEPARTED))
+            }
+            kept
         }
     }
 
@@ -379,7 +386,10 @@ object GeneralizedCostRanker {
      * 3. Если `A` и `B` приезжают на одном и том же финальном рейсе в то же время (`14:31`),
      *    но `B` делает меньше пересадок — всегда остаётся `B`.
      */
-    fun pruneStrictTemporalDominance(journeys: List<TransitJourney>): List<TransitJourney> {
+    fun pruneStrictTemporalDominance(
+        journeys: List<TransitJourney>,
+        droppedOut: MutableList<DroppedRouteDiagnostic>? = null
+    ): List<TransitJourney> {
         if (journeys.size <= 1) return journeys
         return journeys.filter { a ->
             val aFirstLeg = a.transitLegs.firstOrNull()
@@ -387,6 +397,7 @@ object GeneralizedCostRanker {
             val aFirstRoute = aFirstLeg?.routeShortName.orEmpty()
             val aLineChain = lineChainSignature(a)
             val aLastTrip = a.transitLegs.lastOrNull()?.tripId
+            var dominatorLine = ""
             val dominated = journeys.any { b ->
                 if (b === a || b.id == a.id) return@any false
                 // Защищаем сохранённый постобработкой прямой рейс («Bezpośrednio») от вытеснения пересадочным вариантом
@@ -422,12 +433,14 @@ object GeneralizedCostRanker {
                         victimWalkSec = a.totalWalkSeconds
                     )
                 ) {
+                    dominatorLine = bLineChain
                     return@any true
                 }
                 if (b.departureTimeSec >= a.departureTimeSec &&
                     b.arrivalTimeSec <= a.arrivalTimeSec &&
                     b.transferCount < a.transferCount
                 ) {
+                    dominatorLine = bLineChain
                     return@any true
                 }
                 val bLastTrip = b.transitLegs.lastOrNull()?.tripId
@@ -438,9 +451,14 @@ object GeneralizedCostRanker {
                     (b.departureTimeSec >= a.departureTimeSec - 60 ||
                         (aFirstTrip != null && aFirstTrip == bFirstLeg?.tripId))
                 ) {
+                    dominatorLine = bLineChain
                     return@any true
                 }
                 false
+            }
+            if (dominated && droppedOut != null) {
+                val detail = if (dominatorLine.isNotEmpty()) "by $dominatorLine" else ""
+                droppedOut.add(toDroppedDiagnostic(a, DropReason.STRICT_DOMINANCE, detail))
             }
             !dominated
         }
@@ -455,16 +473,18 @@ object GeneralizedCostRanker {
      */
     fun pruneStrictlyDominated(
         journeys: List<TransitJourney>,
-        settings: TripSettings
+        settings: TripSettings,
+        droppedOut: MutableList<DroppedRouteDiagnostic>? = null
     ): List<TransitJourney> {
         if (journeys.size <= 1) return journeys
-        return journeys.filter { candidate ->
+        val kept = journeys.filter { candidate ->
             val candidateScore = score(candidate, settings)
             val candFirstLeg = candidate.transitLegs.firstOrNull()
             val candFirstTrip = candFirstLeg?.tripId
             val candFirstRoute = candFirstLeg?.routeShortName.orEmpty()
             val candLineChain = lineChainSignature(candidate)
             val candLastTrip = candidate.transitLegs.lastOrNull()?.tripId
+            var dominatorLine = ""
             val isDominated = journeys.any { other ->
                 if (other === candidate || other.id == candidate.id) return@any false
                 val otherScore = score(other, settings)
@@ -497,6 +517,7 @@ object GeneralizedCostRanker {
                     ) &&
                     (comparableWalk || otherScore <= candidateScore)
                 ) {
+                    dominatorLine = otherLineChain
                     return@any true
                 }
 
@@ -505,6 +526,7 @@ object GeneralizedCostRanker {
                     other.arrivalTimeSec <= candidate.arrivalTimeSec &&
                     other.transferCount < candidate.transferCount
                 ) {
+                    dominatorLine = otherLineChain
                     return@any true
                 }
 
@@ -517,6 +539,7 @@ object GeneralizedCostRanker {
                     (other.departureTimeSec >= candidate.departureTimeSec - 60 ||
                         (candFirstTrip != null && candFirstTrip == otherFirstLeg?.tripId))
                 ) {
+                    dominatorLine = otherLineChain
                     return@any true
                 }
 
@@ -531,7 +554,10 @@ object GeneralizedCostRanker {
                         (other.transitDepartureTimeSec - candidate.transitDepartureTimeSec) <= DIRECT_ADVANTAGE_THRESHOLD_SEC &&
                         candidateScore < otherScore &&
                         other.departureTimeSec <= candidate.departureTimeSec
-                    if (!directExceptions) return@any true
+                    if (!directExceptions) {
+                        dominatorLine = otherLineChain
+                        return@any true
+                    }
                 }
 
                 // Классическая многокритериальная Парето-отсечка
@@ -541,11 +567,18 @@ object GeneralizedCostRanker {
                     other.transitDepartureTimeSec > candidate.transitDepartureTimeSec ||
                     other.arrivalTimeSec < candidate.arrivalTimeSec
                 val notMoreTransfers = other.transferCount <= candidate.transferCount
-                !preserveSameArrivalAlt && leavesLaterOrSame && arrivesEarlierOrSame && strictlyBetterTime &&
+                val paretoDominated = !preserveSameArrivalAlt && leavesLaterOrSame && arrivesEarlierOrSame && strictlyBetterTime &&
                     notMoreTransfers && comparableWalk && otherScore <= candidateScore
+                if (paretoDominated) dominatorLine = otherLineChain
+                paretoDominated
+            }
+            if (isDominated && droppedOut != null) {
+                val detail = if (dominatorLine.isNotEmpty()) "by $dominatorLine" else ""
+                droppedOut.add(toDroppedDiagnostic(candidate, DropReason.STRICT_DOMINANCE, detail))
             }
             !isDominated
-        }.ifEmpty { journeys }
+        }
+        return kept.ifEmpty { journeys }
     }
 
     /**
@@ -591,7 +624,8 @@ object GeneralizedCostRanker {
     fun limitVariantsPerFirstTrip(
         journeys: List<TransitJourney>,
         settings: TripSettings,
-        maxPerFirstTrip: Int = 2
+        maxPerFirstTrip: Int = 2,
+        droppedOut: MutableList<DroppedRouteDiagnostic>? = null
     ): List<TransitJourney> {
         if (journeys.size <= 1 || maxPerFirstTrip <= 0) return journeys
 
@@ -660,6 +694,13 @@ object GeneralizedCostRanker {
             }
         }
 
+        if (droppedOut != null) {
+            for (idx in journeys.indices) {
+                if (idx !in keptIndexSet) {
+                    droppedOut.add(toDroppedDiagnostic(journeys[idx], DropReason.FIRST_TRIP_LIMIT))
+                }
+            }
+        }
         return journeys.filterIndexed { idx, _ -> idx in keptIndexSet }
     }
 
@@ -684,14 +725,22 @@ object GeneralizedCostRanker {
                 continue
             }
             val candScore = score(candidate, settings)
+            val candAllTram = candidate.transitLegs.isNotEmpty() && candidate.transitLegs.all { it.isTram }
             val eclipsedByDirect = directRoutes.any { direct ->
+                // Прямой рейс, ушедший РАНЬШЕ кандидата, не может вытеснять более поздний маршрут с пересадкой.
+                if (direct.transitDepartureTimeSec < candidate.transitDepartureTimeSec) return@any false
                 val directScore = score(direct, settings)
                 val arrivalGainSec = direct.arrivalTimeSec - candidate.arrivalTimeSec
-                val sameDepartureWindow = abs(candidate.transitDepartureTimeSec - direct.transitDepartureTimeSec) <= 10 * 60 ||
-                    (candidate.transitDepartureTimeSec <= direct.transitDepartureTimeSec &&
-                        candidate.arrivalTimeSec >= direct.arrivalTimeSec - DIRECT_ADVANTAGE_THRESHOLD_SEC)
+                val directIsBus = direct.transitLegs.isNotEmpty() && direct.transitLegs.all { !it.isTram && !it.isRail }
+                val requiredGainSec = if (candidate.transferCount == 1 && candAllTram && directIsBus) {
+                    60
+                } else {
+                    DIRECT_ADVANTAGE_THRESHOLD_SEC
+                }
+                val sameDepartureWindow = (direct.transitDepartureTimeSec - candidate.transitDepartureTimeSec) <= 10 * 60 ||
+                    candidate.arrivalTimeSec >= direct.arrivalTimeSec - requiredGainSec
                 sameDepartureWindow &&
-                    arrivalGainSec < DIRECT_ADVANTAGE_THRESHOLD_SEC &&
+                    arrivalGainSec < requiredGainSec &&
                     candScore > directScore
             }
 
@@ -879,7 +928,10 @@ object GeneralizedCostRanker {
      * Исключение: вариант с более дальней остановкой сохраняется только если на ближнюю остановку
      * пользователь не успевает (`marginSeconds < 0` или ближний вариант отсутствует).
      */
-    fun pruneWalkAheadSameTrip(journeys: List<TransitJourney>): List<TransitJourney> {
+    fun pruneWalkAheadSameTrip(
+        journeys: List<TransitJourney>,
+        droppedOut: MutableList<DroppedRouteDiagnostic>? = null
+    ): List<TransitJourney> {
         if (journeys.size <= 1) return journeys
         return journeys.filter { candidate ->
             val candFirst = candidate.transitLegs.firstOrNull() ?: return@filter true
@@ -894,6 +946,9 @@ object GeneralizedCostRanker {
                 initialWalkSec(other) < candWalkSec ||
                     (initialWalkSec(other) == candWalkSec && initialWalkMeters(other) < candWalkMeters)
             }
+            if (eclipsedByCloserStop) {
+                droppedOut?.add(toDroppedDiagnostic(candidate, DropReason.WALK_AHEAD_SAME_TRIP))
+            }
             !eclipsedByCloserStop
         }.ifEmpty { journeys }
     }
@@ -907,7 +962,8 @@ object GeneralizedCostRanker {
     fun filterLongWalkWhenNearbyAvailable(
         journeys: List<TransitJourney>,
         isNightWindow: Boolean,
-        settings: TripSettings = TripSettings()
+        settings: TripSettings = TripSettings(),
+        droppedOut: MutableList<DroppedRouteDiagnostic>? = null
     ): List<TransitJourney> {
         if (isNightWindow || journeys.size <= 2) return journeys
         val nearbyFast = journeys.filter { j ->
@@ -916,7 +972,7 @@ object GeneralizedCostRanker {
         if (nearbyFast.size < 2) return journeys
         return journeys.filter { j ->
             val initWalkSec = initialWalkSec(j)
-            if (initWalkSec < RoutingConfig.LONG_WALK_SUPPRESS_THRESHOLD_SEC) {
+            val keep = if (initWalkSec < RoutingConfig.LONG_WALK_SUPPRESS_THRESHOLD_SEC) {
                 true
             } else {
                 val nearbyInWindow = nearbyFast.filter { n ->
@@ -932,6 +988,10 @@ object GeneralizedCostRanker {
                     savesEnoughTime || beatsByGeneralizedCost
                 }
             }
+            if (!keep) {
+                droppedOut?.add(toDroppedDiagnostic(j, DropReason.LONG_WALK_FILTER))
+            }
+            keep
         }.ifEmpty { journeys }
     }
 
@@ -960,6 +1020,23 @@ object GeneralizedCostRanker {
             candidate.arrivalTimeSec <= simple.arrivalTimeSec + 120 &&
                 candidate.departureTimeSec >= simple.departureTimeSec + 6 * 60
         }
+    }
+
+    fun toDroppedDiagnostic(
+        journey: TransitJourney,
+        reason: DropReason,
+        detail: String = ""
+    ): DroppedRouteDiagnostic {
+        val lines = lineChainSignature(journey).ifBlank { "WALK" }
+        return DroppedRouteDiagnostic(
+            lines = lines,
+            departureSec = journey.departureTimeSec,
+            arrivalSec = journey.arrivalTimeSec,
+            transferCount = journey.transferCount,
+            totalWalkSec = journey.totalWalkSeconds,
+            reason = reason,
+            detail = detail
+        )
     }
 
     fun tripChainSignature(journey: TransitJourney): String =

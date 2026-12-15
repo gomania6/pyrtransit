@@ -395,7 +395,7 @@ class Stage1RangeRaptorEnhancementsTest {
             journey.totalDurationSeconds
         )
         assertEquals(
-            (journey.totalDurationSeconds + 59) / 60,
+            ((journey.totalDurationSeconds + 30) / 60).coerceAtLeast(1),
             journey.totalDurationMinutes
         )
 
@@ -914,7 +914,23 @@ class Stage1RangeRaptorEnhancementsTest {
             transfers = emptyList()
         )
         val engine = RaptorEngine()
-        val strictResults = engine.searchUpcomingJourneys(
+        val strict5MinResults = engine.searchUpcomingJourneys(
+            data = data,
+            originStopId = "UP",
+            originLat = 52.4265,
+            originLon = 16.9000,
+            targetStopId = null,
+            departureTimeSec = sec(17, 36),
+            tripSettings = TripSettings(maxAccessWalkMinutes = 5),
+            limit = 5,
+            originName = "Uniwersytet Przyrodniczy",
+            targetLat = 52.3590,
+            targetLon = 16.8600,
+            targetName = "Fabianowska 144C"
+        )
+        assertTrue("В жёстком лимите 5 мин остановка в 1.35 км не попадает в выборку", strict5MinResults.isEmpty())
+
+        val sparseAutoExpandedResults = engine.searchUpcomingJourneys(
             data = data,
             originStopId = "UP",
             originLat = 52.4265,
@@ -928,7 +944,12 @@ class Stage1RangeRaptorEnhancementsTest {
             targetLon = 16.8600,
             targetName = "Fabianowska 144C"
         )
-        assertTrue("В узком лимите 10 мин остановка в 1.35 км не попадает в выборку", strictResults.isEmpty())
+        assertTrue(
+            "Симметричное авторасширение редкого финиша (egress) при лимите >= 10 мин обязано находить 703 в 1.35 км",
+            sparseAutoExpandedResults.isNotEmpty()
+        )
+        assertEquals("703", sparseAutoExpandedResults.first().transitLegs.first().routeShortName)
+        assertEquals(sec(17, 45), sparseAutoExpandedResults.first().transitDepartureTimeSec)
 
         val fallbackTodayResults = engine.searchUpcomingJourneys(
             data = data,
@@ -937,7 +958,7 @@ class Stage1RangeRaptorEnhancementsTest {
             originLon = 16.9000,
             targetStopId = null,
             departureTimeSec = sec(17, 36),
-            tripSettings = TripSettings(maxAccessWalkMinutes = 10),
+            tripSettings = TripSettings(maxAccessWalkMinutes = 5),
             limit = 5,
             originName = "Uniwersytet Przyrodniczy",
             targetLat = 52.3590,
@@ -1188,5 +1209,138 @@ class Stage1RangeRaptorEnhancementsTest {
                 sec(11, 10) in deps716
             )
         }
+    }
+
+    @Test
+    fun fastFirstPass_capturesImmediateDepartureAfterLookbackTrip() {
+        // Регрессия Szymanowskiego -> Słowiańska: в окне now - 120s есть уже ушедший трамвай 12 (12:00:30),
+        // а трамвай 14 отправляется прямо сейчас (12:02:15). Pass 1 (fastFirstPass = true) обязан
+        // немедленно вернуть 14-й трамвай, а не перепрыгивать сразу на +15 минут.
+        val stops = listOf(
+            StopEntity("SZYM", "SZY1", "Szymanowskiego", 52.4590, 16.9150, "A", "1"),
+            StopEntity("SLOW", "SLO1", "Słowiańska", 52.4260, 16.9180, "A", "1")
+        )
+        val routes = listOf(
+            RouteEntity("R12", "ztm", "12", "Starołęka", 0, "0066CC", "FFFFFF"),
+            RouteEntity("R14", "ztm", "14", "Górczyn", 0, "0066CC", "FFFFFF"),
+            RouteEntity("R15", "ztm", "15", "Budziszyńska", 0, "0066CC", "FFFFFF")
+        )
+        val trips = listOf(
+            TripEntity("T12_1200", "R12", "WK", "Starołęka", 0, "SH_12"),
+            TripEntity("T14_1202", "R14", "WK", "Górczyn", 0, "SH_14"),
+            TripEntity("T15_1205", "R15", "WK", "Budziszyńska", 0, "SH_15")
+        )
+        val stopTimes = listOf(
+            StopTimeEntity("T12_1200", 1, "SZYM", sec(12, 0) + 30, sec(12, 0) + 30),
+            StopTimeEntity("T12_1200", 2, "SLOW", sec(12, 8) + 30, sec(12, 8) + 30),
+            StopTimeEntity("T14_1202", 1, "SZYM", sec(12, 2) + 15, sec(12, 2) + 15),
+            StopTimeEntity("T14_1202", 2, "SLOW", sec(12, 10) + 15, sec(12, 10) + 15),
+            StopTimeEntity("T15_1205", 1, "SZYM", sec(12, 5), sec(12, 5)),
+            StopTimeEntity("T15_1205", 2, "SLOW", sec(12, 13), sec(12, 13))
+        )
+        val data = TransitGraphBuilder.build(
+            serviceDateYyyymmdd = 20261214,
+            stops = stops,
+            routes = routes,
+            trips = trips,
+            stopTimes = stopTimes,
+            transfers = emptyList()
+        )
+        val nowSec = sec(12, 2)
+        val queryStartSec = nowSec - pl.poznan.pyrtransit.config.RoutingConfig.NOW_MODE_LOOKBACK_SEC
+        val pass1 = RaptorEngine().searchUpcomingJourneys(
+            data = data,
+            originStopId = "SZYM",
+            originLat = 52.4590,
+            originLon = 16.9150,
+            targetStopId = "SLOW",
+            departureTimeSec = queryStartSec,
+            tripSettings = TripSettings(),
+            limit = 4,
+            originName = "Szymanowskiego",
+            targetName = "Słowiańska",
+            fastFirstPass = true
+        )
+        val lines = pass1.mapNotNull { it.transitLegs.firstOrNull()?.routeShortName }.toSet()
+        assertTrue("Pass 1 обязан захватить трамвай 14, отъезжающий прямо сейчас (lines=$lines)", "14" in lines)
+    }
+
+    @Test
+    fun sparseEgressAutoExpansionFindsFasterFartherLineAlongsideRareNearbyBus() {
+        // Регрессия Uniwersytet Przyrodniczy -> Fabianowska 144C:
+        // рядом с адресом ходит только редкий 704 (1 рейс/час в 18:20), а в ~1.35 км (~16 мин пешком)
+        // есть более ранний 703 (прибытие 18:10 с пешим выходом -> раньше 704 в 18:55).
+        val stops = listOf(
+            StopEntity("UP", "UP1", "Uniwersytet Przyrodniczy", 52.4265, 16.9000, "A", "1"),
+            StopEntity("FAB_NEAR", "FN1", "Fabianowska", 52.3610, 16.8600, "A", "1"),
+            StopEntity("GLOG_FAR", "GF1", "Głogowska/Fabianowo", 52.3712, 16.8600, "A", "1")
+        )
+        val routes = listOf(
+            RouteEntity("R704", "ztm", "704", "Komorniki", 3, "0066CC", "FFFFFF"),
+            RouteEntity("R703", "ztm", "703", "Konarzewo", 3, "0066CC", "FFFFFF")
+        )
+        val trips = listOf(
+            TripEntity("T704_1820", "R704", "WK", "Komorniki", 0, "SH_704"),
+            TripEntity("T703_1740", "R703", "WK", "Konarzewo", 0, "SH_703")
+        )
+        val stopTimes = listOf(
+            StopTimeEntity("T704_1820", 1, "UP", sec(18, 20), sec(18, 20)),
+            StopTimeEntity("T704_1820", 2, "FAB_NEAR", sec(18, 52), sec(18, 52)),
+            StopTimeEntity("T703_1740", 1, "UP", sec(17, 40), sec(17, 40)),
+            StopTimeEntity("T703_1740", 2, "GLOG_FAR", sec(18, 5), sec(18, 5))
+        )
+        val data = TransitGraphBuilder.build(
+            serviceDateYyyymmdd = 20261214,
+            stops = stops,
+            routes = routes,
+            trips = trips,
+            stopTimes = stopTimes,
+            transfers = emptyList()
+        )
+        val results = RaptorEngine().searchUpcomingJourneys(
+            data = data,
+            originStopId = "UP",
+            originLat = 52.4265,
+            originLon = 16.9000,
+            targetStopId = null,
+            departureTimeSec = sec(17, 36),
+            tripSettings = TripSettings(maxAccessWalkMinutes = 10),
+            limit = 6,
+            originName = "Uniwersytet Przyrodniczy",
+            targetLat = 52.3590,
+            targetLon = 16.8600,
+            targetName = "Fabianowska 144C"
+        )
+        val lines = results.mapNotNull { it.transitLegs.firstOrNull()?.routeShortName }.toSet()
+        assertTrue("Должен находиться 703 с длинным пешим выходом в редкой зоне (lines=$lines)", "703" in lines)
+        assertTrue("Должен сохраняться и ближний 704 (lines=$lines)", "704" in lines)
+    }
+
+    @Test
+    fun displayedDelayMinutes_matchesClockRoundingForEarlyAndLateDepartures() {
+        // 13:41:00 -> 13:39:10 (-110s): на часах 13:41 -> 13:39, разница должна быть -2, а не -1
+        assertEquals(
+            -2,
+            pl.poznan.pyrtransit.ui.components.TimeFormatUtils.displayedDelayMinutes(
+                scheduledSec = sec(13, 41),
+                predictedSec = sec(13, 41) - 110
+            )
+        )
+        // 13:41:00 -> 13:40:00 (-60s): разница -1
+        assertEquals(
+            -1,
+            pl.poznan.pyrtransit.ui.components.TimeFormatUtils.displayedDelayMinutes(
+                scheduledSec = sec(13, 41),
+                predictedSec = sec(13, 41) - 60
+            )
+        )
+        // 13:41:00 -> 13:43:10 (+130s): разница +2
+        assertEquals(
+            2,
+            pl.poznan.pyrtransit.ui.components.TimeFormatUtils.displayedDelayMinutes(
+                scheduledSec = sec(13, 41),
+                predictedSec = sec(13, 41) + 130
+            )
+        )
     }
 }

@@ -112,6 +112,20 @@ object TimeFormatUtils {
         return String.format(Locale.US, "%02d:%02d", hours, minutes)
     }
 
+    /**
+     * Разница минут между отображаемым прогнозным временем и временем по расписанию
+     * (согласована с [formatClock], чтобы `10:08 -> 10:06` всегда давало `-2`, а не `-1`).
+     */
+    fun displayedDelayMinutes(scheduledSec: Int, predictedSec: Int): Int =
+        Math.floorDiv(predictedSec, 60) - Math.floorDiv(scheduledSec, 60)
+
+    /**
+     * Округляет задержку/опережение в секундах до ближайшей минуты (`Math.round(delaySec / 60.0)`),
+     * когда базовое время по расписанию недоступно.
+     */
+    fun roundDelayMinutes(delaySec: Int): Int =
+        Math.round(delaySec / 60.0).toInt()
+
     fun formatDuration(totalMinutes: Int, strings: AppStrings): String {
         val mins = totalMinutes.coerceAtLeast(1)
         return if (mins >= 60) {
@@ -124,7 +138,7 @@ object TimeFormatUtils {
     }
 
     fun formatDelayBadge(delaySec: Int, strings: AppStrings? = null): String? {
-        val mins = delaySec / 60
+        val mins = roundDelayMinutes(delaySec)
         return when {
             mins >= 1 -> strings?.delayLate(mins) ?: "+$mins мин опоздание"
             mins <= -1 -> strings?.delayEarly(mins) ?: "$mins мин раньше"
@@ -155,7 +169,8 @@ object TimeFormatUtils {
                 else -> strings.departedMinutesAgo(minsAgo.coerceAtLeast(1))
             }
         } else {
-            val minsUntil = pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.roundMinutesFromDeltaSec(deltaSec)
+            val minsUntil = pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
+                .clockAlignedMinutesUntil(departureTimeSec, referenceNowSec)
             when {
                 minsUntil > 60 -> formatClock(departureTimeSec)
                 minsUntil == 0 -> strings.departingNow

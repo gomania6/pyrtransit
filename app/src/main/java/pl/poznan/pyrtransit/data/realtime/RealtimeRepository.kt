@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
@@ -198,6 +200,8 @@ class RealtimeRepository(
     private val _corridorTrafficSnapshot = MutableStateFlow(CorridorTrafficSnapshot())
     /** Краткосрочная память `vehicleId -> (tripId, routeId, lastSeenMs)` для удержания привязки при переходе между остановками */
     private val lastVehicleTripBinding = ConcurrentHashMap<String, Triple<String, String?, Long>>()
+    /** Single-flight блокировка `refreshOnce()`: исключает гонки при параллельных вызовах из pollLoop и экранов. */
+    private val refreshMutex = Mutex()
 
     val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> = _corridorTrafficSnapshot.asStateFlow()
 
@@ -213,6 +217,7 @@ class RealtimeRepository(
                 val intervalMs = intervalMsProvider()
                 if (intervalMs <= 0L) {
                     if (_status.value !is RealtimeStatus.Offline) {
+                        clearStaleDelays()
                         _status.value = RealtimeStatus.Offline("Оффлайн-режим (настройки)")
                     }
                     delay(5_000L)
@@ -229,7 +234,13 @@ class RealtimeRepository(
      * и безопасным fallback.
      */
     suspend fun refreshOnce(): Boolean = withContext(Dispatchers.IO) {
-        try {
+        refreshMutex.withLock {
+            refreshOnceLocked()
+        }
+    }
+
+    private suspend fun refreshOnceLocked(): Boolean {
+        return try {
             var anySuccess = false
             val nowFetchMs = System.currentTimeMillis()
             val tripRes = client.fetchTripUpdatesConditional()
@@ -338,13 +349,15 @@ class RealtimeRepository(
                     tripLastSeenEpochMs.remove(k)
                 }
 
-                tripDelaysSec.clear()
+                // Атомарное обновление без пустого окна (сначала putAll, затем удаление устаревших ключей):
+                // исключает мигание задержек в 0 при конкурентном чтении из UI.
                 tripDelaysSec.putAll(updatedDelays)
+                tripDelaysSec.keys.removeIf { it !in updatedDelays }
                 store?.commitBackgroundDelayUpdate(tripDelaysSec)
-                tripUpdates.clear()
                 tripUpdates.putAll(updatedDetail)
-                coreTripUpdates.clear()
+                tripUpdates.keys.removeIf { it !in updatedDetail }
                 coreTripUpdates.putAll(updatedCore)
+                coreTripUpdates.keys.removeIf { it !in updatedCore }
                 anySuccess = true
             } else {
                 // 304 Not Modified или идентичный SHA-256 тела — данные актуальны, парсинг пропущен
@@ -459,22 +472,62 @@ class RealtimeRepository(
                     trackedTrips = uniqueTrackedTrips,
                     activeVehicles = vehicleList.size
                 )
+            } else if (!isRealtimeFresh(nowFetchMs)) {
+                clearStaleDelays()
+                _status.value = RealtimeStatus.Offline("Офлайн-режим")
             }
-            true
+            anySuccess
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            // Graceful fallback: не сбрасываем приложение, переходим в статус Offline
-            _status.value = RealtimeStatus.Offline(
-                reason = e.localizedMessage ?: "Офлайн-режим"
-            )
+            // Защита от разового сетевого сбоя: пока последний успешный пакет свежее 90 с,
+            // не сбрасываем задержки и не мигаем в Offline. Сброс только при реальном устаревании (> 90 с).
+            val nowErrMs = System.currentTimeMillis()
+            val lastOk = _lastUpdatedTimestamp.value
+            val isStillWithinFreshWindow = lastOk > 0L && (nowErrMs - lastOk) <= REALTIME_STALE_TIMEOUT_MS
+            if (!isStillWithinFreshWindow) {
+                clearStaleDelays()
+                _status.value = RealtimeStatus.Offline(
+                    reason = e.localizedMessage ?: "Офлайн-режим"
+                )
+            }
             false
         }
     }
 
     /**
+     * Проверяет, актуальны ли данные GTFS-RT (статус `Live` и последний успешный пакет получен <= 90 с назад).
+     * В офлайне или при устаревании возвращает `false`, переводя расчёт на статическое расписание GTFS.
+     */
+    fun isRealtimeFresh(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
+        if (_status.value is RealtimeStatus.Offline) return false
+        val ts = _lastUpdatedTimestamp.value
+        if (ts <= 0L) return false
+        return (nowEpochMs - ts) <= REALTIME_STALE_TIMEOUT_MS
+    }
+
+    /**
+     * Возвращает актуальный снимок задержек GTFS-RT или пустую карту, если устройство офлайн / RT устарел.
+     */
+    fun activeTripDelaysSnapshot(nowEpochMs: Long = System.currentTimeMillis()): Map<String, Int> =
+        if (isRealtimeFresh(nowEpochMs)) tripDelaysSec else emptyMap()
+
+    /**
+     * Сбрасывает устаревшие RT-задержки (`delay = 0`), не удаляя последнюю точку транспорта для офлайн-карты.
+     */
+    fun clearStaleDelays() {
+        tripDelaysSec.clear()
+        tripUpdates.clear()
+        coreTripUpdates.clear()
+        binaryStore?.let { store ->
+            store.beginBackgroundDelayUpdate()
+            store.commitBackgroundDelayUpdate(emptyMap())
+        }
+    }
+
+    /**
      * Точечный поиск задержки для конкретного рейса и остановки посадки ([stopId] / [stopSequence]).
-     * Возвращает `null`, если рейс отсутствует в живом потоке GTFS-RT.
+     * Возвращает `null`, если рейс отсутствует в живом потоке GTFS-RT либо RT-данные устарели / офлайн.
      */
     fun getDelayForStop(
         tripId: String?,
@@ -482,6 +535,7 @@ class RealtimeRepository(
         stopSequence: Int? = null
     ): Int? {
         if (tripId.isNullOrBlank()) return null
+        if (!isRealtimeFresh()) return null
         val lookupId = stripSchedulePrefixes(tripId)
         val rawDelay: Int = run {
             val update = tripUpdates[tripId] ?: tripUpdates[lookupId] ?: run {
@@ -611,6 +665,37 @@ class RealtimeRepository(
 
     companion object {
         private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+
+        /** Порог устаревания GTFS-RT (90 с): старше этого окна расчёт принудительно падает на статическое расписание. */
+        const val REALTIME_STALE_TIMEOUT_MS: Long = 90_000L
+
+        /** Порог скрытия устаревших маркеров транспорта на офлайн-карте (4 мин после последнего обновления). */
+        const val OFFLINE_MAP_VEHICLE_HIDE_TIMEOUT_MS: Long = 4 * 60_000L
+
+        /** Единая проверка свежести RT-потока для UI и ViewModel. */
+        fun isRealtimeFresh(
+            status: RealtimeStatus,
+            lastUpdatedEpochMs: Long,
+            nowEpochMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (status is RealtimeStatus.Offline) return false
+            if (lastUpdatedEpochMs <= 0L) return false
+            return (nowEpochMs - lastUpdatedEpochMs) <= REALTIME_STALE_TIMEOUT_MS
+        }
+
+        /**
+         * Определяет, можно ли ещё показывать маркеры транспорта на карте:
+         * в онлайне — всегда при свежем RT; в офлайне — только в течение 4 минут после последнего обновления.
+         */
+        fun shouldShowMapVehicles(
+            status: RealtimeStatus,
+            lastUpdatedEpochMs: Long,
+            nowEpochMs: Long = System.currentTimeMillis()
+        ): Boolean {
+            if (isRealtimeFresh(status, lastUpdatedEpochMs, nowEpochMs)) return true
+            if (lastUpdatedEpochMs <= 0L) return false
+            return (nowEpochMs - lastUpdatedEpochMs) <= OFFLINE_MAP_VEHICLE_HIDE_TIMEOUT_MS
+        }
 
         /**
          * Вычисляет фактическое отставание транспорта (`timestamp - плановое время ближайшей остановки`)

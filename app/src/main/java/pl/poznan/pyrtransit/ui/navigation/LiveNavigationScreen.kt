@@ -912,16 +912,17 @@ private fun LiveNavigationBottomPanel(
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.primary
                         )
+                        val navDelayMins = TimeFormatUtils.roundDelayMinutes(navState.currentLegDelaySec)
                         if (navState.currentLegDelaySec >= 60) {
                             Text(
-                                text = "+${navState.currentLegDelaySec / 60} ${s.navMinUnit}",
+                                text = "+${navDelayMins.coerceAtLeast(1)} ${s.navMinUnit}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = DelayRed,
                                 fontWeight = FontWeight.SemiBold
                             )
                         } else if (navState.currentLegDelaySec <= -60) {
                             EarlyDepartureBadge(
-                                earlyMinutes = -navState.currentLegDelaySec / 60,
+                                earlyMinutes = (-navDelayMins).coerceAtLeast(1),
                                 compact = true
                             )
                         }
@@ -1027,7 +1028,7 @@ private fun FullRouteSheetContent(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "$depClock – $arrClock • ${journey.totalDurationMinutes} ${s.navMinUnit}",
+                    text = "$depClock – $arrClock • ${journey.displayedTotalDurationMinutes} ${s.navMinUnit}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1150,16 +1151,20 @@ private fun FullRouteSheetContent(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    val legDelayMins = TimeFormatUtils.displayedDelayMinutes(
+                                        leg.boardingStop.scheduledTimeSec,
+                                        leg.boardingStop.effectiveTimeSec
+                                    )
                                     if (leg.delaySeconds >= 60) {
                                         Text(
-                                            text = "+${leg.delaySeconds / 60} ${s.navMinUnit}",
+                                            text = "+${legDelayMins.coerceAtLeast(1)} ${s.navMinUnit}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = DelayRed,
                                             fontWeight = FontWeight.Bold
                                         )
                                     } else if (leg.delaySeconds <= -60) {
                                         EarlyDepartureBadge(
-                                            earlyMinutes = -leg.delaySeconds / 60,
+                                            earlyMinutes = (-legDelayMins).coerceAtLeast(1),
                                             compact = true
                                         )
                                     }

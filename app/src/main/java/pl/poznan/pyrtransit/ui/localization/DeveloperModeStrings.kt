@@ -174,3 +174,19 @@ fun AppStrings.devModeCopiedToClipboard(): String = when (localeTag) {
     "de" -> "Bericht in die Zwischenablage kopiert"
     else -> "Report copied to clipboard"
 }
+
+fun AppStrings.reportRouteProblemMenuItem(): String = when (localeTag) {
+    "ru" -> "Сообщить о проблеме с маршрутом"
+    "uk" -> "Повідомити про проблему з маршрутом"
+    "pl" -> "Zgłoś problem z trasą"
+    "de" -> "Routenproblem melden"
+    else -> "Report route issue"
+}
+
+fun AppStrings.reportRouteProblemMoreOptions(): String = when (localeTag) {
+    "ru" -> "Ещё"
+    "uk" -> "Ще"
+    "pl" -> "Więcej opcji"
+    "de" -> "Mehr Optionen"
+    else -> "More options"
+}

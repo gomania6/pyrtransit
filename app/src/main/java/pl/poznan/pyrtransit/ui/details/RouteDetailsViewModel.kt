@@ -133,17 +133,15 @@ class RouteDetailsViewModel(
     private val _isRefreshingRealtime = MutableStateFlow(false)
     val isRefreshingRealtime: StateFlow<Boolean> = _isRefreshingRealtime.asStateFlow()
 
+    // Пробрасываем горячие StateFlow напрямую без stateIn(..., Offline / 0L / emptyList),
+    // чтобы при открытии деталей не было вспышки Offline и сброса маркеров/задержек.
     val liveVehicles: StateFlow<List<LiveVehicle>> = realtimeRepository.vehicles
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeRepository.status
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RealtimeStatus.Offline())
 
     val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     val vehicleDictionaryVersion: StateFlow<Int> = realtimeRepository.vehicleDictionaryVersion
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
 
     val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> =
         realtimeRepository.corridorTrafficSnapshot

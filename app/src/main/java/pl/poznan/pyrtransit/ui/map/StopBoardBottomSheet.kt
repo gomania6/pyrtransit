@@ -321,8 +321,12 @@ private fun VirtualBoardDepartureRow(
     } else {
         dep.predictedDepartureSec - nowTimeSec
     }
-    val minsUntil = DepartureStatusResolver.roundMinutesFromDeltaSec(deltaSec)
-    val delayMin = dep.delaySeconds / 60
+    val minsUntil = if (dep.effectiveDepartureEpochMs > 0L) {
+        DepartureStatusResolver.clockAlignedMinutesUntilMillis(dep.effectiveDepartureEpochMs, nowEpochMs)
+    } else {
+        DepartureStatusResolver.clockAlignedMinutesUntil(dep.predictedDepartureSec, nowTimeSec)
+    }
+    val delayMin = TimeFormatUtils.displayedDelayMinutes(dep.scheduledDepartureSec, dep.predictedDepartureSec)
     val isDelayed = dep.delaySeconds >= 60
     val isEarly = dep.delaySeconds <= -60
     val earlyAccent = earlyWarningAccentColor()

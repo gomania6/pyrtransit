@@ -136,7 +136,6 @@ class HomeViewModel(
     val uiState: StateFlow<HomeUiState> = _uiState.asStateFlow()
 
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeRepository.status
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RealtimeStatus.Offline())
 
     val quickDestinations: StateFlow<List<QuickDestination>> = preferencesRepository.quickDestinations
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

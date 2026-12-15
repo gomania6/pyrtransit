@@ -36,6 +36,9 @@ import pl.poznan.pyrtransit.domain.model.TimeQueryMode
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.routing.CachedRouteResults
+import pl.poznan.pyrtransit.domain.routing.DropReason
+import pl.poznan.pyrtransit.domain.routing.DroppedRouteDiagnostic
+import pl.poznan.pyrtransit.domain.routing.EngineSearchTrace
 import pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker
 import pl.poznan.pyrtransit.domain.routing.OfflineFirstRouteSearchPipeline
 import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
@@ -44,11 +47,13 @@ import pl.poznan.pyrtransit.domain.routing.RaptorEngine
 import pl.poznan.pyrtransit.domain.routing.RaptorSchedule
 import pl.poznan.pyrtransit.domain.routing.RouteCacheKey
 import pl.poznan.pyrtransit.domain.routing.RouteCacheStatus
+import pl.poznan.pyrtransit.domain.routing.RouteSearchDiagnostics
 import pl.poznan.pyrtransit.domain.routing.RouteStage
 import pl.poznan.pyrtransit.domain.routing.RouteTimeline
 import pl.poznan.pyrtransit.domain.routing.RouteTimelineSnapshot
 import pl.poznan.pyrtransit.domain.routing.RealTimeTransferValidator
 import pl.poznan.pyrtransit.domain.routing.SessionCacheLookup
+import pl.poznan.pyrtransit.domain.routing.ShownRouteDiagnostic
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.routing.ViaRouteComposer
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
@@ -77,6 +82,8 @@ data class RouteResultsUiState(
     val isRefreshingInBackground: Boolean = false,
     val isLoadingEarlier: Boolean = false,
     val isLoadingLater: Boolean = false,
+    val hasLoadedEarlier: Boolean = false,
+    val isNowMode: Boolean = true,
     val noMoreEarlier: Boolean = false,
     val noMoreLater: Boolean = false,
     val referenceNowSec: Int = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay(),
@@ -102,14 +109,13 @@ class RouteResultsViewModel(
     private val _uiState = MutableStateFlow(RouteResultsUiState())
     val uiState: StateFlow<RouteResultsUiState> = _uiState.asStateFlow()
 
+    // Пробрасываем горячие StateFlow напрямую без stateIn(..., Offline / 0L / emptyList),
+    // чтобы при переключении экранов не было 1-2 кадровой вспышки Offline / пустых маркеров.
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeRepository.status
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RealtimeStatus.Offline())
 
     val liveVehicles: StateFlow<List<LiveVehicle>> = realtimeRepository.vehicles
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> =
         realtimeRepository.corridorTrafficSnapshot
@@ -132,28 +138,37 @@ class RouteResultsViewModel(
     fun getDelayForStop(tripId: String?, stopId: String?): Int? =
         realtimeRepository.getDelayForStop(tripId = tripId, stopId = stopId)
 
-    /** Карта всех отслеживаемых рейсов (`tripId` и его суффикс без префикса сервиса -> `liveDelaySec`) */
-    val liveTripDelays: StateFlow<Map<String, Int>> = realtimeRepository.status
-        .map {
-            val vehicles = realtimeRepository.vehicles.value
-            val delays = realtimeRepository.tripDelaysSec
-            buildMap((vehicles.size + delays.size) * 2) {
-                delays.forEach { (tripId, delay) ->
-                    put(tripId, delay)
-                    val core = tripId.substringAfter('_', "")
-                    if (core.isNotEmpty() && core !in this) put(core, delay)
-                }
-                vehicles.forEach { v ->
-                    val tid = v.tripId
-                    if (!tid.isNullOrBlank()) {
-                        if (tid !in this) put(tid, 0)
-                        val core = tid.substringAfter('_', "")
-                        if (core.isNotEmpty() && core !in this) put(core, 0)
-                    }
+    private fun buildLiveTripDelaysSnapshot(status: RealtimeStatus): Map<String, Int> {
+        if (!RealtimeRepository.isRealtimeFresh(status, realtimeRepository.lastUpdatedTimestamp.value)) {
+            return emptyMap()
+        }
+        val vehicles = realtimeRepository.vehicles.value
+        val delays = realtimeRepository.tripDelaysSec
+        return buildMap((vehicles.size + delays.size) * 2) {
+            delays.forEach { (tripId, delay) ->
+                put(tripId, delay)
+                val core = tripId.substringAfter('_', "")
+                if (core.isNotEmpty() && core !in this) put(core, delay)
+            }
+            vehicles.forEach { v ->
+                val tid = v.tripId
+                if (!tid.isNullOrBlank()) {
+                    if (tid !in this) put(tid, 0)
+                    val core = tid.substringAfter('_', "")
+                    if (core.isNotEmpty() && core !in this) put(core, 0)
                 }
             }
         }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+    }
+
+    /** Карта всех отслеживаемых рейсов (`tripId` и его суффикс без префикса сервиса -> `liveDelaySec`) */
+    val liveTripDelays: StateFlow<Map<String, Int>> = realtimeRepository.status
+        .map { status -> buildLiveTripDelaysSnapshot(status) }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            buildLiveTripDelaysSnapshot(realtimeRepository.status.value)
+        )
 
     private var cachedOriginLat: Double = AppConfig.POZNAN_CENTER_LAT
     private var cachedOriginLon: Double = AppConfig.POZNAN_CENTER_LON
@@ -251,7 +266,7 @@ class RouteResultsViewModel(
                 journeys = revalidated,
                 nowSec = nowSec,
                 delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
-                vehicles = realtimeRepository.vehicles.value
+                vehicles = if (realtimeRepository.isRealtimeFresh()) realtimeRepository.vehicles.value else emptyList()
             )
         } else {
             revalidated
@@ -262,16 +277,104 @@ class RouteResultsViewModel(
         }
     }
 
-    private fun applyFinalParetoCleanup(journeys: List<TransitJourney>): List<TransitJourney> {
-        val walkAheadPruned = GeneralizedCostRanker.pruneWalkAheadSameTrip(journeys.distinctBy { it.id })
-        val temporalClean = GeneralizedCostRanker.pruneStrictTemporalDominance(walkAheadPruned)
-        val perTripLimited = GeneralizedCostRanker.limitVariantsPerFirstTrip(temporalClean, currentTripSettings)
+    private fun applyFinalParetoCleanup(
+        journeys: List<TransitJourney>,
+        droppedOut: MutableList<DroppedRouteDiagnostic>? = null
+    ): List<TransitJourney> {
+        val walkAheadPruned = GeneralizedCostRanker.pruneWalkAheadSameTrip(journeys.distinctBy { it.id }, droppedOut)
+        val temporalClean = GeneralizedCostRanker.pruneStrictTemporalDominance(walkAheadPruned, droppedOut)
+        val perTripLimited = GeneralizedCostRanker.limitVariantsPerFirstTrip(temporalClean, currentTripSettings, droppedOut = droppedOut)
         val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
         return GeneralizedCostRanker.sortChronologically(
             journeys = perTripLimited,
             settings = currentTripSettings,
             todayDate = today,
             delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) }
+        )
+    }
+
+    private fun buildSearchDiagnostics(
+        request: RouteSearchRequest,
+        targetDate: LocalDate,
+        queryTimeSec: Int,
+        settings: TripSettings,
+        graph: RaptorSchedule,
+        engineTrace: EngineSearchTrace?,
+        postDropped: List<DroppedRouteDiagnostic>,
+        shownJourneys: List<TransitJourney>
+    ): RouteSearchDiagnostics {
+        val queryMode = when {
+            request.plannedTime.isNow -> "isNow"
+            request.plannedTime.mode == TimeQueryMode.ARRIVE_BY -> "arriveBy"
+            else -> "plannedTime"
+        }
+        val rtTs = realtimeRepository.lastUpdatedTimestamp.value
+        val rtAgeSec = if (rtTs > 0L) ((System.currentTimeMillis() - rtTs) / 1_000L).coerceAtLeast(0L) else null
+        val rtStatusVal = realtimeRepository.status.value
+        val rtStatusLabel = when (rtStatusVal) {
+            is RealtimeStatus.Live -> "Live"
+            is RealtimeStatus.Offline -> "Offline"
+            else -> rtStatusVal::class.simpleName ?: "Unknown"
+        }
+        val liveDelaysMap = realtimeRepository.tripDelaysSec
+        val liveVehiclesList = realtimeRepository.vehicles.value
+        var liveMatchedCount = 0
+        val shownDiag = shownJourneys.mapIndexed { idx, j ->
+            val firstLeg = j.transitLegs.firstOrNull()
+            val stopDelay = firstLeg?.let { realtimeRepository.getDelayForStop(it.tripId, it.boardingStop.stopId) }
+            val matchedVeh = firstLeg?.let {
+                pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.findVehicleForLeg(it, liveVehiclesList)
+            }
+            val coreId = firstLeg?.tripId?.substringAfter('_', "")
+            val hasRt = !j.isFutureDay && firstLeg != null && (
+                stopDelay != null ||
+                    matchedVeh != null ||
+                    liveDelaysMap.containsKey(firstLeg.tripId) ||
+                    (!coreId.isNullOrEmpty() && liveDelaysMap.containsKey(coreId)) ||
+                    firstLeg.delaySeconds != 0
+                )
+            if (hasRt) liveMatchedCount++
+            ShownRouteDiagnostic(
+                rank = idx + 1,
+                lines = GeneralizedCostRanker.lineChainSignature(j).ifBlank { "WALK" },
+                departureSec = j.departureTimeSec,
+                arrivalSec = j.arrivalTimeSec,
+                transferCount = j.transferCount,
+                initialWalkSec = GeneralizedCostRanker.initialWalkSec(j),
+                finalWalkSec = GeneralizedCostRanker.finalWalkSec(j),
+                generalizedCost = GeneralizedCostRanker.score(j, settings),
+                isLiveMatched = hasRt,
+                liveDelaySec = stopDelay ?: firstLeg?.delaySeconds
+            )
+        }
+        val mergedDrops = RouteSearchDiagnostics.selectTopDropped(
+            (engineTrace?.droppedRoutes.orEmpty()) + postDropped
+        )
+        return RouteSearchDiagnostics(
+            queryMode = queryMode,
+            queryTimeSec = queryTimeSec,
+            serviceDate = targetDate.toString(),
+            dayProfile = RouteSearchDiagnostics.dayProfileFor(targetDate),
+            routePreference = settings.routePreference.name,
+            maxAccessWalkMinutes = settings.maxAccessWalkMinutes,
+            sparseOriginExpanded = engineTrace?.sparseOriginExpanded ?: false,
+            originRadiusMeters = engineTrace?.originRadiusMeters ?: 0,
+            originWalkLimitSec = engineTrace?.originWalkLimitSec ?: 0,
+            sparseEgressExpanded = engineTrace?.sparseEgressExpanded ?: false,
+            egressRadiusMeters = engineTrace?.egressRadiusMeters ?: 0,
+            egressWalkLimitSec = engineTrace?.egressWalkLimitSec ?: 0,
+            originStops = engineTrace?.originStops.orEmpty(),
+            egressStops = engineTrace?.egressStops.orEmpty(),
+            rawCount = engineTrace?.rawCount ?: shownJourneys.size,
+            afterFinalizeCount = engineTrace?.afterFinalizeCount ?: shownJourneys.size,
+            afterRankerCount = shownJourneys.size,
+            shownRoutes = shownDiag,
+            topDroppedRoutes = mergedDrops,
+            scheduleGraphHash = java.lang.Long.toHexString(graph.graphVersionHash),
+            scheduleServiceDate = graph.serviceDateYyyymmdd.toString(),
+            rtStatus = rtStatusLabel,
+            rtAgeSec = rtAgeSec,
+            liveMatchedRoutesCount = liveMatchedCount
         )
     }
 
@@ -368,6 +471,12 @@ class RouteResultsViewModel(
         if (forceRefresh) {
             userLoadedEarlier = false
         }
+        _uiState.update {
+            it.copy(
+                hasLoadedEarlier = userLoadedEarlier,
+                isNowMode = request.plannedTime.isNow
+            )
+        }
 
         searchJob?.cancel()
         earlierJob?.cancel()
@@ -395,7 +504,7 @@ class RouteResultsViewModel(
             val targetDate = planned.resolveDate(today)
             val initialDayOffset = ChronoUnit.DAYS.between(today, targetDate).toInt().coerceAtLeast(0)
             val queryTimeSec = planned.timeSec ?: if (initialDayOffset == 0) {
-                (nowSec - pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver.STATIC_DEPARTURE_GRACE_SEC)
+                (nowSec - RoutingConfig.NOW_MODE_LOOKBACK_SEC)
                     .coerceAtLeast(0)
             } else {
                 8 * 3600
@@ -758,7 +867,10 @@ class RouteResultsViewModel(
 
             // Общая локальная постобработка (пешие участки без сети -> RT-валидация -> фильтр «сейчас» -> Pareto).
             // Используется и для быстрой «первой отрисовки», и для полного результата — бизнес-логика не дублируется.
-            suspend fun postProcess(input: List<TransitJourney>): List<TransitJourney> {
+            suspend fun postProcess(
+                input: List<TransitJourney>,
+                droppedOut: MutableList<DroppedRouteDiagnostic>? = null
+            ): List<TransitJourney> {
                 var r = reconcileJourneysWithPedestrianRouter(
                     journeys = input,
                     settings = settings,
@@ -771,13 +883,19 @@ class RouteResultsViewModel(
                         if (j.isFutureDay) {
                             j
                         } else {
-                            RealTimeTransferValidator.validateOrRebook(
+                            val validated = RealTimeTransferValidator.validateOrRebook(
                                 journey = j,
                                 data = currentGraph,
                                 delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
                                 tripSettings = settings,
                                 referenceNowSec = nowSec
                             )
+                            if (validated == null) {
+                                droppedOut?.add(
+                                    GeneralizedCostRanker.toDroppedDiagnostic(j, DropReason.TRANSFER_BUFFER, "rt_rebook")
+                                )
+                            }
+                            validated
                         }
                     }
                 }
@@ -786,10 +904,11 @@ class RouteResultsViewModel(
                         journeys = r,
                         nowSec = nowSec,
                         delayLookup = { tripId, stopId -> realtimeRepository.getDelayForStop(tripId, stopId) },
-                        vehicles = realtimeRepository.vehicles.value
+                        vehicles = realtimeRepository.vehicles.value,
+                        droppedOut = droppedOut
                     )
                 }
-                return applyFinalParetoCleanup(r)
+                return applyFinalParetoCleanup(r, droppedOut)
             }
 
             val viaEndpoint = request.via
@@ -923,15 +1042,29 @@ class RouteResultsViewModel(
                         quickRaw = tomorrowQuick
                     }
                 }
+                val pass1EngineTrace = raptorEngine.lastSearchTrace
                 timeline.recordPass1DurationMs((System.nanoTime() - tPass1Ns) / 1_000_000L)
                 timeline.mark(RouteStage.RAPTOR_FINISHED, "(first paint, ${quickRaw.size} routes)")
                 val tPost1Ns = System.nanoTime()
-                val quick = postProcess(quickRaw)
+                val pass1PostDrops = ArrayList<DroppedRouteDiagnostic>(8)
+                val quick = postProcess(quickRaw, pass1PostDrops)
                 timeline.recordPostDurationMs((System.nanoTime() - tPost1Ns) / 1_000_000L)
                 timeline.mark(RouteStage.WALK_RECONCILED)
                 if (quick.isNotEmpty() && generation == searchGeneration) {
                     hasVisibleCardsForSwr = true
                     timeline.recordRoutesCount(quick.size)
+                    timeline.setSearchDiagnostics(
+                        buildSearchDiagnostics(
+                            request = request,
+                            targetDate = targetDate,
+                            queryTimeSec = queryTimeSec,
+                            settings = settings,
+                            graph = graph,
+                            engineTrace = pass1EngineTrace,
+                            postDropped = pass1PostDrops,
+                            shownJourneys = quick
+                        )
+                    )
                     timeline.mark(RouteStage.FIRST_ROUTES_EMITTED, "(first paint)")
                     val pass1Snap = timeline.publishToHistory()
                     _uiState.update {
@@ -1197,10 +1330,12 @@ class RouteResultsViewModel(
 
             // Этап 0 (0 мс сети): мгновенный локальный расчёт пеших участков (кэш / офлайн OSM A* / haversine * 1.25),
             // RT-валидация, фильтр «сейчас» и Pareto — в общем postProcess
+            val fullEngineTrace = raptorEngine.lastSearchTrace
             timeline.recordFullDurationMs((System.nanoTime() - tFullStartNs) / 1_000_000L)
             timeline.mark(RouteStage.RAPTOR_FINISHED, "(full, ${results.size} routes)")
             val tPostFullNs = System.nanoTime()
-            results = postProcess(results)
+            val fullPostDrops = ArrayList<DroppedRouteDiagnostic>(8)
+            results = postProcess(results, fullPostDrops)
             timeline.recordPostDurationMs((System.nanoTime() - tPostFullNs) / 1_000_000L)
             timeline.mark(RouteStage.WALK_RECONCILED)
             if (generation != searchGeneration) return@launch
@@ -1273,6 +1408,18 @@ class RouteResultsViewModel(
             }
             val firstEmit = !hasVisibleCardsForSwr
             timeline.recordRoutesCount(results.size)
+            timeline.setSearchDiagnostics(
+                buildSearchDiagnostics(
+                    request = request,
+                    targetDate = targetDate,
+                    queryTimeSec = queryTimeSec,
+                    settings = settings,
+                    graph = activeDayGraph ?: graph,
+                    engineTrace = fullEngineTrace,
+                    postDropped = fullPostDrops,
+                    shownJourneys = results
+                )
+            )
             timeline.mark(
                 if (firstEmit) RouteStage.FIRST_ROUTES_EMITTED else RouteStage.FULL_RESULTS_EMITTED,
                 "(full, ${results.size} routes)"
@@ -1317,8 +1464,8 @@ class RouteResultsViewModel(
         val request = activeRequest ?: return
         if (current.isLoading || current.isLoadingEarlier || current.noMoreEarlier) return
         // Синхронно выставляем флаг до launch, чтобы исключить двойные запросы от свайпа/кликов
-        _uiState.update { it.copy(isLoadingEarlier = true) }
         userLoadedEarlier = true
+        _uiState.update { it.copy(isLoadingEarlier = true, hasLoadedEarlier = true) }
 
         earlierJob?.cancel()
         earlierJob = viewModelScope.launch {

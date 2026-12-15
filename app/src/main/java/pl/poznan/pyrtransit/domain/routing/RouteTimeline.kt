@@ -47,7 +47,8 @@ data class RouteTimelineSnapshot(
     val cacheStatus: RouteCacheStatus,
     val activeFiltersCount: Int,
     val routesCount: Int,
-    val fullReport: String
+    val fullReport: String,
+    val diagnostics: RouteSearchDiagnostics? = null
 )
 
 /**
@@ -96,6 +97,9 @@ class RouteTimeline(
     @Volatile
     private var gtfsRtDurationMs: Long? = null
 
+    @Volatile
+    private var searchDiagnostics: RouteSearchDiagnostics? = null
+
     init {
         marks[RouteStage.REQUEST_STARTED] = clockNs()
     }
@@ -138,6 +142,10 @@ class RouteTimeline(
         routesCount = count.coerceAtLeast(0)
     }
 
+    fun setSearchDiagnostics(diagnostics: RouteSearchDiagnostics?) {
+        searchDiagnostics = diagnostics
+    }
+
     /** Фиксирует этап один раз (повторные вызовы не перезаписывают первую метку). */
     fun mark(stage: RouteStage, detail: String = "") {
         val now = clockNs()
@@ -178,6 +186,7 @@ class RouteTimeline(
         val osrm = osrmDurationMs ?: offsetMs(RouteStage.OSRM_REFINEMENT_FINISHED)?.roundToLong()
         val gtfsRt = gtfsRtDurationMs ?: offsetMs(RouteStage.GTFS_RT_REFRESH_FINISHED)?.roundToLong()
 
+        val diag = searchDiagnostics
         val detailedReport = buildString {
             appendLine("PyrTransit RouteTimeline #$requestId")
             if (querySummary.isNotBlank()) appendLine("Query: $querySummary")
@@ -186,7 +195,10 @@ class RouteTimeline(
             appendLine("Prep (Coords/Walk): $prep ms | RAPTOR Pass 1: $pass1 ms | Full: $full ms | Post: $post ms")
             appendLine("OSRM: ${osrm?.let { "$it ms" } ?: "—"} | GTFS-RT: ${gtfsRt?.let { "$it ms" } ?: "—"}")
             appendLine("--- Stages ---")
-            append(report())
+            appendLine(report())
+            if (diag != null) {
+                append(diag.formatFullSection())
+            }
         }
 
         return RouteTimelineSnapshot(
@@ -202,7 +214,8 @@ class RouteTimeline(
             cacheStatus = cacheStatus,
             activeFiltersCount = activeFiltersCount,
             routesCount = routesCount,
-            fullReport = detailedReport
+            fullReport = detailedReport,
+            diagnostics = diag
         )
     }
 

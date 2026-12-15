@@ -162,8 +162,43 @@ fun LiveMapScreen(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
+    val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
     val s = LocalStrings.current
     val screenLifecycleOwner = LocalLifecycleOwner.current
+    var shouldShowMapVehicles by remember {
+        mutableStateOf(
+            pl.poznan.pyrtransit.data.realtime.RealtimeRepository.shouldShowMapVehicles(
+                status = realtimeStatus,
+                lastUpdatedEpochMs = lastUpdatedTimestamp
+            )
+        )
+    }
+    LaunchedEffect(screenLifecycleOwner, realtimeStatus, lastUpdatedTimestamp) {
+        screenLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val nowMs = System.currentTimeMillis()
+                val nextShow = pl.poznan.pyrtransit.data.realtime.RealtimeRepository.shouldShowMapVehicles(
+                    status = realtimeStatus,
+                    lastUpdatedEpochMs = lastUpdatedTimestamp,
+                    nowEpochMs = nowMs
+                )
+                if (shouldShowMapVehicles != nextShow) {
+                    shouldShowMapVehicles = nextShow
+                }
+                if (!nextShow) break
+                val remainingMs = if (lastUpdatedTimestamp > 0L) {
+                    (lastUpdatedTimestamp + pl.poznan.pyrtransit.data.realtime.RealtimeRepository.OFFLINE_MAP_VEHICLE_HIDE_TIMEOUT_MS - nowMs)
+                        .coerceAtLeast(1_000L)
+                } else {
+                    15_000L
+                }
+                delay(minOf(remainingMs, 30_000L))
+            }
+        }
+    }
+    val mapVehicles = remember(shouldShowMapVehicles, state.filteredVehicles) {
+        if (shouldShowMapVehicles) state.filteredVehicles else emptyList()
+    }
 
     DisposableEffect(screenLifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
@@ -200,7 +235,7 @@ fun LiveMapScreen(
         LiveVehiclesMapView(
             localMapFile = state.localMapFile,
             isDarkTheme = isDarkTheme,
-            vehicles = state.filteredVehicles,
+            vehicles = mapVehicles,
             filterKey = "${state.filter.name}|${state.lineQuery.trim()}",
             selectedVehicle = state.selectedVehicle,
             stopClusters = state.visibleStopClusters,
@@ -508,11 +543,11 @@ private fun SelectedLiveVehicleCard(
         s.updatedSecAgo(remSec)
     }
 
-    val delayMin = info.vehicle.delaySeconds / 60
+    val delayMin = TimeFormatUtils.roundDelayMinutes(info.vehicle.delaySeconds)
     val earlyAccent = earlyWarningAccentColor()
     val (scheduleStatusText, statusColor) = when {
-        info.vehicle.delaySeconds >= 60 -> s.vehicleLateBy(delayMin) to DelayRed
-        info.vehicle.delaySeconds <= -60 -> s.earlyDepartureBadge(-delayMin) to earlyAccent
+        info.vehicle.delaySeconds >= 60 -> s.vehicleLateBy(delayMin.coerceAtLeast(1)) to DelayRed
+        info.vehicle.delaySeconds <= -60 -> s.earlyDepartureBadge((-delayMin).coerceAtLeast(1)) to earlyAccent
         else -> s.vehicleOnSchedule to LiveGreen
     }
 

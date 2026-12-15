@@ -9,6 +9,95 @@
 
 ---
 
+## [1.0.32.151226] (`versionCode = 33`) — 2026-12-15
+
+### Сквозной аудит и стабилизация live-обновлений GTFS-RT в онлайне
+- **Стабильность GTFS-RT при сетевых сбоях и конкурентном опросе (`RealtimeRepository.kt`):**
+  - Добавлена single-flight блокировка `refreshMutex` в `refreshOnce()` — исключены гонки между `MainActivity.pollLoop` и локальными обновлениями экранов.
+  - Заменены `clear() + putAll()` на атомарное обновление (`putAll` + удаление устаревших ключей), чтобы UI никогда не читал пустую карту задержек во время парсинга пакета.
+  - Разовая ошибка сети при свежем последнем пакете (`<= 90 с`) больше не вызывает `clearStaleDelays()` и не сбрасывает статус в `Offline`.
+- **Отсутствие вспышек Offline при переключении экранов (`RouteResultsViewModel.kt`, `RouteDetailsViewModel.kt`, `LiveMapViewModel.kt`, `HomeViewModel.kt`):**
+  - Горячие `StateFlow` (`status`, `vehicles`, `lastUpdatedTimestamp`) проброшены напрямую без `.stateIn(..., Offline / 0L / emptyList())`, а `liveTripDelays` инициализируется актуальным снимком.
+- **Устойчивый Spatial Lock и мёртвая зона GPS-шума (`DepartureStatusResolver.kt`):**
+  - Для серверного `LiveVehicle.timestampEpochSec` (который у ZTM Poznań часто отстаёт на 30–120 с) введён отдельный порог `MAX_VEHICLE_TELEMETRY_AGE_MS = 3 мин`, без ложного мигания Spatial Lock в онлайне.
+  - Добавлена мёртвая зона `DELAY_NOISE_DEADBAND_SEC = 60 с` для мелких колебаний задержки (`-2 с` больше не перескакивает `10:08 ↔ 10:07`).
+- **Оптимизация рекомпозиций карты и списка (`LiveMapScreen.kt`, `RouteResultsScreen.kt`, `RouteDetailsScreen.kt`):**
+  - Убран 15-секундный тикер `mapNowMs` в `LiveMapScreen` (таймер спит до границы 4 мин и обновляет `Boolean` только при реальной смене состояния), мемоизированы списки маркеров и убран `liveNowMs` из ключей `displayedJourneys`.
+- **Тесты и сборка:** **264/264** unit-тестов (`:app:testDebugUnitTest`), подписанный `app-release.apk` (`:app:assembleRelease`).
+
+---
+
+## [1.0.31.151226] (`versionCode = 32`) — 2026-12-15
+
+### Онлайн-only Spatial Lock с предохранителями и скрытие устаревших маркеров на офлайн-карте
+- **Онлайн Spatial Lock (`RouteResultsScreen.kt`, `RouteDetailsScreen.kt`, `DepartureStatusResolver.kt`):**
+  - Восстановлена передача сопоставленного `LiveVehicle` в `DepartureStatusResolver.resolve(...)` исключительно при `isRealtimeFresh == true`; в офлайне и при устаревшем RT (> 90 с) `matchedVehicle` принудительно `null` и игнорируется.
+  - Введён жёсткий лимит удержания `MAX_SPATIAL_LOCK_HOLD_SEC = 360` (6 мин после эффективного времени отправления) и проверка свежести `LiveVehicle.timestampEpochSec <= 90 с`, после чего рейс гарантированно переходит в `Departed`.
+- **Офлайн-карта (`RealtimeRepository.kt`, `RouteDetailsScreen.kt`, `LiveMapScreen.kt`):**
+  - Добавлен `RealtimeRepository.shouldShowMapVehicles(...)` с порогом `OFFLINE_MAP_VEHICLE_HIDE_TIMEOUT_MS = 4 мин`: в офлайне маркеры транспорта автоматически скрываются через 4 минуты после последнего обновления.
+- **Тесты и сборка:** **264/264** unit-тестов (`:app:testDebugUnitTest`, расширен `TransferRetentionAndTimeRoundingTest.kt`), подписанный `app-release.apk` (`:app:assembleRelease`).
+
+---
+
+## [1.0.30.151226] (`versionCode = 31`) — 2026-12-15
+
+### Жёсткий offline-fallback GTFS-RT, автоперенос ушедших рейсов и единая длительность маршрута
+- **Офлайн и устаревший GTFS-RT (`RealtimeRepository.kt`, `DepartureStatusResolver.kt`, `RouteResultsViewModel.kt`, `RouteResultsScreen.kt`, `RouteDetailsScreen.kt`):**
+  - Добавлена проверка свежести RT (`RealtimeRepository.isRealtimeFresh`, порог `REALTIME_STALE_TIMEOUT_MS = 90 с`) и принудительная очистка устаревших задержек (`clearStaleDelays`) при переходе в `Offline` / устаревании пакета.
+  - В `DepartureStatusResolver.resolve` при `isRealtimeActive = false` принудительно сбрасываются `delay = 0`, `hasRealtimeSignal = false` (выключается зелёная иконка `((•))`) и статус вычисляется строго по статическому расписанию относительно системных часов.
+  - Статус отправления в списке маршрутов и шапке деталей развязан от замороженной позиции маркера `VehiclePosition` на карте (при этом последняя точка транспорта остаётся на офлайн-карте); устаревшие маркеры (> 90 с) больше не блокируют переход в `Departed`.
+  - В режиме «Сейчас» на `RouteResultsScreen` рейсы, ушедшие более 59 с назад, автоматически скрываются из актуального списка (переносятся в `Pokaż wcześniejsze (już odjechały)`) по системному таймеру без зажимания отрицательной разницы в `<1 min`.
+- **Единая длительность маршрута (`JourneyModels.kt`, `RouteResultsScreen.kt`, `RouteDetailsScreen.kt`, `LiveNavigationScreen.kt`):**
+  - Введены канонические свойства `TransitJourney.displayedInitialWalkMinutes`, `displayedTransitSpanMinutes` и `displayedTotalDurationMinutes`, подключённые во всех карточках, шапке деталей и навигации — исключены расхождения на ±1 мин (`1h 1m` vs `1 h 2 min`, `1 h 14 min` vs `1 h 15 min`).
+- **Тесты и сборка:** **264/264** unit-тестов (`:app:testDebugUnitTest`), подписанный `app-release.apk` (`:app:assembleRelease`).
+
+---
+
+## [1.0.29.151226] (`versionCode = 30`) — 2026-12-15
+
+### Сохранение трамвайных пересадок рядом с прямым автобусом и единое округление времени
+- **Маршрутизация и фильтрация пересадок (`RaptorEngine.kt`, `GeneralizedCostRanker.kt`):**
+  - В `applyDirectRoutePreferenceRaw` и `GeneralizedCostRanker.applyDirectRoutePreference` убрано симметричное окно `abs(candDep - directDep) <= 10 мин`, из-за которого ушедший раньше прямой автобус (`182` раз в 15 мин) вырезал все последующие трамвайные маршруты с 1 пересадкой (`5 → 11`, `14 → 11`); теперь прямой рейс может конкурировать с пересадочным только если отправляется одновременно или позже (`directDep >= candDep`).
+  - Для чисто трамвайных маршрутов с 1 пересадкой против прямого автобуса снижен порог обязательного выигрыша по прибытию до `60 с`, чтобы более ранние трамвайные связки (`17 → 11`) не отсекались прямым автобусом.
+  - В `collectRangeDepartureProbes` введена трёхзонная стратифицированная выборка (плотное покрытие первых 30 мин — ~45% квоты проб, шаг 2–3 мин), чтобы пересадочные волны сразу после прямого автобуса не пропускались при пробировании.
+- **Единое округление задержек, обратного отсчёта и длительности (`DepartureStatusResolver.kt`, `TransitComponents.kt`, `JourneyModels.kt`, `RouteResultsScreen.kt`, `RouteDetailsScreen.kt`, `StopBoardBottomSheet.kt`, `LiveMapScreen.kt`, `LiveNavigationScreen.kt`):**
+  - Во всех экранах с отображением расписания и фактического времени (`RouteDetailsScreen`, `StopBoardBottomSheet`, `LiveNavigationScreen`) бейдж задержки/опережения переведён на `TimeFormatUtils.displayedDelayMinutes(scheduled, effective)`, а при отсутствии расписания (`formatDelayBadge`, поп-апы на карте) — на `TimeFormatUtils.roundDelayMinutes` (`Math.round`), что исключает расхождение `10:08 → 10:06` с подписью `-1 min`.
+  - Обратный отсчёт `Za X min` переведён на `DepartureStatusResolver.clockAlignedMinutesUntil` / `clockAlignedMinutesUntilMillis` (`floorDiv(departure, 60) - floorDiv(now, 60)` с порогом `< 30 с → < 1 мин`), чтобы в `07:01` рейс на `07:07` стабильно показывал `6 min`.
+  - `TransitJourney.totalDurationMinutes` приведён к half-up округлению `((totalDurationSeconds + 30) / 60).coerceAtLeast(1)`, синхронному с округлением сегментов в деталях маршрута (`5 min + 14 min = 19 min` вместо `20 min`).
+- **Тесты и сборка:** **262/262** unit-тестов (`:app:testDebugUnitTest`, добавлен `TransferRetentionAndTimeRoundingTest.kt`), подписанный `app-release.apk` (`:app:assembleRelease`).
+
+---
+
+## [1.0.28.141226] (`versionCode = 29`) — 2026-12-14
+
+### Редизайн шторки выбора даты и времени (`PlannedTimePickerBottomSheet`)
+- **Новый компонент (`PlannedTimePickerBottomSheet.kt`, `TimePickerStrings.kt`, `HomeScreen.kt`):**
+  - Верхняя панель в тёмно-изумрудной палитре (`#0C1813`) с сегментированным переключателем `Odjazd` / `Przyjazd` (иконка `Icons.Rounded.DepartureBoard`, активный изумрудно-зелёный таб `#1E7E4C`) и кнопкой `Resetuj` (`#12D865`), сбрасывающей запрос в `isNow = true` с плавным снаппингом всех 3 барабанов на текущие дату и время.
+  - Трёхколоночный барабан (`Dzień | Godzina | Minuta`) с локализованными заголовками (5 языков), 5 видимыми строками с затуханием, единой скруглённой рамкой выделения, разделителем `:` между часами и минутами и `rememberSnapFlingBehavior`.
+  - Широкая кнопка `Zapisz` (`#12D865`) с тёмным жирным текстом и текстовая кнопка `Anuluj` по центру.
+- **Тесты и сборка:** **258/258** unit-тестов (`:app:testDebugUnitTest`), подписанный `app-release.apk` (`:app:assembleRelease`).
+
+---
+
+## [1.0.27.141226] (`versionCode = 28`) — 2026-12-14
+
+### Исправления маршрутизации, UI ранних отправлений и расширенная диагностика поиска
+- **Симметричное авторасширение редкого финиша (`RaptorEngine.kt`):**
+  - `isSparseOriginAccess` переименован в `isSparseStopAccess(..., isEgress)` и применён к адресным/GPS-финишам в `resolveGeneralQuery` (до `1600 м` / `20 мин` при `<= 2` линиях или `<= 3` рейсах/час и лимите `>= 10 мин`).
+- **Ближайшие отправления в Pass 1 и `isNow` (`RoutingConfig.kt`, `RouteResultsViewModel.kt`, `RaptorEngine.kt`):**
+  - Окно допуска назад в режиме `isNow` расширено до `NOW_MODE_LOOKBACK_SEC = 120` с для подхвата опаздывающих рейсов до прихода GTFS-RT.
+  - `fastFirstPass` переведён на сбор до `4` реальных ранних волн отправлений (`preferEarliest = true`) в ближайшем 15-минутном окне, чтобы трамваи, отъезжающие прямо сейчас, не пропадали на первом кадре.
+- **Компактный бейдж опережения и округление (`RouteResultsScreen.kt`, `TransitComponents.kt`):**
+  - На карточке маршрута длинный `EarlyDepartureBadge` заменён на компактный `-X` в едином стиле с `+X` (вся строка времени в одну линию).
+  - Добавлен `TimeFormatUtils.displayedDelayMinutes` через `floorDiv(60)`, согласованный с `formatClock` (`13:41 -> 13:39` = `-2`).
+- **Диагностика поиска, DEV-панель и «Zgłoś problem z trasą» (`RouteSearchDiagnostics.kt`, `RouteTimeline.kt`, `RaptorEngine.kt`, `GeneralizedCostRanker.kt`, `RouteResultsViewModel.kt`, `RouteResultsScreen.kt`, `DeveloperModeStrings.kt`):**
+  - Сбор параметров запроса, календаря, флагов `sparseOriginExpanded`/`sparseEgressExpanded`, кластеров остановок, воронки `Raw -> Final -> Shown`, таблицы показанных маршрутов с `generalizedCost`, топ-8 отброшенных маршрутов с причинами и метаданных GTFS/GTFS-RT.
+  - В раскрытой DEV-панели добавлена компактная сводка воронки/Sparse/RT; `Kopiuj log` копирует полный отчёт.
+  - В overflow-меню экрана результатов добавлен пункт **«Zgłoś problem z trasą»** (5 локалей), копирующий и шарящий полный диагностический отчёт.
+- **Тесты и сборка:** **258/258** unit-тестов (`:app:testDebugUnitTest`), подписанный `app-release.apk` (`:app:assembleRelease`).
+
+---
+
 ## [1.0.26.131226] (`versionCode = 27`) — 2026-12-13
 
 ### Упрощение и компактность плиток тарифов в «Rekomendacja biletu»

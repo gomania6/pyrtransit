@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 27`, `versionName = "1.0.26.131226"`)
+- **Package / Application ID:** `pl.poznan.pyrtransit` (отображаемое имя — **PyrTransit**, `versionCode = 33`, `versionName = "1.0.32.151226"`)
 - **Changelog:** история изменений по версиям и датам ведётся в [changelog.md](changelog.md) — при каждом значимом изменении или обновлении версии ИИ обязан добавлять туда запись и обновлять `versionCode`/`versionName`.
 - **SDK:** `minSdk = 26`, `targetSdk = 35`, `compileSdk = 35`
 - **Сборка и среда (ВАЖНО):**
@@ -85,7 +85,7 @@
 
 ---
 
-## 3. Текущий статус (проверено 2026-12-13)
-- **Юнит-тесты:** **253/253 passed** (`.\gradlew.bat :app:testDebugUnitTest`, 39 тестовых классов; 0 failures, 0 errors, 0 skipped).
+## 3. Текущий статус (проверено 2026-12-15)
+- **Юнит-тесты:** **264/264 passed** (`.\gradlew.bat :app:testDebugUnitTest`, 40 тестовых классов; 0 failures, 0 errors, 0 skipped).
 - **Python-сборщики:** `python -m py_compile scripts/build_gtfs_db.py scripts/build_osm_offline_data.py` + `python scripts/build_osm_offline_data.py --self-test` (`SELF-TEST PASSED`).
 - **Релизная сборка:** подписанный `app/build/outputs/apk/release/app-release.apk` (~25.25 МБ, `BUILD SUCCESSFUL`, `lintVitalRelease` + R8).

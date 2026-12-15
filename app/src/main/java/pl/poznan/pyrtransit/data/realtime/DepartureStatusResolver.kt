@@ -26,7 +26,23 @@ data class ResolvedDepartureInfo(
 object DepartureStatusResolver {
 
     /** Окно после прогнозного времени (7 минут), в течение которого GPS-позиция до остановки блокирует статус «Отъехал». */
-    const val SPATIAL_LOCK_GRACE_SEC = 7 * 60
+    /** Жёсткий верхний предел удержания статуса `Approaching` через Spatial Lock (6 мин после эффективного отправления). */
+    const val MAX_SPATIAL_LOCK_HOLD_SEC = 6 * 60
+    const val SPATIAL_LOCK_GRACE_SEC = MAX_SPATIAL_LOCK_HOLD_SEC
+
+    /**
+     * Допустимый возраст серверного `LiveVehicle.timestampEpochSec` для Spatial Lock в онлайне (3 мин):
+     * у ZTM Poznań бортовые метки времени на светофорах/конечных часто отстают на 30–120 с,
+     * а свежесть самого фида уже гарантируется локальным `isRealtimeActive` (<= 90 с с момента HTTP-ответа).
+     */
+    const val MAX_VEHICLE_TELEMETRY_AGE_MS: Long = 3 * 60_000L
+
+    /**
+     * Мёртвая зона (deadband) для мелкого GPS-шума задержки (`-59..+59` с):
+     * предотвращает перескакивание `formatClock` (`10:08 ↔ 10:07`) при колебании `-2 с`,
+     * когда транспорт фактически идёт по расписанию (`isDelayed == false`).
+     */
+    const val DELAY_NOISE_DEADBAND_SEC: Int = 60
 
     /** Порог статичного расписания (59 с): в течение всей первой минуты отправления транспорт считается ещё на посадке (< 1 мин). */
     const val STATIC_DEPARTURE_GRACE_SEC = 59
@@ -120,6 +136,28 @@ object DepartureStatusResolver {
         roundMinutesFromMillis(deltaSec * 1_000L, 0L)
 
     /**
+     * Вычисляет отображаемые минуты до отправления согласованно с часами устройства (`HH:MM`):
+     * `floorDiv(departureSec, 60) - floorDiv(nowSec, 60)`, чтобы в `07:01` рейс на `07:07`
+     * всегда показывал `6 min`, а при `< 30` сек до отправления — `0` (`< 1 min`).
+     */
+    fun clockAlignedMinutesUntil(departureSec: Int, nowSec: Int): Int {
+        val deltaSec = departureSec - nowSec
+        if (deltaSec < 30) return 0
+        return (Math.floorDiv(departureSec, 60) - Math.floorDiv(nowSec, 60)).coerceAtLeast(1)
+    }
+
+    /**
+     * Аналог [clockAlignedMinutesUntil] для epoch-миллисекунд.
+     */
+    fun clockAlignedMinutesUntilMillis(departureEpochMs: Long, nowEpochMs: Long): Int {
+        val deltaMs = departureEpochMs - nowEpochMs
+        if (deltaMs < 30_000L) return 0
+        return (Math.floorDiv(departureEpochMs, 60_000L) - Math.floorDiv(nowEpochMs, 60_000L))
+            .toInt()
+            .coerceAtLeast(1)
+    }
+
+    /**
      * Стабилизированный расчёт оставшихся минут до отправления с защитой от отката назад
      * («2 мин → 1 мин → 2 мин») при незначительном дрейфе задержки.
      */
@@ -132,6 +170,26 @@ object DepartureStatusResolver {
         val computedMinutes = roundMinutesFromDeltaSec(rawRemainingSec)
         if (previousShownMinutes == null) return computedMinutes
         // Разрешаем рост счётчика минут только при реальном существенном росте задержки (>= 45 сек)
+        val delayDelta = if (previousDelaySec != null) currentDelaySec - previousDelaySec else 0
+        return if (computedMinutes > previousShownMinutes && delayDelta < 45) {
+            previousShownMinutes
+        } else {
+            computedMinutes
+        }
+    }
+
+    /**
+     * Стабилизированный расчёт оставшихся минут, согласованный с часами устройства ([clockAlignedMinutesUntil]).
+     */
+    fun stabilizeCountdownMinutesForClock(
+        previousShownMinutes: Int?,
+        departureSec: Int,
+        nowSec: Int,
+        previousDelaySec: Int?,
+        currentDelaySec: Int
+    ): Int {
+        val computedMinutes = clockAlignedMinutesUntil(departureSec, nowSec)
+        if (previousShownMinutes == null) return computedMinutes
         val delayDelta = if (previousDelaySec != null) currentDelaySec - previousDelaySec else 0
         return if (computedMinutes > previousShownMinutes && delayDelta < 45) {
             previousShownMinutes
@@ -226,18 +284,51 @@ object DepartureStatusResolver {
         referenceNowSec: Int,
         liveDelaySec: Int?,
         matchedVehicle: LiveVehicle?,
-        isFutureDay: Boolean = false
+        isFutureDay: Boolean = false,
+        isRealtimeActive: Boolean = true,
+        nowEpochMs: Long? = null
     ): ResolvedDepartureInfo {
-        val inferredFromVehicle = if (!isFutureDay && liveDelaySec == null && matchedVehicle != null) {
-            estimateVehicleDelaySec(firstLeg, matchedVehicle)
+        val scheduledDep = firstLeg.boardingStop.scheduledTimeSec
+        // Жёсткий fallback в офлайне или при устаревшем GTFS-RT (> 90 с):
+        // принудительно сбрасываем delay = 0, отключаем live-сигнал и считаем строго по статическому расписанию.
+        if (!isFutureDay && !isRealtimeActive) {
+            val staticDelta = scheduledDep - referenceNowSec
+            val status = if (staticDelta > 0) {
+                DepartureStatus.Upcoming(
+                    minutesUntilDeparture = clockAlignedMinutesUntil(scheduledDep, referenceNowSec)
+                )
+            } else {
+                resolveStaticStatus(staticDelta)
+            }
+            return ResolvedDepartureInfo(
+                scheduledDepartureSec = scheduledDep,
+                liveDelaySec = 0,
+                predictedDepartureSec = scheduledDep,
+                status = status,
+                hasRealtimeSignal = false,
+                isDelayed = false
+            )
+        }
+
+        val freshVehicle = matchedVehicle?.takeIf { vehicle ->
+            val vTsSec = vehicle.timestampEpochSec
+            if (nowEpochMs == null || vTsSec == null || vTsSec <= 0L) {
+                true
+            } else {
+                (nowEpochMs - vTsSec * 1_000L) <= MAX_VEHICLE_TELEMETRY_AGE_MS
+            }
+        }
+        val inferredFromVehicle = if (!isFutureDay && liveDelaySec == null && freshVehicle != null) {
+            estimateVehicleDelaySec(firstLeg, freshVehicle)
         } else {
             null
         }
-        val effectiveDelay = if (isFutureDay) 0 else (liveDelaySec ?: inferredFromVehicle ?: firstLeg.delaySeconds)
-        val scheduledDep = firstLeg.boardingStop.scheduledTimeSec
+        val rawDelay = if (isFutureDay) 0 else (liveDelaySec ?: inferredFromVehicle ?: firstLeg.delaySeconds)
+        // Мёртвая зона для мелкого GPS-шума (-59..+59 с): исключает дребезг `10:08 ↔ 10:07` при `-2 с`
+        val effectiveDelay = if (kotlin.math.abs(rawDelay) < DELAY_NOISE_DEADBAND_SEC) 0 else rawDelay
         val predictedDep = scheduledDep + effectiveDelay
-        val hasRealtime = !isFutureDay && (liveDelaySec != null || matchedVehicle != null || firstLeg.delaySeconds != 0)
-        val isDelayed = !isFutureDay && kotlin.math.abs(effectiveDelay) >= 60
+        val hasRealtime = !isFutureDay && (liveDelaySec != null || freshVehicle != null || firstLeg.delaySeconds != 0)
+        val isDelayed = !isFutureDay && kotlin.math.abs(effectiveDelay) >= DELAY_NOISE_DEADBAND_SEC
 
         val deltaSec = predictedDep - referenceNowSec
         if (deltaSec > 0) {
@@ -245,16 +336,18 @@ object DepartureStatusResolver {
                 scheduledDepartureSec = scheduledDep,
                 liveDelaySec = effectiveDelay,
                 predictedDepartureSec = predictedDep,
-                status = DepartureStatus.Upcoming(minutesUntilDeparture = roundMinutesFromDeltaSec(deltaSec)),
+                status = DepartureStatus.Upcoming(
+                    minutesUntilDeparture = clockAlignedMinutesUntil(predictedDep, referenceNowSec)
+                ),
                 hasRealtimeSignal = hasRealtime,
                 isDelayed = isDelayed
             )
         }
 
         val overdueSec = -deltaSec
-        if (!isFutureDay && matchedVehicle != null) {
-            val status = if (overdueSec <= SPATIAL_LOCK_GRACE_SEC &&
-                !hasVehiclePassedBoardingStop(firstLeg, matchedVehicle)
+        if (!isFutureDay && freshVehicle != null) {
+            val status = if (overdueSec <= MAX_SPATIAL_LOCK_HOLD_SEC &&
+                !hasVehiclePassedBoardingStop(firstLeg, freshVehicle)
             ) {
                 DepartureStatus.Approaching
             } else {

@@ -62,7 +62,9 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SwapVert
@@ -74,6 +76,8 @@ import androidx.compose.material.icons.rounded.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -168,7 +172,6 @@ import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
 import pl.poznan.pyrtransit.ui.components.AnimatedLiveSignal
-import pl.poznan.pyrtransit.ui.components.EarlyDepartureBadge
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
@@ -178,6 +181,8 @@ import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.devModeCopiedToClipboard
 import pl.poznan.pyrtransit.ui.localization.devModeCopyLogButton
+import pl.poznan.pyrtransit.ui.localization.reportRouteProblemMenuItem
+import pl.poznan.pyrtransit.ui.localization.reportRouteProblemMoreOptions
 import pl.poznan.pyrtransit.ui.localization.resultsHeaderLiveBadge
 import pl.poznan.pyrtransit.ui.localization.resultsHeaderOfflineBadge
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
@@ -211,6 +216,7 @@ fun RouteResultsScreen(
     val isDeveloperModeEnabled by viewModel.isDeveloperModeEnabled.collectAsStateWithLifecycle()
     var offlineBannerDismissed by rememberSaveable { mutableStateOf(false) }
     var devCardExpanded by rememberSaveable { mutableStateOf(true) }
+    var overflowMenuExpanded by remember { mutableStateOf(false) }
     var toastMessage by remember { mutableStateOf<PyrToastMessage?>(null) }
     val clipboardManager = LocalClipboardManager.current
     val s = LocalStrings.current
@@ -238,6 +244,7 @@ fun RouteResultsScreen(
     var liveNowSec by remember {
         mutableIntStateOf(LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay())
     }
+    var liveNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         viewModel.searchActiveRequest()
     }
@@ -255,10 +262,22 @@ fun RouteResultsScreen(
             while (true) {
                 liveNowSec = LocalTime.now(warsaw).toSecondOfDay()
                 val nowMs = System.currentTimeMillis()
+                liveNowMs = nowMs
                 val msToNextBoundary = 5_000L - (nowMs % 5_000L)
                 delay(msToNextBoundary.coerceAtLeast(250L))
             }
         }
+    }
+    val isRealtimeFresh = pl.poznan.pyrtransit.data.realtime.RealtimeRepository.isRealtimeFresh(
+        status = realtimeStatus,
+        lastUpdatedEpochMs = lastUpdatedTimestamp,
+        nowEpochMs = liveNowMs
+    )
+    val activeLiveTripDelays = remember(isRealtimeFresh, liveTripDelays) {
+        if (isRealtimeFresh) liveTripDelays else emptyMap()
+    }
+    val activeLiveVehicles = remember(isRealtimeFresh, liveVehicles) {
+        if (isRealtimeFresh) liveVehicles else emptyList()
     }
 
     val isGlass = isLiquidGlassTheme
@@ -392,6 +411,48 @@ fun RouteResultsScreen(
                                             .background(MaterialTheme.colorScheme.error)
                                     )
                                 }
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = { overflowMenuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = s.reportRouteProblemMoreOptions()
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = overflowMenuExpanded,
+                                onDismissRequest = { overflowMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(s.reportRouteProblemMenuItem()) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.BugReport,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        val reportText = state.timelineSnapshot?.fullReport
+                                            ?: "PyrTransit Route Report\nQuery: ${state.fromStopName ?: "GPS"} -> ${state.targetStopName}\nRoutes: ${state.journeys.size}"
+                                        clipboardManager.setText(AnnotatedString(reportText))
+                                        toastMessage = PyrToastMessage(
+                                            text = s.devModeCopiedToClipboard(),
+                                            tone = PyrToastTone.Success
+                                        )
+                                        runCatching {
+                                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_SUBJECT, "PyrTransit — ${s.reportRouteProblemMenuItem()}")
+                                                putExtra(Intent.EXTRA_TEXT, reportText)
+                                            }
+                                            context.startActivity(
+                                                Intent.createChooser(sendIntent, s.reportRouteProblemMenuItem())
+                                            )
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
@@ -887,25 +948,66 @@ fun RouteResultsScreen(
                         }
                         val todayDate = LocalDate.now(ZoneId.of("Europe/Warsaw"))
                         // Финальная строгая хронологическая сортировка карточек в UI (по возрастанию Za X min
-                        // с учётом GTFS-RT задержки; при совпадении до минуты — по GeneralizedCost).
+                        // с учётом GTFS-RT задержки; при офлайне/устаревании RT — строго по расписанию GTFS)
+                        // и автоматический перенос ушедших рейсов (> 59 с назад) в «Pokaż wcześniejsze».
                         val displayedJourneys = remember(
                             state.journeys,
+                            state.isNowMode,
+                            state.hasLoadedEarlier,
                             tripSettings,
-                            liveTripDelays,
-                            liveVehicles,
+                            activeLiveTripDelays,
+                            activeLiveVehicles,
+                            isRealtimeFresh,
                             lastUpdatedTimestamp,
+                            liveNowSec,
                             todayDate
                         ) {
-                            GeneralizedCostRanker.sortChronologically(
+                            val evalNowMs = System.currentTimeMillis()
+                            val sorted = GeneralizedCostRanker.sortChronologically(
                                 journeys = state.journeys,
                                 settings = tripSettings,
                                 todayDate = todayDate,
-                                delayLookup = { tripId, stopId ->
-                                    viewModel.getDelayForStop(tripId, stopId)
-                                        ?: liveTripDelays[tripId]
-                                        ?: tripId.substringAfter('_', "").takeIf { it.isNotEmpty() }?.let { liveTripDelays[it] }
+                                delayLookup = if (isRealtimeFresh) {
+                                    { tripId, stopId ->
+                                        viewModel.getDelayForStop(tripId, stopId)
+                                            ?: activeLiveTripDelays[tripId]
+                                            ?: tripId.substringAfter('_', "").takeIf { it.isNotEmpty() }?.let { activeLiveTripDelays[it] }
+                                    }
+                                } else {
+                                    null
                                 }
                             )
+                            if (state.isNowMode && !state.hasLoadedEarlier) {
+                                sorted.filter { j ->
+                                    if (j.isFutureDay) return@filter true
+                                    val firstLeg = j.transitLegs.firstOrNull()
+                                        ?: return@filter (j.transitDepartureTimeSec - liveNowSec) >= -DepartureStatusResolver.STATIC_DEPARTURE_GRACE_SEC
+                                    val stopDelay = if (isRealtimeFresh) {
+                                        viewModel.getDelayForStop(firstLeg.tripId, firstLeg.boardingStop.stopId)
+                                            ?: activeLiveTripDelays[firstLeg.tripId]
+                                            ?: firstLeg.tripId.substringAfter('_', "").takeIf { it.isNotEmpty() }?.let { activeLiveTripDelays[it] }
+                                    } else {
+                                        null
+                                    }
+                                    val matchedVehicle = if (isRealtimeFresh) {
+                                        DepartureStatusResolver.findVehicleForLeg(firstLeg, activeLiveVehicles)
+                                    } else {
+                                        null
+                                    }
+                                    val resolved = DepartureStatusResolver.resolve(
+                                        firstLeg = firstLeg,
+                                        referenceNowSec = liveNowSec,
+                                        liveDelaySec = stopDelay,
+                                        matchedVehicle = matchedVehicle,
+                                        isFutureDay = false,
+                                        isRealtimeActive = isRealtimeFresh,
+                                        nowEpochMs = evalNowMs
+                                    )
+                                    resolved.status !is DepartureStatus.Departed
+                                }.ifEmpty { sorted }
+                            } else {
+                                sorted
+                            }
                         }
                         LazyColumn(
                             state = listState,
@@ -1030,10 +1132,13 @@ fun RouteResultsScreen(
                                     MinimalJourneyCard(
                                         journey = journey,
                                         referenceNowSec = liveNowSec,
-                                        liveTripDelays = liveTripDelays,
-                                        liveVehicles = liveVehicles,
+                                        referenceNowMs = liveNowMs,
+                                        isRealtimeFresh = isRealtimeFresh,
+                                        liveTripDelays = activeLiveTripDelays,
+                                        liveVehicles = activeLiveVehicles,
                                         trafficWarning = trafficWarning,
                                         getStopDelaySec = { tripId, stopId ->
+                                            if (!isRealtimeFresh) return@MinimalJourneyCard null
                                             // Зависимость от lastUpdatedTimestamp гарантирует перерасчёт при каждом пакете GTFS-RT
                                             @Suppress("UNUSED_EXPRESSION")
                                             lastUpdatedTimestamp
@@ -1264,6 +1369,16 @@ private fun DeveloperRouteTimelineCard(
                         ),
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    snapshot.diagnostics?.let { diag ->
+                        Text(
+                            text = diag.formatCompactDevSummary(),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp
+                            ),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -1298,6 +1413,8 @@ private fun DeveloperRouteTimelineCard(
 private fun MinimalJourneyCard(
     journey: TransitJourney,
     referenceNowSec: Int,
+    referenceNowMs: Long = System.currentTimeMillis(),
+    isRealtimeFresh: Boolean = true,
     liveTripDelays: Map<String, Int> = emptyMap(),
     liveVehicles: List<LiveVehicle> = emptyList(),
     trafficWarning: TrafficDelayWarning? = null,
@@ -1307,23 +1424,30 @@ private fun MinimalJourneyCard(
 ) {
     val s = LocalStrings.current
     val firstTransit = journey.transitLegs.firstOrNull()
-    val matchedVehicle = remember(firstTransit?.tripId, liveVehicles) {
-        firstTransit?.let { DepartureStatusResolver.findVehicleForLeg(it, liveVehicles) }
-    }
-    val liveStopDelay = if (firstTransit != null && !journey.isFutureDay) {
+    val liveStopDelay = if (firstTransit != null && !journey.isFutureDay && isRealtimeFresh) {
         getStopDelaySec(firstTransit.tripId, firstTransit.boardingStop.stopId)
             ?: liveTripDelays[firstTransit.tripId]
             ?: firstTransit.tripId.substringAfter('_', "").takeIf { it.isNotEmpty() }?.let { liveTripDelays[it] }
     } else {
         null
     }
+    val matchedVehicle = remember(firstTransit?.tripId, liveVehicles, isRealtimeFresh) {
+        if (isRealtimeFresh) {
+            firstTransit?.let { DepartureStatusResolver.findVehicleForLeg(it, liveVehicles) }
+        } else {
+            null
+        }
+    }
+    // Spatial Lock работает исключительно в онлайне со свежим маркером; в офлайне matchedVehicle == null.
     val resolvedDep = if (firstTransit != null) {
         DepartureStatusResolver.resolve(
             firstLeg = firstTransit,
             referenceNowSec = referenceNowSec,
             liveDelaySec = liveStopDelay,
             matchedVehicle = matchedVehicle,
-            isFutureDay = journey.isFutureDay
+            isFutureDay = journey.isFutureDay,
+            isRealtimeActive = isRealtimeFresh,
+            nowEpochMs = referenceNowMs
         )
     } else {
         null
@@ -1337,7 +1461,9 @@ private fun MinimalJourneyCard(
     }
     val predictedArrSec = journey.doorArrivalTimeSec + delayDeltaFromSnapshot
     val liveDelaySec = resolvedDep?.liveDelaySec ?: 0
-    val liveDelayMins = liveDelaySec / 60
+    val displayedDelayMins = TimeFormatUtils.displayedDelayMinutes(scheduledDepSec, predictedDepSec)
+    val earlyDisplayMins = (-displayedDelayMins).coerceAtLeast(1)
+    val lateDisplayMins = displayedDelayMins.coerceAtLeast(1)
     val isEarlyDep = !journey.isFutureDay && liveDelaySec <= -60
     val isLateDep = !journey.isFutureDay && liveDelaySec >= 60
 
@@ -1354,9 +1480,10 @@ private fun MinimalJourneyCard(
     val stableState = remember(journey.id) { arrayOfNulls<Pair<Int, Int>>(1) }
     val deltaMins = if (depStatus is DepartureStatus.Upcoming) {
         val prev = stableState[0]
-        val stabilized = DepartureStatusResolver.stabilizeCountdownMinutes(
+        val stabilized = DepartureStatusResolver.stabilizeCountdownMinutesForClock(
             previousShownMinutes = prev?.first,
-            rawRemainingSec = (predictedDepSec - referenceNowSec).coerceAtLeast(0),
+            departureSec = predictedDepSec,
+            nowSec = referenceNowSec,
             previousDelaySec = prev?.second,
             currentDelaySec = currentLiveDelay
         )
@@ -1368,18 +1495,18 @@ private fun MinimalJourneyCard(
         rawDeltaMins
     }
     val isOverHour = !isApproaching && deltaMins > 60
-    val hasRealtime = resolvedDep?.hasRealtimeSignal ?: (!journey.isFutureDay && journey.transitLegs.any { leg ->
+    val hasRealtime = isRealtimeFresh && (resolvedDep?.hasRealtimeSignal ?: (!journey.isFutureDay && journey.transitLegs.any { leg ->
         val core = leg.tripId.substringAfter('_', "")
         leg.tripId in liveTripDelays || (core.isNotEmpty() && core in liveTripDelays) || leg.delaySeconds != 0
-    })
-    val isDelayed = (resolvedDep?.isDelayed == true) || (!journey.isFutureDay && journey.transitLegs.any { leg ->
+    }))
+    val isDelayed = isRealtimeFresh && ((resolvedDep?.isDelayed == true) || (!journey.isFutureDay && journey.transitLegs.any { leg ->
         val core = leg.tripId.substringAfter('_', "")
         val d = getStopDelaySec(leg.tripId, leg.boardingStop.stopId)
             ?: liveTripDelays[leg.tripId]
             ?: (if (core.isNotEmpty()) liveTripDelays[core] else null)
             ?: leg.delaySeconds
         kotlin.math.abs(d) >= 60
-    })
+    }))
     val isDepartingNow = isApproaching || (!isDeparted && !isOverHour && deltaMins == 0)
     val departingNowColor = if (isDepartingNow) {
         val pulse = rememberInfiniteTransition(label = "cardDepartPulse")
@@ -1510,13 +1637,8 @@ private fun MinimalJourneyCard(
             // 1-я строка: крупные бейджи линий (FlowRow — не обрезаются при 3+ пересадках)
             // 2-я строка: 🚶 X мин (отпр + сдвиг) · длит · (приб)
             val isCompactLegs = journey.transitLegs.size >= 3
-            val firstWalkLeg = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg
-            val initialWalkMins = if (firstWalkLeg != null && firstWalkLeg.distanceMeters > 15) {
-                ((firstWalkLeg.durationSec + 30) / 60).coerceAtLeast(1)
-            } else {
-                0
-            }
-            val transitDurationMins = ((predictedArrSec - predictedDepSec + 30) / 60).coerceAtLeast(1)
+            val initialWalkMins = journey.displayedInitialWalkMinutes
+            val transitDurationMins = journey.displayedTransitSpanMinutes
             val compactTransitDur = if (transitDurationMins >= 60) {
                 val h = transitDurationMins / 60
                 val m = transitDurationMins % 60
@@ -1589,9 +1711,14 @@ private fun MinimalJourneyCard(
                             earlyAccent = earlyAccent,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
-                        EarlyDepartureBadge(
-                            earlyMinutes = -liveDelayMins,
-                            compact = true,
+                        Text(
+                            text = "-$earlyDisplayMins",
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = earlyAccent,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     } else {
@@ -1602,7 +1729,7 @@ private fun MinimalJourneyCard(
                         )
                         if (isLateDep) {
                             Text(
-                                text = "+$liveDelayMins",
+                                text = "+$lateDisplayMins",
                                 fontSize = 10.sp,
                                 lineHeight = 12.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1636,7 +1763,7 @@ private fun MinimalJourneyCard(
                 verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Text(
-                    text = TimeFormatUtils.formatDuration(journey.totalDurationMinutes, s),
+                    text = TimeFormatUtils.formatDuration(journey.displayedTotalDurationMinutes, s),
                     fontSize = 12.sp,
                     lineHeight = 15.sp,
                     fontWeight = FontWeight.Medium,

@@ -127,11 +127,10 @@ class LiveMapViewModel(
     )
     val uiState: StateFlow<LiveMapUiState> = _uiState.asStateFlow()
 
+    // Пробрасываем горячие StateFlow напрямую, чтобы при открытии карты маркеры не мигали через Offline/0L.
     val realtimeStatus: StateFlow<RealtimeStatus> = realtimeRepository.status
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RealtimeStatus.Offline())
 
     val lastUpdatedTimestamp: StateFlow<Long> = realtimeRepository.lastUpdatedTimestamp
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
 
     /** Признак видимости экрана карты (ON_START..ON_STOP). При уходе с экрана все тикеры и пересчёты останавливаются. */
     private val _isScreenActive = MutableStateFlow(false)

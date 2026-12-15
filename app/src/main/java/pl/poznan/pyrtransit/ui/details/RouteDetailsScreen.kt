@@ -444,16 +444,34 @@ fun RouteDetailsScreen(
     var nowSec by remember {
         mutableIntStateOf(LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay())
     }
+    var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             val warsaw = ZoneId.of("Europe/Warsaw")
             while (true) {
                 nowSec = LocalTime.now(warsaw).toSecondOfDay()
                 val nowMs = System.currentTimeMillis()
+                nowEpochMs = nowMs
                 val msToNextBoundary = 5_000L - (nowMs % 5_000L)
                 delay(msToNextBoundary.coerceAtLeast(250L))
             }
         }
+    }
+    val isRealtimeFresh = pl.poznan.pyrtransit.data.realtime.RealtimeRepository.isRealtimeFresh(
+        status = realtimeStatus,
+        lastUpdatedEpochMs = lastUpdatedTimestamp,
+        nowEpochMs = nowEpochMs
+    )
+    val shouldShowMapVehicles = pl.poznan.pyrtransit.data.realtime.RealtimeRepository.shouldShowMapVehicles(
+        status = realtimeStatus,
+        lastUpdatedEpochMs = lastUpdatedTimestamp,
+        nowEpochMs = nowEpochMs
+    )
+    val mapVehicles = remember(shouldShowMapVehicles, liveVehicles) {
+        if (shouldShowMapVehicles) liveVehicles else emptyList()
+    }
+    val headerLiveVehicles = remember(isRealtimeFresh, liveVehicles) {
+        if (isRealtimeFresh) liveVehicles else emptyList()
     }
 
     // Автообновление позиций транспорта и задержек GTFS-RT каждые 15 с во время просмотра маршрута
@@ -581,9 +599,12 @@ fun RouteDetailsScreen(
                     JourneyHeaderSummary(
                         journey = journey,
                         referenceNowSec = nowSec,
-                        liveVehicles = liveVehicles,
+                        referenceNowMs = nowEpochMs,
+                        isRealtimeFresh = isRealtimeFresh,
+                        liveVehicles = headerLiveVehicles,
                         trafficWarning = headerTrafficWarning,
                         getTripDelaySec = { tripId, stopId ->
+                            if (!isRealtimeFresh) return@JourneyHeaderSummary null
                             @Suppress("UNUSED_EXPRESSION")
                             lastUpdatedTimestamp
                             viewModel.getTripDelaySeconds(tripId, stopId)
@@ -725,7 +746,7 @@ fun RouteDetailsScreen(
                 salesPoints = state.salesPoints,
                 selectedSalesPointId = state.selectedSalesPoint?.id,
                 salesPointWalkPolyline = state.salesPointWalkPolyline,
-                liveVehicles = liveVehicles,
+                liveVehicles = mapVehicles,
                 fallbackFeedUpdatedMs = fallbackFeedUpdatedMs,
                 getTripDelaySec = { tripId, stopId -> viewModel.getTripDelaySeconds(tripId, stopId) },
                 resolveVehicleTelemetry = { v, isTram ->
@@ -1064,11 +1085,11 @@ private fun VehicleInfoPopupCard(
         s.updatedSecAgo(remSec)
     }
 
-    val delayMin = popup.delaySeconds / 60
+    val delayMin = TimeFormatUtils.roundDelayMinutes(popup.delaySeconds)
     val earlyAccent = earlyWarningAccentColor()
     val (scheduleStatusText, statusColor) = when {
-        popup.delaySeconds >= 60 -> s.vehicleLateBy(delayMin) to DelayRed
-        popup.delaySeconds <= -60 -> s.earlyDepartureBadge(-delayMin) to earlyAccent
+        popup.delaySeconds >= 60 -> s.vehicleLateBy(delayMin.coerceAtLeast(1)) to DelayRed
+        popup.delaySeconds <= -60 -> s.earlyDepartureBadge((-delayMin).coerceAtLeast(1)) to earlyAccent
         else -> s.vehicleOnSchedule to LiveGreen
     }
 
@@ -1157,23 +1178,35 @@ private fun VehicleInfoPopupCard(
 private fun JourneyHeaderSummary(
     journey: TransitJourney,
     referenceNowSec: Int,
+    referenceNowMs: Long = System.currentTimeMillis(),
+    isRealtimeFresh: Boolean = true,
     liveVehicles: List<LiveVehicle> = emptyList(),
     trafficWarning: TrafficDelayWarning? = null,
     getTripDelaySec: (String?, String?) -> Int? = { _, _ -> null }
 ) {
     val s = LocalStrings.current
     val firstTransit = journey.transitLegs.firstOrNull()
-    val matchedVehicle = remember(firstTransit?.tripId, liveVehicles) {
-        firstTransit?.let { DepartureStatusResolver.findVehicleForLeg(it, liveVehicles) }
+    val matchedVehicle = remember(firstTransit?.tripId, liveVehicles, isRealtimeFresh) {
+        if (isRealtimeFresh) {
+            firstTransit?.let { DepartureStatusResolver.findVehicleForLeg(it, liveVehicles) }
+        } else {
+            null
+        }
     }
-    val liveBoardDelay = firstTransit?.let { getTripDelaySec(it.tripId, it.boardingStop.stopId) }
+    val liveBoardDelay = if (isRealtimeFresh) {
+        firstTransit?.let { getTripDelaySec(it.tripId, it.boardingStop.stopId) }
+    } else {
+        null
+    }
     val resolvedDep = firstTransit?.let {
         DepartureStatusResolver.resolve(
             firstLeg = it,
             referenceNowSec = referenceNowSec,
             liveDelaySec = liveBoardDelay,
             matchedVehicle = matchedVehicle,
-            isFutureDay = journey.isFutureDay
+            isFutureDay = journey.isFutureDay,
+            isRealtimeActive = isRealtimeFresh,
+            nowEpochMs = referenceNowMs
         )
     }
     val scheduledDepSec = resolvedDep?.scheduledDepartureSec ?: journey.transitDepartureTimeSec
@@ -1185,7 +1218,7 @@ private fun JourneyHeaderSummary(
     }
     val predictedArrSec = journey.doorArrivalTimeSec + delayDeltaFromSnapshot
     val liveDelaySec = resolvedDep?.liveDelaySec ?: 0
-    val liveDelayMins = liveDelaySec / 60
+    val liveDelayMins = TimeFormatUtils.displayedDelayMinutes(scheduledDepSec, busDepSec)
     val isEarlyDep = !journey.isFutureDay && liveDelaySec <= -60
     val isLateDep = !journey.isFutureDay && liveDelaySec >= 60
 
@@ -1202,9 +1235,10 @@ private fun JourneyHeaderSummary(
     val stableState = remember(journey.id) { arrayOfNulls<Pair<Int, Int>>(1) }
     val deltaMins = if (depStatus is DepartureStatus.Upcoming) {
         val prev = stableState[0]
-        val stabilized = DepartureStatusResolver.stabilizeCountdownMinutes(
+        val stabilized = DepartureStatusResolver.stabilizeCountdownMinutesForClock(
             previousShownMinutes = prev?.first,
-            rawRemainingSec = (busDepSec - referenceNowSec).coerceAtLeast(0),
+            departureSec = busDepSec,
+            nowSec = referenceNowSec,
             previousDelaySec = prev?.second,
             currentDelaySec = currentLiveDelay
         )
@@ -1214,15 +1248,15 @@ private fun JourneyHeaderSummary(
         rawDeltaMins
     }
     val isOverHour = !isApproaching && deltaMins > 60
-    val isDelayed = (resolvedDep?.isDelayed == true) || (!journey.isFutureDay && journey.transitLegs.any { leg ->
+    val isDelayed = isRealtimeFresh && ((resolvedDep?.isDelayed == true) || (!journey.isFutureDay && journey.transitLegs.any { leg ->
         val d = getTripDelaySec(leg.tripId, leg.boardingStop.stopId) ?: leg.delaySeconds
         kotlin.math.abs(d) >= 60
-    })
-    val hasRealtime = (resolvedDep?.hasRealtimeSignal == true) || (!journey.isFutureDay && journey.transitLegs.any { leg ->
+    }))
+    val hasRealtime = isRealtimeFresh && ((resolvedDep?.hasRealtimeSignal == true) || (!journey.isFutureDay && journey.transitLegs.any { leg ->
         leg.delaySeconds != 0 ||
             DepartureStatusResolver.findVehicleForLeg(leg, liveVehicles) != null ||
             getTripDelaySec(leg.tripId, leg.boardingStop.stopId) != null
-    })
+    }))
     val isDepartingNow = isApproaching || (!isDeparted && !isOverHour && deltaMins == 0)
     val countdownColor = if (isDepartingNow) {
         val pulse = rememberInfiniteTransition(label = "headerDepartPulse")
@@ -1364,19 +1398,14 @@ private fun JourneyHeaderSummary(
                 }
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = TimeFormatUtils.formatDuration(journey.totalDurationMinutes, s),
+                    text = TimeFormatUtils.formatDuration(journey.displayedTotalDurationMinutes, s),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     softWrap = false
                 )
             }
-            val firstWalkLeg = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg
-            val initialWalkMins = if (firstWalkLeg != null && firstWalkLeg.distanceMeters > 15) {
-                ((firstWalkLeg.durationSec + 30) / 60).coerceAtLeast(1)
-            } else {
-                0
-            }
+            val initialWalkMins = journey.displayedInitialWalkMinutes
             val transitDurationMins = ((journey.arrivalTimeSec - busDepSec + 30) / 60).coerceAtLeast(1)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1446,7 +1475,7 @@ private fun JourneyHeaderSummary(
                     }
                 }
                 Text(
-                    text = "· ${TimeFormatUtils.formatDuration(((predictedArrSec - busDepSec + 30) / 60).coerceAtLeast(1), s)} ·",
+                    text = "· ${TimeFormatUtils.formatDuration(journey.displayedTransitSpanMinutes, s)} ·",
                     fontSize = 10.5.sp,
                     lineHeight = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2169,7 +2198,10 @@ private fun JakdojadeTransitLegBlock(
     isLastTransitLeg: Boolean = true
 ) {
     val s = LocalStrings.current
-    val delayMins = leg.delaySeconds / 60
+    val delayMins = TimeFormatUtils.displayedDelayMinutes(
+        leg.boardingStop.scheduledTimeSec,
+        leg.boardingStop.effectiveTimeSec
+    )
     val isLate = leg.delaySeconds >= 60
     val isEarly = leg.delaySeconds <= -60
     val hasTimeShift = isLate || isEarly
@@ -2178,8 +2210,8 @@ private fun JakdojadeTransitLegBlock(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val onTimeColor = if (isDark) LiveGreen else MaterialTheme.colorScheme.primary
     val (depStatusText, depStatusColor) = when {
-        isLate -> s.departureDelayedBy(delayMins) to DelayRed
-        isEarly -> s.earlyDepartureBadge(-delayMins) to earlyAccent
+        isLate -> s.departureDelayedBy(delayMins.coerceAtLeast(1)) to DelayRed
+        isEarly -> s.earlyDepartureBadge((-delayMins).coerceAtLeast(1)) to earlyAccent
         else -> s.departureOnSchedule to onTimeColor
     }
 

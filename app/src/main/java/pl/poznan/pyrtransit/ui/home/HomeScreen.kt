@@ -24,7 +24,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -164,6 +163,7 @@ import pl.poznan.pyrtransit.ui.components.LiquidGlassHomeBackdrop
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.components.MapLocationPickerDialog
 import pl.poznan.pyrtransit.ui.components.MapPinPickerDialog
+import pl.poznan.pyrtransit.ui.components.PlannedTimePickerBottomSheet
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
 import pl.poznan.pyrtransit.ui.components.adaptiveModalScrimColor
@@ -1625,14 +1625,13 @@ fun HomeScreen(
         )
     }
 
-    // Диалог планирования времени отправления / прибытия
+    // Шторка планирования времени отправления / прибытия
     if (showTimePickerDialog) {
-        PlanTimeDialog(
+        PlannedTimePickerBottomSheet(
             initial = state.plannedTime,
             onDismiss = { showTimePickerDialog = false },
             onResetNow = {
                 viewModel.resetPlannedTimeToNow()
-                showTimePickerDialog = false
             },
             onConfirm = { planned ->
                 viewModel.setPlannedTime(planned)
@@ -1740,278 +1739,6 @@ fun HomeScreen(
                 editingCustomPlace = null
             }
         )
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PlanTimeDialog(
-    initial: PlannedTime,
-    onDismiss: () -> Unit,
-    onResetNow: () -> Unit,
-    onConfirm: (PlannedTime) -> Unit
-) {
-    val s = LocalStrings.current
-    val warsawZone = remember { ZoneId.of("Europe/Warsaw") }
-    val today = remember { LocalDate.now(warsawZone) }
-    val now = remember { LocalTime.now(warsawZone) }
-    val initialMinutes = (initial.timeSec ?: now.toSecondOfDay()) / 60
-    val initialDate = initial.resolveDate(today)
-
-    val dateOptions = remember(today) {
-        (0..14).map { today.plusDays(it.toLong()) }
-    }
-    val locale = remember(s.localeTag) { Locale.forLanguageTag(s.localeTag) }
-    val wheelDateFmt = remember(locale) { DateTimeFormatter.ofPattern("EEE d MMM", locale) }
-    val dateLabels = remember(dateOptions, s.todayLabel, wheelDateFmt) {
-        dateOptions.mapIndexed { idx, date ->
-            if (idx == 0) {
-                s.todayLabel
-            } else {
-                date.format(wheelDateFmt).replaceFirstChar { it.titlecase(locale) }
-            }
-        }
-    }
-    val hourLabels = remember { (0..23).map { String.format(Locale.US, "%02d", it) } }
-    val minuteLabels = remember { (0..59).map { String.format(Locale.US, "%02d", it) } }
-
-    var mode by remember { mutableStateOf(initial.mode) }
-    var selectedDateIdx by remember {
-        mutableIntStateOf(dateOptions.indexOf(initialDate).coerceIn(0, dateOptions.lastIndex))
-    }
-    var selectedHour by remember { mutableIntStateOf((initialMinutes / 60) % 24) }
-    var selectedMinute by remember { mutableIntStateOf(initialMinutes % 60) }
-
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    PyrBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = adaptiveDialogContainerColor()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 18.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            // Верхняя строка: [ Отправление | Прибытие ] + Сбросить (адаптивно под узкие экраны и RU/UK/DE)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Surface(
-                    modifier = Modifier.weight(1f, fill = false),
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.surfaceVariant
-                ) {
-                    Row(modifier = Modifier.padding(3.dp)) {
-                        listOf(
-                            TimeQueryMode.DEPART_AT to s.departAtLabel,
-                            TimeQueryMode.ARRIVE_BY to s.arriveByLabel
-                        ).forEach { (tabMode, tabLabel) ->
-                            val selected = mode == tabMode
-                            Surface(
-                                onClick = { mode = tabMode },
-                                shape = RoundedCornerShape(50),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.background
-                                } else {
-                                    androidx.compose.ui.graphics.Color.Transparent
-                                }
-                            ) {
-                                Text(
-                                    text = tabLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis,
-                                    color = if (selected) {
-                                        MaterialTheme.colorScheme.onBackground
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = s.resetLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onResetNow)
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
-                )
-            }
-
-            // 3 барабана (Дата | Часы | Минуты) с общей центральной подсветкой как в Jakdojade
-            val itemHeight = 44.dp
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(itemHeight * 5),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(itemHeight),
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-                ) {}
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    WheelPickerColumn(
-                        items = dateLabels,
-                        initialIndex = selectedDateIdx,
-                        onSelectedIndexChange = { selectedDateIdx = it },
-                        itemHeight = itemHeight,
-                        modifier = Modifier.weight(1.75f)
-                    )
-                    WheelPickerColumn(
-                        items = hourLabels,
-                        initialIndex = selectedHour,
-                        onSelectedIndexChange = { selectedHour = it },
-                        itemHeight = itemHeight,
-                        modifier = Modifier.weight(0.75f)
-                    )
-                    WheelPickerColumn(
-                        items = minuteLabels,
-                        initialIndex = selectedMinute,
-                        onSelectedIndexChange = { selectedMinute = it },
-                        itemHeight = itemHeight,
-                        modifier = Modifier.weight(0.75f)
-                    )
-                }
-            }
-
-            // Кнопки Сохранить + Отменить
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = {
-                        val pickedDate = dateOptions.getOrElse(selectedDateIdx) { today }
-                        val epochDay = if (pickedDate == today) null else pickedDate.toEpochDay()
-                        onConfirm(
-                            PlannedTime(
-                                mode = mode,
-                                timeSec = selectedHour * 3600 + selectedMinute * 60,
-                                dateEpochDay = epochDay
-                            )
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Text(
-                        text = s.saveLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = s.cancelLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun WheelPickerColumn(
-    items: List<String>,
-    initialIndex: Int,
-    onSelectedIndexChange: (Int) -> Unit,
-    itemHeight: androidx.compose.ui.unit.Dp,
-    modifier: Modifier = Modifier
-) {
-    val safeInitial = initialIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = safeInitial)
-    val flingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
-    val scope = rememberCoroutineScope()
-
-    val centerIndex by remember {
-        derivedStateOf {
-            val layoutInfo = listState.layoutInfo
-            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
-            layoutInfo.visibleItemsInfo
-                .minByOrNull { kotlin.math.abs((it.offset + it.size / 2) - viewportCenter) }
-                ?.index
-                ?.coerceIn(0, (items.size - 1).coerceAtLeast(0))
-                ?: safeInitial
-        }
-    }
-
-    LaunchedEffect(listState) {
-        snapshotFlow { centerIndex }.collect { idx ->
-            onSelectedIndexChange(idx)
-        }
-    }
-
-    LazyColumn(
-        state = listState,
-        flingBehavior = flingBehavior,
-        contentPadding = PaddingValues(vertical = itemHeight * 2),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.height(itemHeight * 5)
-    ) {
-        itemsIndexed(items) { index, label ->
-            val distance = kotlin.math.abs(index - centerIndex)
-            val alpha = when (distance) {
-                0 -> 1f
-                1 -> 0.52f
-                else -> 0.24f
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(itemHeight)
-                    .clickable {
-                        scope.launch { listState.animateScrollToItem(index) }
-                    },
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = if (distance == 0) FontWeight.SemiBold else FontWeight.Normal,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
     }
 }
 
