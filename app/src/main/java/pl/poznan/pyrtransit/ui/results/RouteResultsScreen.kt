@@ -92,6 +92,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -247,6 +248,20 @@ fun RouteResultsScreen(
     var liveNowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
         viewModel.searchActiveRequest()
+    }
+    DisposableEffect(lifecycleOwner, state.error) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val err = state.error
+                val needsRetry = err == RouteSearchError.GPS_DISABLED ||
+                    err == RouteSearchError.GPS_PERMISSION_REQUIRED
+                if (needsRetry && viewModel.hasLocationPermission() && viewModel.isLocationEnabled()) {
+                    viewModel.searchActiveRequest(forceRefresh = true)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     // Метрика Time to First Render: ждём реальный кадр Compose после появления карточек
     val firstCardId = state.journeys.firstOrNull()?.id
@@ -752,7 +767,13 @@ fun RouteResultsScreen(
                                     },
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
-                                    Text(s.enableGpsAction)
+                                    Text(
+                                        if (state.error == RouteSearchError.GPS_UNAVAILABLE) {
+                                            s.retry
+                                        } else {
+                                            s.enableGpsAction
+                                        }
+                                    )
                                 }
                                 OutlinedButton(
                                     onClick = onBack,

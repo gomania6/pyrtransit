@@ -282,9 +282,9 @@ fun HomeScreen(
                     if (ok) {
                         onOpenRouteResults()
                     } else {
-                        gpsDialogReadiness = viewModel.checkGpsReadiness().let {
-                            if (it == GpsReadiness.Ready) GpsReadiness.Disabled else it
-                        }
+                        val readiness = viewModel.checkGpsReadiness()
+                        pendingGpsAction = { launchQuickRouteWithGps(dest) }
+                        gpsDialogReadiness = readiness
                     }
                 } else {
                     viewModel.openQuickDestinationEditor(dest.slot)
@@ -301,7 +301,12 @@ fun HomeScreen(
             gpsDialogReadiness = null
             pendingGpsAction = null
             scope.launch {
-                if (viewModel.checkGpsReadiness() == GpsReadiness.Ready) {
+                var readiness = viewModel.checkGpsReadiness()
+                if (readiness != GpsReadiness.Ready) {
+                    kotlinx.coroutines.delay(250L)
+                    readiness = viewModel.checkGpsReadiness()
+                }
+                if (readiness == GpsReadiness.Ready) {
                     action()
                 } else {
                     gpsDialogReadiness = GpsReadiness.Disabled
@@ -1566,10 +1571,10 @@ fun HomeScreen(
             title = s.gpsRequiredTitle,
             message = bodyText,
             icon = Icons.Default.LocationOn,
-            confirmText = if (activeGpsDialog == GpsReadiness.PermissionMissing && permissionDeniedOnce) {
-                s.openAppSettingsAction
-            } else {
-                s.enableGpsAction
+            confirmText = when {
+                activeGpsDialog == GpsReadiness.PermissionMissing && permissionDeniedOnce -> s.openAppSettingsAction
+                activeGpsDialog == GpsReadiness.Ready -> s.retry
+                else -> s.enableGpsAction
             },
             dismissText = s.enterStartStopManually,
             onDismissRequest = {
@@ -1614,11 +1619,17 @@ fun HomeScreen(
                             }
                         }
                     }
-                    GpsReadiness.Disabled, GpsReadiness.Ready -> {
+                    GpsReadiness.Disabled -> {
                         runCatching {
                             context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                         }
                         gpsDialogReadiness = null
+                    }
+                    GpsReadiness.Ready -> {
+                        val action = pendingGpsAction
+                        gpsDialogReadiness = null
+                        pendingGpsAction = null
+                        action?.invoke()
                     }
                 }
             }

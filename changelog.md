@@ -9,6 +9,21 @@
 
 ---
 
+## [1.0.33.161226] (`versionCode = 34`) — 2026-12-16
+
+### Исправление проверки GPS и стабильный офлайн-захват спутников (GNSS)
+- **Устранение ложного запроса «Включить GPS» при включённой геолокации (`LocationProvider.kt`, `HomeScreen.kt`, `RouteResultsScreen.kt`):**
+  - В `LocationProvider.checkGpsReadiness()` системная проверка `isLocationEnabled()` (с резервной проверкой `GPS_PROVIDER` / `NETWORK_PROVIDER`) выполняется до `SettingsClient.checkLocationSettings(...)`: при включённом GPS больше не возникает ложный `ResolvableApiException` из-за отключённой «Точности геолокации Google» или отсутствия интернета.
+  - В `HomeScreen.launchQuickRouteWithGps` убрана подмена `GpsReadiness.Ready -> GpsReadiness.Disabled` при таймауте поиска координат; в диалоге и на `RouteResultsScreen` при `GPS_UNAVAILABLE` теперь показывается кнопка «Повторить» вместо «Включить GPS».
+- **Надёжное определение местоположения без интернета (`LocationProvider.kt`, `TripTrackingService.kt`):**
+  - В `requestFreshLocation()` добавлен параллельный опрос Google `FusedLocationProviderClient` (`CurrentLocationRequest` + активный одноразовый `requestLocationUpdates` для пробуждения GPS при холодном старте) и нативного `LocationManager` (`GPS_PROVIDER`, `FUSED_PROVIDER` на Android 12+, `NETWORK_PROVIDER`); первый валидный fix отменяет остальные запросы.
+  - На `RouteResultsScreen` добавлен автоповтор поиска по `ON_RESUME` после возврата из системных настроек геолокации.
+  - При выключенном интернете автоматически включается `PRIORITY_HIGH_ACCURACY` (вместо `BALANCED_POWER_ACCURACY`, который не запускает GPS-чип) и увеличен таймаут захвата спутников до `12 с` (`OFFLINE_GPS_TIMEOUT_MS = 12_000L`; `6 с` для холодного старта без кэша в онлайне).
+  - В `getBestLastKnownLocation()` добавлен опрос последних координат из `LocationManager` (`GPS_PROVIDER`, `FUSED_PROVIDER`, `NETWORK_PROVIDER`, `PASSIVE_PROVIDER`), а в `observeLocationUpdates()` и `TripTrackingService.syncGpsWithState()` — резервный слушатель аппаратного `GPS_PROVIDER` для офлайн-навигации.
+- **Тесты и сборка:** **268/268** unit-тестов (`:app:testDebugUnitTest`, добавлен `LocationProviderPolicyTest.kt`), подписанные `app-release.apk` (`:app:assembleRelease`) и `app-release.aab` (`:app:bundleRelease`).
+
+---
+
 ## [1.0.32.151226] (`versionCode = 33`) — 2026-12-15
 
 ### Сквозной аудит и стабилизация live-обновлений GTFS-RT в онлайне

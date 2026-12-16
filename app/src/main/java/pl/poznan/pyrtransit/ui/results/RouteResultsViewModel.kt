@@ -386,6 +386,10 @@ class RouteResultsViewModel(
         return "$date|${journey.transitDepartureTimeSec}|$chain"
     }
 
+    fun hasLocationPermission(): Boolean = locationProvider.hasLocationPermission()
+
+    fun isLocationEnabled(): Boolean = locationProvider.isLocationEnabled()
+
     suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
 
     /**

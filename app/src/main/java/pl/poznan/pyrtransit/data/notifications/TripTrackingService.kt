@@ -8,9 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationManagerCompat
@@ -97,6 +100,19 @@ class TripTrackingService : Service() {
 
     @Volatile
     private var currentGpsMode: GpsPollingMode = GpsPollingMode.OFF
+
+    @Volatile
+    private var platformGpsActive: Boolean = false
+
+    private val platformLocationListener = object : LocationListener {
+        override fun onLocationChanged(location: Location) {
+            latestDeviceLocation = location
+        }
+        @Deprecated("Deprecated in Java")
+        override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+        override fun onProviderEnabled(provider: String) = Unit
+        override fun onProviderDisabled(provider: String) = Unit
+    }
 
     @Volatile
     private var currentNotificationSettings: TripNotificationSettings = TripNotificationSettings()
@@ -439,8 +455,14 @@ class TripTrackingService : Service() {
             return
         }
 
-        val desiredMode = if (nav.gpsHighAccuracy) GpsPollingMode.HIGH_ACCURACY else GpsPollingMode.BALANCED
-        if (desiredMode == currentGpsMode) return
+        val isOnline = isNetworkConnected()
+        val desiredMode = if (nav.gpsHighAccuracy || !isOnline) {
+            GpsPollingMode.HIGH_ACCURACY
+        } else {
+            GpsPollingMode.BALANCED
+        }
+        val needPlatformGps = !isOnline
+        if (desiredMode == currentGpsMode && platformGpsActive == needPlatformGps) return
 
         stopLocationUpdates()
         val request = when (desiredMode) {
@@ -463,13 +485,39 @@ class TripTrackingService : Service() {
             GpsPollingMode.OFF -> return
         }
 
+        var fusedOk = false
         runCatching {
             fusedLocationClient.requestLocationUpdates(
                 request,
                 locationCallback,
                 Looper.getMainLooper()
             )
+            fusedOk = true
             currentGpsMode = desiredMode
+        }
+
+        if ((needPlatformGps || !fusedOk) && locationProvider.hasFineLocationPermission()) {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            if (lm != null && runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+                runCatching {
+                    val intervalMs = if (desiredMode == GpsPollingMode.HIGH_ACCURACY) {
+                        HIGH_ACCURACY_GPS_INTERVAL_MS
+                    } else {
+                        BALANCED_GPS_INTERVAL_MS
+                    }
+                    lm.requestLocationUpdates(
+                        LocationManager.GPS_PROVIDER,
+                        intervalMs,
+                        0f,
+                        platformLocationListener,
+                        Looper.getMainLooper()
+                    )
+                    platformGpsActive = true
+                    if (currentGpsMode == GpsPollingMode.OFF) {
+                        currentGpsMode = desiredMode
+                    }
+                }
+            }
         }
     }
 
@@ -477,6 +525,11 @@ class TripTrackingService : Service() {
         if (currentGpsMode != GpsPollingMode.OFF) {
             runCatching { fusedLocationClient.removeLocationUpdates(locationCallback) }
             currentGpsMode = GpsPollingMode.OFF
+        }
+        if (platformGpsActive) {
+            val lm = getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            runCatching { lm?.removeUpdates(platformLocationListener) }
+            platformGpsActive = false
         }
         latestDeviceLocation = null
     }
