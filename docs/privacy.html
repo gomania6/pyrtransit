@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0B1628">
+  <meta name="description" content="Polityka prywatności aplikacji PyrTransit (pl.poznan.pyrtransit) — offline-first nawigator komunikacji miejskiej dla Poznania. Zero reklam, zero śledzenia, bez własnego serwera.">
+  <link rel="canonical" href="https://gomania6.github.io/pyrtransit/privacy.html">
+  <meta property="og:site_name" content="PyrTransit">
+  <meta property="og:title" content="Polityka prywatności — PyrTransit">
+  <meta property="og:description" content="Polityka prywatności aplikacji PyrTransit (pl.poznan.pyrtransit). Brak własnego serwera, kont, reklam i śledzenia.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://gomania6.github.io/pyrtransit/privacy.html">
+  <meta property="og:image" content="https://gomania6.github.io/pyrtransit/assets/app-icon.png">
+  <title>Polityka prywatności — PyrTransit</title>
+  <link rel="icon" type="image/png" href="assets/app-icon.png">
+  <link rel="apple-touch-icon" href="assets/app-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content" data-i18n="a11y.skip">Przejdź do treści</a>
+
+  <!-- Sticky Navigation Header -->
+  <header class="site-header" id="top">
+    <div class="container header-inner">
+      <a href="index.html" class="brand" aria-label="PyrTransit">
+        <img src="assets/app-icon.png" alt="PyrTransit" class="brand-icon" width="34" height="34">
+        <span class="brand-text">
+          <span class="brand-name">PyrTransit</span>
+          <span class="brand-sub">Poznań Transit</span>
+        </span>
+      </a>
+
+      <nav class="main-nav" id="main-nav" aria-label="Primary navigation">
+        <a href="index.html" data-i18n="nav.home">Strona główna</a>
+        <a href="#summary" data-i18n="nav.summary">W skrócie</a>
+        <a href="#permissions" data-i18n="nav.permissions">Uprawnienia</a>
+        <a href="#network" data-i18n="nav.network">Połączenia</a>
+        <a href="#local-data" data-i18n="nav.localData">Dane lokalne</a>
+        <a href="#rights" data-i18n="nav.rights">RODO / Prawa</a>
+        <a href="#contact" data-i18n="nav.contact">Kontakt</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switcher" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn active" data-lang="pl" aria-pressed="true">PL</button>
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="false">EN</button>
+          <button type="button" class="lang-btn" data-lang="ru" aria-pressed="false">RU</button>
+          <button type="button" class="lang-btn" data-lang="uk" aria-pressed="false">UK</button>
+          <button type="button" class="lang-btn" data-lang="de" aria-pressed="false">DE</button>
+        </div>
+
+        <button
+          type="button"
+          class="nav-toggle"
+          id="nav-toggle"
+          aria-expanded="false"
+          aria-controls="mobile-nav"
+          aria-label="Menu"
+        >
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7"/>
+            <line x1="4" y1="12" x2="20" y2="12"/>
+            <line x1="4" y1="17" x2="20" y2="17"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Mobile Navigation Drawer -->
+    <nav class="mobile-nav" id="mobile-nav" aria-label="Mobile navigation" hidden>
+      <div class="container mobile-nav-inner">
+        <a href="index.html" data-i18n="nav.home">Strona główna</a>
+        <a href="#summary" data-i18n="nav.summary">W skrócie</a>
+        <a href="#controller" data-i18n="nav.controller">Administrator</a>
+        <a href="#permissions" data-i18n="nav.permissions">Uprawnienia</a>
+        <a href="#network" data-i18n="nav.network">Połączenia</a>
+        <a href="#local-data" data-i18n="nav.localData">Dane lokalne</a>
+        <a href="#children" data-i18n="nav.children">Dzieci</a>
+        <a href="#rights" data-i18n="nav.rights">RODO / Prawa</a>
+        <a href="#contact" data-i18n="nav.contact">Kontakt</a>
+      </div>
+    </nav>
+    <div class="transit-accent-bar" aria-hidden="true"></div>
+  </header>
+
+  <main id="main-content">
+    <!-- Legal Hero Banner -->
+    <section class="privacy-hero" aria-labelledby="privacy-heading">
+      <div class="hero-bg-grid" aria-hidden="true">
+        <svg class="hero-transit-lines" viewBox="0 0 1200 420" fill="none" preserveAspectRatio="xMidYMid slice">
+          <path d="M-40 340 L280 340 L360 260 L760 260 L860 160 L1240 160" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.14"/>
+          <path d="M-40 110 L220 110 L320 200 L680 200 L780 110 L1240 110" stroke="currentColor" stroke-width="1.5" stroke-opacity="0.1"/>
+          <circle cx="360" cy="260" r="5" fill="currentColor" fill-opacity="0.28"/>
+          <circle cx="760" cy="260" r="5" fill="currentColor" fill-opacity="0.28"/>
+        </svg>
+      </div>
+
+      <div class="container privacy-hero-inner">
+        <a href="index.html" class="privacy-back-link">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="19" y1="12" x2="5" y2="12"/>
+            <polyline points="12 19 5 12 12 5"/>
+          </svg>
+          <span data-i18n="hero.backHome">Powrót do strony głównej</span>
+        </a>
+
+        <div class="hero-eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          <span data-i18n="hero.eyebrow">GDPR / RODO • Google Play • Architektura Zero-Backend</span>
+        </div>
+
+        <h1 class="privacy-title" id="privacy-heading" data-i18n="hero.title">Polityka prywatności</h1>
+        <p class="privacy-lead" data-i18n="hero.lead">
+          PyrTransit to nawigator komunikacji miejskiej offline-first dla Poznania i aglomeracji. Aplikacja została zaprojektowana tak, aby wszystkie Twoje trasy, ulubione przystanki i pozycja GPS pozostawały wyłącznie na Twoim urządzeniu.
+        </p>
+
+        <div class="privacy-meta-bar">
+          <div class="privacy-meta-chip">
+            <span class="privacy-meta-label" data-i18n="meta.appLabel">Aplikacja</span>
+            <span class="privacy-meta-value">PyrTransit (<code>pl.poznan.pyrtransit</code>)</span>
+          </div>
+          <div class="privacy-meta-chip">
+            <span class="privacy-meta-label" data-i18n="meta.devLabel">Twórca / Administrator</span>
+            <span class="privacy-meta-value">Anton Kivshar (Gomania)</span>
+          </div>
+          <div class="privacy-meta-chip">
+            <span class="privacy-meta-label" data-i18n="meta.updatedLabel">Data wejścia w życie</span>
+            <span class="privacy-meta-value" data-i18n="meta.updatedValue">17 grudnia 2026</span>
+          </div>
+          <div class="privacy-meta-chip">
+            <span class="privacy-meta-label" data-i18n="meta.contactLabel">Kontakt</span>
+            <a class="privacy-meta-value privacy-meta-link" href="mailto:pyrtransit@gmail.com">pyrtransit@gmail.com</a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- At-a-Glance Summary Strip -->
+    <section class="section section-muted privacy-summary-section" id="summary" aria-labelledby="summary-heading">
+      <div class="container">
+        <div class="privacy-summary-head">
+          <span class="section-kicker" data-i18n="summary.kicker">Podsumowanie</span>
+          <h2 class="section-title" id="summary-heading" data-i18n="summary.title">Twoja prywatność w skrócie</h2>
+        </div>
+
+        <div class="privacy-tldr-grid">
+          <article class="privacy-tldr-card">
+            <div class="privacy-tldr-badge">01</div>
+            <h3 data-i18n="summary.c1.title">Brak własnego serwera</h3>
+            <p data-i18n="summary.c1.desc">Nie prowadzimy żadnego serwera zbierającego dane użytkowników. Wyznaczanie tras, wyszukiwanie adresów i obliczanie biletów działają lokalnie na telefonie.</p>
+          </article>
+
+          <article class="privacy-tldr-card">
+            <div class="privacy-tldr-badge">02</div>
+            <h3 data-i18n="summary.c2.title">Brak kont, reklam i analityki</h3>
+            <p data-i18n="summary.c2.desc">Aplikacja nie wymaga rejestracji, nie zawiera bibliotek reklamowych (AdMob), analitycznych ani telemetrii (np. Firebase Analytics / Crashlytics).</p>
+          </article>
+
+          <article class="privacy-tldr-card">
+            <div class="privacy-tldr-badge">03</div>
+            <h3 data-i18n="summary.c3.title">Lokalizacja tylko na urządzeniu</h3>
+            <p data-i18n="summary.c3.desc">Dostęp do GPS jest opcjonalny i służy wyłącznie lokalnie do znajdowania przystanków, wyznaczania trasy oraz prowadzenia w podróży. Współrzędne nie są wysyłane do twórcy.</p>
+          </article>
+
+          <article class="privacy-tldr-card">
+            <div class="privacy-tldr-badge">04</div>
+            <h3 data-i18n="summary.c4.title">Pełna kontrola nad danymi</h3>
+            <p data-i18n="summary.c4.desc">Historia wyszukiwań, ulubione miejsca i ustawienia zapisywane są wyłącznie w pamięci telefonu. Możesz je w każdej chwili usunąć, czyszcząc dane aplikacji lub ją odinstalowując.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- Full Policy Document -->
+    <section class="section section-light privacy-doc-section">
+      <div class="container privacy-layout">
+        <!-- Sticky Table of Contents -->
+        <aside class="privacy-toc" aria-label="Spis treści">
+          <div class="privacy-toc-card">
+            <h2 class="privacy-toc-title" data-i18n="toc.title">Spis treści</h2>
+            <ol class="privacy-toc-list">
+              <li><a href="#controller" data-i18n="toc.s1">1. Informacje ogólne i administrator</a></li>
+              <li><a href="#no-collection" data-i18n="toc.s2">2. Brak zbierania danych osobowych</a></li>
+              <li><a href="#permissions" data-i18n="toc.s3">3. Uprawnienia aplikacji Android</a></li>
+              <li><a href="#network" data-i18n="toc.s4">4. Połączenia sieciowe i podmioty trzecie</a></li>
+              <li><a href="#local-data" data-i18n="toc.s5">5. Dane lokalne i ich usuwanie</a></li>
+              <li><a href="#children" data-i18n="toc.s6">6. Prywatność dzieci (0+)</a></li>
+              <li><a href="#rights" data-i18n="toc.s7">7. Prawa użytkownika (RODO / GDPR)</a></li>
+              <li><a href="#website" data-i18n="toc.s8">8. Strona internetowa projektu</a></li>
+              <li><a href="#contact" data-i18n="toc.s9">9. Zmiany polityki i kontakt</a></li>
+            </ol>
+          </div>
+        </aside>
+
+        <!-- Policy Sections -->
+        <article class="privacy-content">
+          <!-- Section 1 -->
+          <section class="privacy-block" id="controller">
+            <h2 data-i18n="s1.title">1. Informacje ogólne i administrator danych</h2>
+            <p data-i18n="s1.p1">
+              Niniejsza Polityka prywatności określa zasady przetwarzania informacji w aplikacji mobilnej PyrTransit na system Android (identyfikator pakietu: pl.poznan.pyrtransit) oraz na stronie internetowej projektu dostępnej pod adresem https://gomania6.github.io/pyrtransit/.
+            </p>
+            <p data-i18n="s1.p2">
+              Twórcą aplikacji i podmiotem odpowiedzialnym za niniejszą Politykę prywatności jest Anton Kivshar, działający pod pseudonimem Gomania (dalej: „Twórca”). W sprawach związanych z prywatnością możesz skontaktować się bezpośrednio drogą elektroniczną pod adresem pyrtransit@gmail.com.
+            </p>
+            <p data-i18n="s1.p3">
+              PyrTransit jest niezależnym, niekomercyjnym projektem z publicznie dostępnym kodem źródłowym (https://github.com/gomania6/pyrtransit). Projekt nie jest powiązany z Zarządem Transportu Miejskiego w Poznaniu (ZTM Poznań), Miastem Poznań ani żadnym przewoźnikiem.
+            </p>
+          </section>
+
+          <!-- Section 2 -->
+          <section class="privacy-block" id="no-collection">
+            <h2 data-i18n="s2.title">2. Zasada przewodnia: brak zbierania danych osobowych</h2>
+            <p data-i18n="s2.p1">
+              Aplikacja PyrTransit została zaprojektowana w architekturze offline-first i zero-backend. Oznacza to, że Twórca nie utrzymuje żadnego własnego serwera aplikacji i nie zbiera, nie przechowuje, nie sprzedaje ani nie udostępnia żadnych danych osobowych użytkowników.
+            </p>
+            <ul class="privacy-list">
+              <li data-i18n="s2.l1">Brak rejestracji i kont użytkowników — nie wymagamy podawania imienia, adresu e-mail, numeru telefonu ani żadnych danych logowania.</li>
+              <li data-i18n="s2.l2">Brak reklam i identyfikatorów reklamowych — aplikacja nie korzysta z sieci reklamowych i nie odczytuje Google Advertising ID.</li>
+              <li data-i18n="s2.l3">Brak analityki i telemetrii — aplikacja nie zawiera zewnętrznych SDK śledzących zachowanie użytkownika ani automatycznego raportowania awarii (np. Firebase Analytics, Crashlytics).</li>
+              <li data-i18n="s2.l4">Brak płatności w aplikacji — PyrTransit jest w pełni darmowy i nie przetwarza danych kart płatniczych ani transakcji.</li>
+            </ul>
+          </section>
+
+          <!-- Section 3 -->
+          <section class="privacy-block" id="permissions">
+            <h2 data-i18n="s3.title">3. Uprawnienia aplikacji Android i cel ich użycia</h2>
+            <p data-i18n="s3.p1">
+              Aplikacja prosi wyłącznie o uprawnienia niezbędne do działania konkretnych funkcji nawigacyjnych. Każde uprawnienie opcjonalne możesz odrzucić lub cofnąć w dowolnym momencie w ustawieniach systemu Android.
+            </p>
+
+            <div class="privacy-table-wrap">
+              <table class="privacy-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="s3.thPerm">Uprawnienie Android</th>
+                    <th data-i18n="s3.thPurpose">Cel użycia w PyrTransit</th>
+                    <th data-i18n="s3.thSharing">Czy dane trafiają do Twórcy?</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><code>ACCESS_FINE_LOCATION</code><br><code>ACCESS_COARSE_LOCATION</code></td>
+                    <td data-i18n="s3.r1.purpose">Wyświetlanie Twojej pozycji na mapie offline, wyszukiwanie najbliższych przystanków oraz wyznaczanie tras od bieżącej lokalizacji. Uprawnienie jest opcjonalne — możesz korzystać z aplikacji, wpisując adres lub wybierając punkt na mapie ręcznie.</td>
+                    <td data-i18n="s3.r1.sharing">Nie — przetwarzane wyłącznie lokalnie na urządzeniu.</td>
+                  </tr>
+                  <tr>
+                    <td><code>FOREGROUND_SERVICE</code><br><code>FOREGROUND_SERVICE_LOCATION</code></td>
+                    <td data-i18n="s3.r2.purpose">Aktywne prowadzenie w trakcie podróży (usługa TripTrackingService), uruchamiane wyłącznie na wyraźne żądanie użytkownika przyciskiem „Jadę”. W trakcie działania wyświetlany jest stały komunikat na pasku powiadomień; usługę możesz zatrzymać jednym kliknięciem. Aplikacja nie śledzi lokalizacji w tle bez Twojej wiedzy.</td>
+                    <td data-i18n="s3.r2.sharing">Nie — przetwarzane wyłącznie lokalnie na urządzeniu.</td>
+                  </tr>
+                  <tr>
+                    <td><code>INTERNET</code><br><code>ACCESS_NETWORK_STATE</code><br><code>FOREGROUND_SERVICE_DATA_SYNC</code></td>
+                    <td data-i18n="s3.r3.purpose">Pobieranie publicznych rozkładów jazdy, mapy offline Poznania, aktualnych opóźnień GTFS-RT i komunikatów ZTM oraz respektowanie ustawienia „Aktualizuj tylko przez Wi-Fi”.</td>
+                    <td data-i18n="s3.r3.sharing">Nie — połączenia idą bezpośrednio do publicznych źródeł danych (zob. sekcja 4).</td>
+                  </tr>
+                  <tr>
+                    <td><code>POST_NOTIFICATIONS</code><br><code>VIBRATE</code></td>
+                    <td data-i18n="s3.r4.purpose">Wyświetlanie powiadomień o zbliżającej się przesiadce lub przystanku końcowym podczas aktywnego prowadzenia (w tym odbijanie powiadomień na smartwatche z systemem Android / Wear OS).</td>
+                    <td data-i18n="s3.r4.sharing">Nie — generowane lokalnie na urządzeniu.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Section 4 -->
+          <section class="privacy-block" id="network">
+            <h2 data-i18n="s4.title">4. Połączenia sieciowe i usługi podmiotów trzecich</h2>
+            <p data-i18n="s4.p1">
+              PyrTransit działa w trybie offline po pobraniu danych początkowych. Gdy masz dostęp do internetu i aplikacja pobiera publiczne rozkłady, mapy lub dane na żywo, połączenie odbywa się bezpośrednio z Twojego urządzenia przez szyfrowany protokół HTTPS (usesCleartextTraffic="false"). W ramach standardowego protokołu HTTP serwery docelowe otrzymują techniczne metadane połączenia (takie jak Twój adres IP oraz ogólny nagłówek User-Agent aplikacji: PyrTransit/wersja).
+            </p>
+            <ul class="privacy-list">
+              <li>
+                <strong>ZTM Poznań</strong> (<code>ztm.poznan.pl</code>) — <span data-i18n="s4.l1">pobieranie publicznych plików GTFS-RT (pozycje pojazdów, opóźnienia, komunikaty), wykazu punktów sprzedaży biletów oraz słownika wyposażenia taboru. Aplikacja nie wysyła Twojej lokalizacji GPS do serwerów ZTM.</span>
+              </li>
+              <li>
+                <strong>GitHub Releases &amp; GitHub API</strong> (<code>github.com</code>, <code>api.github.com</code>) — <span data-i18n="s4.l2">pobieranie skompilowanych paczek rozkładu jazdy, mapy wektorowej PMTiles, grafu pieszego oraz bazy adresowej offline. Przetwarzanie danych technicznych podlega polityce prywatności GitHub (docs.github.com/site-policy/privacy-policies).</span>
+              </li>
+              <li>
+                <strong>Protomaps</strong> (<code>protomaps.github.io</code>) — <span data-i18n="s4.l3">jednorazowe pobieranie glifów czcionek (.pbf) do wyświetlania nazw ulic i przystanków na mapie wektorowej (pliki są następnie zapisywane w pamięci podręcznej urządzenia).</span>
+              </li>
+              <li>
+                <strong>Google Play Services &amp; usługi systemowe Android</strong> — <span data-i18n="s4.l4">aplikacja korzysta z systemowego API lokalizacji (FusedLocationProviderClient) w celu energooszczędnego odczytu pozycji na urządzeniu oraz opcjonalnie z systemowego geokodera Android jako rezerwy, jeśli adresu nie ma w lokalnej bazie offline. Jeśli w ustawieniach telefonu włączona jest funkcja kopii zapasowej Android (Android Auto Backup), system może automatycznie archiwizować Twoje lokalne ustawienia aplikacji na Twoim prywatnym Dysku Google zgodnie z polityką prywatności Google.</span>
+              </li>
+            </ul>
+          </section>
+
+          <!-- Section 5 -->
+          <section class="privacy-block" id="local-data">
+            <h2 data-i18n="s5.title">5. Dane przechowywane lokalnie i sposób ich usuwania</h2>
+            <p data-i18n="s5.p1">
+              Następujące dane są zapisywane wyłącznie lokalnie w prywatnej pamięci aplikacji na Twoim urządzeniu (DataStore, SQLite oraz pamięć wewnętrzna):
+            </p>
+            <ul class="privacy-list">
+              <li data-i18n="s5.l1">Historia wyszukiwań i ostatnio używane trasy / linie.</li>
+              <li data-i18n="s5.l2">Zapisane szybkie miejsca i ulubione przystanki.</li>
+              <li data-i18n="s5.l3">Preferencje aplikacji (wybrany język, motyw, tempo chodu, preferencje biletowe ZTM/PEKA, tryb aktualizacji przez Wi-Fi).</li>
+              <li data-i18n="s5.l4">Pobrane pliki offline (rozkłady jazdy, mapa wektorowa Poznania, baza adresów, pamięć podręczna komunikatów i punktów sprzedaży).</li>
+            </ul>
+            <div class="privacy-callout">
+              <strong data-i18n="s5.deleteTitle">Jak usunąć swoje dane?</strong>
+              <p data-i18n="s5.deleteDesc">
+                Ponieważ Twórca nie przechowuje żadnych Twoich danych na serwerach zewnętrznych, masz nad nimi pełną kontrolę. Możesz usunąć historię bezpośrednio w aplikacji albo skasować wszystkie dane lokalne w dowolnym momencie w systemie Android: Ustawienia → Aplikacje → PyrTransit → Pamięć i pamięć podręczna → Wyczyść dane, bądź odinstalowując aplikację.
+              </p>
+            </div>
+          </section>
+
+          <!-- Section 6 -->
+          <section class="privacy-block" id="children">
+            <h2 data-i18n="s6.title">6. Prywatność dzieci</h2>
+            <p data-i18n="s6.p1">
+              PyrTransit jest ogólnodostępnym narzędziem do wyszukiwania połączeń komunikacji miejskiej odpowiednim dla użytkowników w każdym wieku (0+). Aplikacja nie wymaga zakładania konta i nie zbiera żadnych danych osobowych od żadnego użytkownika, w tym od dzieci poniżej 13. lub 16. roku życia.
+            </p>
+            <p data-i18n="s6.p2">
+              Jeśli jesteś rodzicem lub opiekunem prawnym i masz pytania dotyczące działania aplikacji, skontaktuj się z nami pod adresem pyrtransit@gmail.com.
+            </p>
+          </section>
+
+          <!-- Section 7 -->
+          <section class="privacy-block" id="rights">
+            <h2 data-i18n="s7.title">7. Prawa użytkownika zgodnie z RODO (GDPR)</h2>
+            <p data-i18n="s7.p1">
+              Zgodnie z Rozporządzeniem Parlamentu Europejskiego i Rady (UE) 2016/679 (RODO / GDPR) przysługują Ci prawa związane z ochroną danych osobowych, w tym prawo dostępu do danych, ich sprostowania, usunięcia, ograniczenia przetwarzania, sprzeciwu oraz wniesienia skargi do organu nadzorczego (w Polsce: Prezes Urzędu Ochrony Danych Osobowych — UODO, ul. Stawki 2, 00-193 Warszawa, uodo.gov.pl).
+            </p>
+            <p data-i18n="s7.p2">
+              Ponieważ aplikacja PyrTransit nie gromadzi ani nie przechowuje danych osobowych na serwerach Twórcy, Twórca nie posiada Twojego profilu użytkownika. Jeżeli jednak napiszesz do nas wiadomość e-mail na adres pyrtransit@gmail.com, Twój adres e-mail i treść korespondencji będą przetwarzane wyłącznie w celu udzielenia odpowiedzi (art. 6 ust. 1 lit. f RODO) i zostaną usunięte po zakończeniu korespondencji lub wcześniej — na Twoje żądanie.
+            </p>
+          </section>
+
+          <!-- Section 8 -->
+          <section class="privacy-block" id="website">
+            <h2 data-i18n="s8.title">8. Strona internetowa projektu</h2>
+            <p data-i18n="s8.p1">
+              Strona internetowa projektu (https://gomania6.github.io/pyrtransit/) jest hostowana w usłudze GitHub Pages. Strona nie wykorzystuje plików cookies, narzędzi analitycznych ani skryptów śledzących. Jedyną informacją zapisywaną lokalnie w przeglądarce (localStorage pod kluczem pyrtransit_lang) jest wybrany przez Ciebie język interfejsu.
+            </p>
+          </section>
+
+          <!-- Section 9 -->
+          <section class="privacy-block" id="contact">
+            <h2 data-i18n="s9.title">9. Zmiany w Polityce prywatności i kontakt</h2>
+            <p data-i18n="s9.p1">
+              Niniejsza Polityka prywatności może być aktualizowana wraz z rozwojem aplikacji (np. przy zmianie zakresu uprawnień lub źródeł danych). Aktualna wersja jest zawsze dostępna pod adresem https://gomania6.github.io/pyrtransit/privacy.html z widoczną datą wejścia w życie.
+            </p>
+            <div class="privacy-contact-card">
+              <div class="privacy-contact-row">
+                <span class="privacy-contact-label" data-i18n="s9.devLabel">Twórca / Administrator:</span>
+                <strong>Anton Kivshar (Gomania)</strong>
+              </div>
+              <div class="privacy-contact-row">
+                <span class="privacy-contact-label" data-i18n="s9.emailLabel">E-mail kontaktowy:</span>
+                <a href="mailto:pyrtransit@gmail.com">pyrtransit@gmail.com</a>
+              </div>
+              <div class="privacy-contact-row">
+                <span class="privacy-contact-label" data-i18n="s9.repoLabel">Kod źródłowy i zgłoszenia:</span>
+                <a href="https://github.com/gomania6/pyrtransit" target="_blank" rel="noopener noreferrer">github.com/gomania6/pyrtransit</a>
+              </div>
+            </div>
+          </section>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand-col">
+          <a href="index.html" class="brand brand-footer">
+            <img src="assets/app-icon.png" alt="PyrTransit" class="brand-icon" width="32" height="32">
+            <span class="brand-text">
+              <span class="brand-name">PyrTransit</span>
+              <span class="brand-sub">Poznań Offline-First Navigator</span>
+            </span>
+          </a>
+          <p class="footer-desc" data-i18n="footer.desc">
+            Niezależny, niekomercyjny nawigator komunikacji publicznej dla Poznania i aglomeracji. Brak reklam, brak śledzenia, brak własnego serwera.
+          </p>
+        </div>
+
+        <div class="footer-col">
+          <h3 data-i18n="footer.colProject">Projekt</h3>
+          <ul>
+            <li><a href="index.html" data-i18n="nav.home">Strona główna</a></li>
+            <li><a href="https://github.com/gomania6/pyrtransit" target="_blank" rel="noopener noreferrer" data-i18n="footer.repo">Repozytorium GitHub</a></li>
+            <li><a href="https://github.com/gomania6/pyrtransit/releases" target="_blank" rel="noopener noreferrer" data-i18n="footer.releases">GitHub Releases</a></li>
+            <li><a href="https://github.com/gomania6/pyrtransit/issues/new/choose" target="_blank" rel="noopener noreferrer" data-i18n="footer.issues">Zgłoś błąd</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3 data-i18n="footer.colSources">Źródła danych</h3>
+          <ul>
+            <li><a href="https://www.ztm.poznan.pl/otwarte-dane" target="_blank" rel="noopener noreferrer">ZTM Poznań (Otwarte Dane)</a></li>
+            <li><a href="https://mkuran.pl/gtfs/" target="_blank" rel="noopener noreferrer">PKP PLK / KW &amp; Polregio (mkuran.pl)</a></li>
+            <li><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap (ODbL 1.0)</a></li>
+            <li><a href="https://protomaps.com/" target="_blank" rel="noopener noreferrer">Protomaps (PMTiles)</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h3 data-i18n="footer.colLegal">Licencje i prywatność</h3>
+          <ul>
+            <li><a href="privacy.html" aria-current="page" data-i18n="footer.privacy">Polityka prywatności</a></li>
+            <li><a href="https://github.com/gomania6/pyrtransit/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">PolyForm Noncommercial 1.0.0</a></li>
+            <li><a href="https://github.com/gomania6/pyrtransit/blob/main/ATTRIBUTION.md" target="_blank" rel="noopener noreferrer" data-i18n="footer.attribution">Atrybucja i licencje (ATTRIBUTION.md)</a></li>
+            <li><a href="mailto:pyrtransit@gmail.com">pyrtransit@gmail.com</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <p data-i18n="footer.ztmNotice">
+          Dane komunikacyjne pochodzą z zasobów ZTM Poznań / Miasta Poznania i zostały przetworzone na potrzeby aplikacji. Projekt nie jest powiązany z ZTM Poznań.
+        </p>
+        <p class="footer-copy" data-i18n="footer.copyright">
+          © 2026 Anton Kivshar (Gomania). Kod źródłowy udostępniony na licencji PolyForm Noncommercial 1.0.0.
+        </p>
+      </div>
+    </div>
+  </footer>
+
+  <script src="privacy-i18n.js" defer></script>
+</body>
+</html>

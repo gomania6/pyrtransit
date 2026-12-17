@@ -40,6 +40,8 @@ data class AppExtendedStrings(
     val aboutScheduleUpdatedLabel: (String, String) -> String,
     val aboutDataAttribution: String,
     val aboutDisclaimer: String,
+    val privacyPolicyTitle: String,
+    val privacyPolicySubtitle: String,
     val openSourceLicensesTitle: String,
     val openSourceLicensesSubtitle: String,
     val openSourceLicensesIntro: String,
@@ -450,6 +452,8 @@ data class AppStrings(
     val aboutScheduleUpdatedLabel: (String, String) -> String get() = ext.aboutScheduleUpdatedLabel
     val aboutDataAttribution: String get() = ext.aboutDataAttribution
     val aboutDisclaimer: String get() = ext.aboutDisclaimer
+    val privacyPolicyTitle: String get() = ext.privacyPolicyTitle
+    val privacyPolicySubtitle: String get() = ext.privacyPolicySubtitle
     val openSourceLicensesTitle: String get() = ext.openSourceLicensesTitle
     val openSourceLicensesSubtitle: String get() = ext.openSourceLicensesSubtitle
     val openSourceLicensesIntro: String get() = ext.openSourceLicensesIntro
@@ -900,6 +904,8 @@ private val RussianStrings = AppStrings(
         },
         aboutDataAttribution = "Расписания и данные реального времени: ZTM Poznań (Otwarte Dane; данные обработаны и адаптированы PyrTransit — 60-дневное окно, упрощение геометрии линий, расчёт пересадок и объединение с ж/д), Koleje Wielkopolskie, Polregio (данные: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Карты и геоданные: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
         aboutDisclaimer = "PyrTransit — независимый некоммерческий проект с доступным исходным кодом (PolyForm Noncommercial 1.0.0), не связанный с ZTM Poznań или какой-либо другой компанией.",
+        privacyPolicyTitle = "Политика конфиденциальности",
+        privacyPolicySubtitle = "Без собственного сервера, рекламы и сбора данных (gomania6.github.io)",
         openSourceLicensesTitle = "Лицензии сторонних библиотек",
         openSourceLicensesSubtitle = "Тексты лицензий и уведомления NOTICE (Apache 2.0, BSD-2-Clause)",
         openSourceLicensesIntro = "Ниже перечислены сторонние библиотеки и уведомления NOTICE, входящие в сборку приложения.",
@@ -1263,6 +1269,8 @@ private val UkrainianStrings = AppStrings(
         },
         aboutDataAttribution = "Розклади та дані реального часу: ZTM Poznań (Otwarte Dane; дані оброблені й адаптовані PyrTransit — 60-денне вікно, спрощення геометрії ліній, розрахунок пересадок та об'єднання із залізницею), Koleje Wielkopolskie, Polregio (дані: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Карти та геодані: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
         aboutDisclaimer = "PyrTransit — незалежний некомерційний проєкт із доступним вихідним кодом (PolyForm Noncommercial 1.0.0), не пов'язаний із ZTM Poznań чи будь-якою іншою компанією.",
+        privacyPolicyTitle = "Політика конфіденційності",
+        privacyPolicySubtitle = "Без власного сервера, реклами та збору даних (gomania6.github.io)",
         openSourceLicensesTitle = "Ліцензії сторонніх бібліотек",
         openSourceLicensesSubtitle = "Тексти ліцензій і повідомлення NOTICE (Apache 2.0, BSD-2-Clause)",
         openSourceLicensesIntro = "Нижче наведено сторонні бібліотеки та повідомлення NOTICE, включені до збірки застосунку.",
@@ -1672,6 +1680,8 @@ private val PolishStrings = AppStrings(
         },
         aboutDataAttribution = "Rozkłady jazdy i dane czasu rzeczywistego: ZTM Poznań (Otwarte Dane; dane przetworzone i dostosowane przez PyrTransit — okno 60 dni, uproszczenie geometrii tras, czasy przesiadek i połączenie z koleją), Koleje Wielkopolskie, Polregio (dane: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Mapy i geodane: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
         aboutDisclaimer = "PyrTransit to niezależny, niekomercyjny projekt z dostępnym kodem źródłowym (PolyForm Noncommercial 1.0.0), niezwiązany z ZTM Poznań ani żadną inną firmą.",
+        privacyPolicyTitle = "Polityka prywatności",
+        privacyPolicySubtitle = "Brak własnego serwera, reklam i zbierania danych (gomania6.github.io)",
         openSourceLicensesTitle = "Licencje bibliotek zewnętrznych",
         openSourceLicensesSubtitle = "Teksty licencji i noty NOTICE (Apache 2.0, BSD-2-Clause)",
         openSourceLicensesIntro = "Poniżej znajdują się biblioteki zewnętrzne oraz wymagane noty NOTICE zawarte w tej wersji aplikacji.",
@@ -2084,6 +2094,8 @@ private val EnglishStrings = AppStrings(
         },
         aboutDataAttribution = "Schedules and real-time data: ZTM Poznań (Otwarte Dane; processed and adapted by PyrTransit — 60-day schedule window, shape simplification, transfer buffers, and rail merging), Koleje Wielkopolskie, Polregio (data: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Maps and geodata: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
         aboutDisclaimer = "PyrTransit is an independent, non-commercial source-available project (PolyForm Noncommercial 1.0.0) not affiliated with ZTM Poznań or any other company.",
+        privacyPolicyTitle = "Privacy Policy",
+        privacyPolicySubtitle = "Zero-backend, no ads, no personal data collection (gomania6.github.io)",
         openSourceLicensesTitle = "Open-source licenses",
         openSourceLicensesSubtitle = "Third-party license texts and NOTICE disclosures (Apache 2.0, BSD-2-Clause)",
         openSourceLicensesIntro = "The following third-party software libraries and NOTICE disclosures are included in this application.",
@@ -2477,6 +2489,8 @@ private val GermanStrings = AppStrings(
         },
         aboutDataAttribution = "Fahrpläne und Echtzeitdaten: ZTM Poznań (Otwarte Dane; von PyrTransit verarbeitet und angepasst — 60-Tage-Fenster, Linienvereinfachung, Umstiegszeiten und Zusammenführung mit Regionalzügen), Koleje Wielkopolskie, Polregio (Daten: PKP Polskie Linie Kolejowe S.A.; GTFS: Mikołaj Kuranowski, mkuran.pl/gtfs). Karten und Geodaten: © OpenStreetMap contributors (ODbL), Protomaps, MapLibre.",
         aboutDisclaimer = "PyrTransit ist ein unabhängiges, nicht-kommerzielles Source-Available-Projekt (PolyForm Noncommercial 1.0.0) ohne Verbindung zu ZTM Poznań oder einem anderen Unternehmen.",
+        privacyPolicyTitle = "Datenschutzerklärung",
+        privacyPolicySubtitle = "Kein eigener Server, keine Werbung, keine Datenerhebung (gomania6.github.io)",
         openSourceLicensesTitle = "Open-Source-Lizenzen",
         openSourceLicensesSubtitle = "Lizenztexte und NOTICE-Hinweise von Drittanbietern (Apache 2.0, BSD-2-Clause)",
         openSourceLicensesIntro = "Nachfolgend sind die in dieser App enthaltenen Drittanbieter-Bibliotheken und NOTICE-Hinweise aufgeführt.",

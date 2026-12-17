@@ -10,6 +10,9 @@ object AppConfig {
     /** Единый User-Agent приложения для внешних HTTP-запросов (требуется политиками OSM/Photon/OSRM). */
     const val APP_USER_AGENT = "PyrTransit/${BuildConfig.VERSION_NAME} (+https://github.com/gomania6/pyrtransit)"
 
+    /** Страница политики конфиденциальности приложения (GitHub Pages, 5 языков). */
+    const val PRIVACY_POLICY_URL = "https://gomania6.github.io/pyrtransit/privacy.html"
+
     // -------------------------------------------------------------------------
     // 0. Внешние общественные/демо-эндпоинты и флаги dev/prod
     // -------------------------------------------------------------------------

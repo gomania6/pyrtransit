@@ -54,6 +54,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
@@ -1991,6 +1992,7 @@ private fun AboutSubpage(
 ) {
     val s = LocalStrings.current
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var versionTapCount by remember { mutableStateOf(0) }
 
     LazyColumn(
@@ -2088,6 +2090,19 @@ private fun AboutSubpage(
                     )
                 }
             }
+        }
+
+        item {
+            SettingsCategoryCard(
+                icon = Icons.Default.Lock,
+                title = s.privacyPolicyTitle,
+                subtitle = s.privacyPolicySubtitle,
+                onClick = {
+                    runCatching {
+                        uriHandler.openUri(pl.poznan.pyrtransit.config.AppConfig.PRIVACY_POLICY_URL)
+                    }
+                }
+            )
         }
 
         item {
