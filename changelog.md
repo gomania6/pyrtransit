@@ -1,11 +1,38 @@
 # Changelog — PyrTransit
 
-История изменений, версий и сборок приложения **PyrTransit** (`pl.poznan.pyrtransit`).
+История изменений, версий и сборок приложения **PyrTransit** (`com.gomania.pyrtransit`).
 
 > **Правило для ИИ-ассистентов:**
 > После каждого значимого изменения кода или сборки:
 > 1. Добавляйте новую запись вверху списка с указанием **версии (`versionName` / `versionCode`)**, **даты (`YYYY-MM-DD`)** и краткого перечня изменений (причина, изменённые компоненты, тесты/сборка).
 > 2. Обновляйте `versionCode` и `versionName` в `app/build.gradle.kts` (формат `MAJOR.MINOR.PATCH.DDMMYY` или по указанию пользователя) и синхронизируйте их в `AGENT.md`.
+
+---
+
+## [1.0.36.171226] (`versionCode = 37`) — 2026-12-17
+
+### Обновление кода версии для релиза в Google Play
+- Повышены `versionCode = 37` и `versionName = "1.0.36.171226"` в `app/build.gradle.kts` (`com.gomania.pyrtransit`, `targetSdk = 36`) и пересобран подписанный `app-release.aab`.
+
+---
+
+## [1.0.35.171226] (`versionCode = 36`) — 2026-12-17
+
+### Обновление до Android 16 (API 36) для Google Play
+- **Обновление SDK (`app/build.gradle.kts`, `gradle.properties`):**
+  - Подняты `compileSdk = 36` и `targetSdk = 36` (Android 16) для соответствия требованиям Google Play.
+  - В `gradle.properties` добавлен `android.suppressUnsupportedCompileSdk=36` для совместимости с AGP 8.7.3.
+
+---
+
+## [1.0.34.171226] (`versionCode = 35`) — 2026-12-17
+
+### Подготовка к публикации в Google Play: пакет `com.gomania.pyrtransit` и политика конфиденциальности
+- **Смена `applicationId` на `com.gomania.pyrtransit` (`app/build.gradle.kts`):**
+  - Обновлён идентификатор пакета приложения для публикации в Google Play (`applicationId = "com.gomania.pyrtransit"`, при сохранении внутреннего Kotlin `namespace = "pl.poznan.pyrtransit"`).
+- **Политика конфиденциальности на сайте и в приложении (`docs/privacy.html`, `docs/privacy-i18n.js`, `docs/index.html`, `docs/style.css`, `AppConfig.kt`, `AppStrings.kt`, `SettingsScreen.kt`):**
+  - Создана страница политики конфиденциальности на 5 языках (`PL / EN / RU / UK / DE`) по стандартам Google Play и GDPR / RODO с ссылкой из футера сайта.
+  - В подэкран «О приложении» (`SettingsScreen.kt`) добавлена кликабельная карточка «Политика конфиденциальности» с переходом на `https://gomania6.github.io/pyrtransit/privacy.html`.
 
 ---
 

@@ -4,11 +4,11 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="theme-color" content="#0B1628">
-  <meta name="description" content="Polityka prywatności aplikacji PyrTransit (pl.poznan.pyrtransit) — offline-first nawigator komunikacji miejskiej dla Poznania. Zero reklam, zero śledzenia, bez własnego serwera.">
+  <meta name="description" content="Polityka prywatności aplikacji PyrTransit (com.gomania.pyrtransit) — offline-first nawigator komunikacji miejskiej dla Poznania. Zero reklam, zero śledzenia, bez własnego serwera.">
   <link rel="canonical" href="https://gomania6.github.io/pyrtransit/privacy.html">
   <meta property="og:site_name" content="PyrTransit">
   <meta property="og:title" content="Polityka prywatności — PyrTransit">
-  <meta property="og:description" content="Polityka prywatności aplikacji PyrTransit (pl.poznan.pyrtransit). Brak własnego serwera, kont, reklam i śledzenia.">
+  <meta property="og:description" content="Polityka prywatności aplikacji PyrTransit (com.gomania.pyrtransit). Brak własnego serwera, kont, reklam i śledzenia.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://gomania6.github.io/pyrtransit/privacy.html">
   <meta property="og:image" content="https://gomania6.github.io/pyrtransit/assets/app-icon.png">
@@ -121,7 +121,7 @@
         <div class="privacy-meta-bar">
           <div class="privacy-meta-chip">
             <span class="privacy-meta-label" data-i18n="meta.appLabel">Aplikacja</span>
-            <span class="privacy-meta-value">PyrTransit (<code>pl.poznan.pyrtransit</code>)</span>
+            <span class="privacy-meta-value">PyrTransit (<code>com.gomania.pyrtransit</code>)</span>
           </div>
           <div class="privacy-meta-chip">
             <span class="privacy-meta-label" data-i18n="meta.devLabel">Twórca / Administrator</span>
@@ -188,7 +188,7 @@
               <li><a href="#permissions" data-i18n="toc.s3">3. Uprawnienia aplikacji Android</a></li>
               <li><a href="#network" data-i18n="toc.s4">4. Połączenia sieciowe i podmioty trzecie</a></li>
               <li><a href="#local-data" data-i18n="toc.s5">5. Dane lokalne i ich usuwanie</a></li>
-              <li><a href="#children" data-i18n="toc.s6">6. Prywatność dzieci (0+)</a></li>
+              <li><a href="#children" data-i18n="toc.s6">6. Prywatność dzieci</a></li>
               <li><a href="#rights" data-i18n="toc.s7">7. Prawa użytkownika (RODO / GDPR)</a></li>
               <li><a href="#website" data-i18n="toc.s8">8. Strona internetowa projektu</a></li>
               <li><a href="#contact" data-i18n="toc.s9">9. Zmiany polityki i kontakt</a></li>
@@ -202,7 +202,7 @@
           <section class="privacy-block" id="controller">
             <h2 data-i18n="s1.title">1. Informacje ogólne i administrator danych</h2>
             <p data-i18n="s1.p1">
-              Niniejsza Polityka prywatności określa zasady przetwarzania informacji w aplikacji mobilnej PyrTransit na system Android (identyfikator pakietu: pl.poznan.pyrtransit) oraz na stronie internetowej projektu dostępnej pod adresem https://gomania6.github.io/pyrtransit/.
+              Niniejsza Polityka prywatności określa zasady przetwarzania informacji w aplikacji mobilnej PyrTransit na system Android (identyfikator pakietu: com.gomania.pyrtransit) oraz na stronie internetowej projektu dostępnej pod adresem https://gomania6.github.io/pyrtransit/.
             </p>
             <p data-i18n="s1.p2">
               Twórcą aplikacji i podmiotem odpowiedzialnym za niniejszą Politykę prywatności jest Anton Kivshar, działający pod pseudonimem Gomania (dalej: „Twórca”). W sprawach związanych z prywatnością możesz skontaktować się bezpośrednio drogą elektroniczną pod adresem pyrtransit@gmail.com.
@@ -249,12 +249,12 @@
                     <td data-i18n="s3.r1.sharing">Nie — przetwarzane wyłącznie lokalnie na urządzeniu.</td>
                   </tr>
                   <tr>
-                    <td><code>FOREGROUND_SERVICE</code><br><code>FOREGROUND_SERVICE_LOCATION</code></td>
-                    <td data-i18n="s3.r2.purpose">Aktywne prowadzenie w trakcie podróży (usługa TripTrackingService), uruchamiane wyłącznie na wyraźne żądanie użytkownika przyciskiem „Jadę”. W trakcie działania wyświetlany jest stały komunikat na pasku powiadomień; usługę możesz zatrzymać jednym kliknięciem. Aplikacja nie śledzi lokalizacji w tle bez Twojej wiedzy.</td>
+                    <td><code>FOREGROUND_SERVICE</code><br><code>FOREGROUND_SERVICE_LOCATION</code><br><code>FOREGROUND_SERVICE_DATA_SYNC</code></td>
+                    <td data-i18n="s3.r2.purpose">Aktywne prowadzenie w trakcie podróży (usługa TripTrackingService), uruchamiane wyłącznie na wyraźne żądanie użytkownika przyciskiem „Jadę”. Gdy dostęp do GPS jest włączony, usługa korzysta z typu location; bez uprawnienia GPS działa w trybie dataSync (aktualizacja opóźnień GTFS-RT i powiadomienia według rozkładu). W trakcie działania wyświetlany jest stały komunikat na pasku powiadomień; usługę możesz zatrzymać jednym kliknięciem. Aplikacja nie śledzi lokalizacji w tle bez Twojej wiedzy.</td>
                     <td data-i18n="s3.r2.sharing">Nie — przetwarzane wyłącznie lokalnie na urządzeniu.</td>
                   </tr>
                   <tr>
-                    <td><code>INTERNET</code><br><code>ACCESS_NETWORK_STATE</code><br><code>FOREGROUND_SERVICE_DATA_SYNC</code></td>
+                    <td><code>INTERNET</code><br><code>ACCESS_NETWORK_STATE</code></td>
                     <td data-i18n="s3.r3.purpose">Pobieranie publicznych rozkładów jazdy, mapy offline Poznania, aktualnych opóźnień GTFS-RT i komunikatów ZTM oraz respektowanie ustawienia „Aktualizuj tylko przez Wi-Fi”.</td>
                     <td data-i18n="s3.r3.sharing">Nie — połączenia idą bezpośrednio do publicznych źródeł danych (zob. sekcja 4).</td>
                   </tr>
@@ -279,13 +279,15 @@
                 <strong>ZTM Poznań</strong> (<code>ztm.poznan.pl</code>) — <span data-i18n="s4.l1">pobieranie publicznych plików GTFS-RT (pozycje pojazdów, opóźnienia, komunikaty), wykazu punktów sprzedaży biletów oraz słownika wyposażenia taboru. Aplikacja nie wysyła Twojej lokalizacji GPS do serwerów ZTM.</span>
               </li>
               <li>
-                <strong>GitHub Releases &amp; GitHub API</strong> (<code>github.com</code>, <code>api.github.com</code>) — <span data-i18n="s4.l2">pobieranie skompilowanych paczek rozkładu jazdy, mapy wektorowej PMTiles, grafu pieszego oraz bazy adresowej offline. Przetwarzanie danych technicznych podlega polityce prywatności GitHub (docs.github.com/site-policy/privacy-policies).</span>
+                <strong>GitHub Releases &amp; GitHub API</strong> (<code>github.com</code>, <code>api.github.com</code>) — <span data-i18n="s4.l2">pobieranie skompilowanych paczek rozkładu jazdy, mapy wektorowej PMTiles, grafu pieszego oraz bazy adresowej offline. Przetwarzanie danych technicznych podlega polityce prywatności GitHub:</span>
+                <a class="privacy-inline-link" href="https://docs.github.com/site-policy/privacy-policies" target="_blank" rel="noopener noreferrer">docs.github.com/site-policy/privacy-policies</a>.
               </li>
               <li>
                 <strong>Protomaps</strong> (<code>protomaps.github.io</code>) — <span data-i18n="s4.l3">jednorazowe pobieranie glifów czcionek (.pbf) do wyświetlania nazw ulic i przystanków na mapie wektorowej (pliki są następnie zapisywane w pamięci podręcznej urządzenia).</span>
               </li>
               <li>
-                <strong>Google Play Services &amp; usługi systemowe Android</strong> — <span data-i18n="s4.l4">aplikacja korzysta z systemowego API lokalizacji (FusedLocationProviderClient) w celu energooszczędnego odczytu pozycji na urządzeniu oraz opcjonalnie z systemowego geokodera Android jako rezerwy, jeśli adresu nie ma w lokalnej bazie offline. Jeśli w ustawieniach telefonu włączona jest funkcja kopii zapasowej Android (Android Auto Backup), system może automatycznie archiwizować Twoje lokalne ustawienia aplikacji na Twoim prywatnym Dysku Google zgodnie z polityką prywatności Google.</span>
+                <strong>Google Play Services &amp; usługi systemowe Android</strong> — <span data-i18n="s4.l4">aplikacja korzysta z systemowego API lokalizacji (FusedLocationProviderClient) w celu energooszczędnego odczytu pozycji na urządzeniu oraz opcjonalnie z systemowego geokodera Android jako rezerwy, jeśli adresu nie ma w lokalnej bazie offline. Jeśli w ustawieniach telefonu włączona jest funkcja kopii zapasowej Android (Android Auto Backup), system może automatycznie archiwizować Twoje lokalne ustawienia aplikacji na Twoim prywatnym Dysku Google zgodnie z polityką prywatności Google:</span>
+                <a class="privacy-inline-link" href="https://policies.google.com/privacy" target="_blank" rel="noopener noreferrer">policies.google.com/privacy</a>.
               </li>
             </ul>
           </section>
@@ -314,7 +316,7 @@
           <section class="privacy-block" id="children">
             <h2 data-i18n="s6.title">6. Prywatność dzieci</h2>
             <p data-i18n="s6.p1">
-              PyrTransit jest ogólnodostępnym narzędziem do wyszukiwania połączeń komunikacji miejskiej odpowiednim dla użytkowników w każdym wieku (0+). Aplikacja nie wymaga zakładania konta i nie zbiera żadnych danych osobowych od żadnego użytkownika, w tym od dzieci poniżej 13. lub 16. roku życia.
+              PyrTransit jest ogólnodostępnym narzędziem do wyszukiwania połączeń komunikacji miejskiej i nie jest kierowany specjalnie do dzieci poniżej 13. lub 16. roku życia. Aplikacja nie wymaga zakładania konta i nie zbiera żadnych danych osobowych od żadnego użytkownika, w tym od dzieci.
             </p>
             <p data-i18n="s6.p2">
               Jeśli jesteś rodzicem lub opiekunem prawnym i masz pytania dotyczące działania aplikacji, skontaktuj się z nami pod adresem pyrtransit@gmail.com.

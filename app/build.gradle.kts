@@ -15,14 +15,14 @@ plugins {
 
 android {
     namespace = "pl.poznan.pyrtransit"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
-        applicationId = "pl.poznan.pyrtransit"
+        applicationId = "com.gomania.pyrtransit"
         minSdk = 26
-        targetSdk = 35
-        versionCode = 34
-        versionName = "1.0.33.161226"
+        targetSdk = 36
+        versionCode = 37
+        versionName = "1.0.36.171226"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("ru", "uk", "pl", "en", "de")

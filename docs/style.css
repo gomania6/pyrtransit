@@ -2282,6 +2282,18 @@ button {
   color: var(--cyan-500);
 }
 
+.privacy-inline-link {
+  color: var(--cyan-600);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  word-break: break-word;
+}
+
+.privacy-inline-link:hover {
+  color: var(--cyan-500);
+}
+
 @media (max-width: 960px) {
   .privacy-meta-bar,
   .privacy-tldr-grid {
