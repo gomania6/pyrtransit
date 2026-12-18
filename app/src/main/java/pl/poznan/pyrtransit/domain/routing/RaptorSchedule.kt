@@ -43,6 +43,8 @@ interface RaptorSchedule {
     val patternRouteType: IntArray
     val patternRouteColor: Array<String?>
     val patternHeadsign: Array<String>
+    val patternAgency: Array<String>
+        get() = Array(patternCount) { "ZTM" }
 
     fun patternShapeId(patternIdx: Int): String
     fun patternStopCount(patternIdx: Int): Int

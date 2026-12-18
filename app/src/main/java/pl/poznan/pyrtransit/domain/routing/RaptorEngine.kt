@@ -16,6 +16,7 @@ import pl.poznan.pyrtransit.domain.model.LegStop
 import pl.poznan.pyrtransit.domain.model.NearbyStopBoard
 import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.TransitJourney
+import pl.poznan.pyrtransit.domain.model.CarrierGroup
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.model.UpcomingDeparture
@@ -2328,7 +2329,7 @@ class RaptorEngine(
                 for (k in pStart until pEnd) {
                     val p = data.stopPatternAt(k)
                     val shortName = data.patternRouteShortName[p]
-                    if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) continue
+                    if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName, data.patternAgency[p])) continue
                     if (shortName !in coveredRoutes) {
                         bringsNewRoute = true
                         break
@@ -2338,7 +2339,7 @@ class RaptorEngine(
                     for (k in pStart until pEnd) {
                         val p = data.stopPatternAt(k)
                         val shortName = data.patternRouteShortName[p]
-                        if (tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) {
+                        if (tripSettings.isLineAllowed(data.patternRouteType[p], shortName, data.patternAgency[p])) {
                             coveredRoutes.add(shortName)
                         }
                     }
@@ -2644,7 +2645,7 @@ class RaptorEngine(
                     for (k in pStart until pEnd) {
                         val p = data.stopPatternAt(k)
                         val shortName = data.patternRouteShortName[p]
-                        if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) continue
+                        if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName, data.patternAgency[p])) continue
                         if (shortName !in coveredGroupRoutes) {
                             bringsNewRoute = true
                             break
@@ -2659,7 +2660,7 @@ class RaptorEngine(
                         for (k in pStart until pEnd) {
                             val p = data.stopPatternAt(k)
                             val shortName = data.patternRouteShortName[p]
-                            if (tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) {
+                            if (tripSettings.isLineAllowed(data.patternRouteType[p], shortName, data.patternAgency[p])) {
                                 coveredGroupRoutes.add(shortName)
                             }
                         }
@@ -2837,7 +2838,7 @@ class RaptorEngine(
             for (idx in pStart until pEnd) {
                 val p = data.stopPatternAt(idx)
                 val shortName = data.patternRouteShortName[p]
-                if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName)) continue
+                if (!tripSettings.isLineAllowed(data.patternRouteType[p], shortName, data.patternAgency[p])) continue
                 val pos = data.stopPatternPosAt(idx)
                 if (isEgress) {
                     if (pos <= 0) continue
@@ -3556,7 +3557,7 @@ class RaptorEngine(
                 val lineAllowed = if (precomputedAllowedPattern != null) {
                     precomputedAllowedPattern[p]
                 } else {
-                    tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p])
+                    tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p], data.patternAgency[p])
                 }
                 if (!lineAllowed) continue
                 val pos = data.stopPatternPosAt(idx)
@@ -3625,7 +3626,7 @@ class RaptorEngine(
             val pEnd = data.stopPatternEnd(stopIdx)
             for (idx in pStart until pEnd) {
                 val p = data.stopPatternAt(idx)
-                if (!tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p])) continue
+                if (!tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p], data.patternAgency[p])) continue
                 val pos = data.stopPatternPosAt(idx)
                 if (pos >= data.patternStopCount(p) - 1) continue
                 val tStart = data.patternTripStart(p)
@@ -3720,7 +3721,7 @@ class RaptorEngine(
                 val lineAllowed = if (precomputedAllowedPattern != null) {
                     precomputedAllowedPattern[p]
                 } else {
-                    tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p])
+                    tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p], data.patternAgency[p])
                 }
                 if (!lineAllowed) continue
                 val pos = data.stopPatternPosAt(idx)
@@ -4014,13 +4015,23 @@ class RaptorEngine(
                         for (l in tripSettings.excludedLines) add(l.trim().uppercase())
                     }
                 }
+                val excludedAgenciesLower = if (tripSettings.excludedAgencies.isEmpty()) {
+                    null
+                } else {
+                    HashSet<String>(tripSettings.excludedAgencies.size * 2).apply {
+                        for (a in tripSettings.excludedAgencies) add(a.trim().lowercase())
+                    }
+                }
                 val excludeBuses = tripSettings.excludeBuses
                 val enabledModes = tripSettings.enabledTransportModes
                 for (p in 0 until patternCount) {
                     val shortName = data.patternRouteShortName[p]
                     val routeType = data.patternRouteType[p]
                     val excluded = excludedUpper != null && shortName.trim().uppercase() in excludedUpper
+                    val agencyAllowed = excludedAgenciesLower == null ||
+                        CarrierGroup.resolve(data.patternAgency[p], routeType, shortName).key !in excludedAgenciesLower
                     allowedPattern[p] = !excluded &&
+                        agencyAllowed &&
                         !(excludeBuses && (routeType == 3 || routeType == 700)) &&
                         TransportMode.matches(routeType, shortName, enabledModes)
                 }
@@ -5860,7 +5871,7 @@ class RaptorEngine(
                 val boardPos = data.stopPatternPosAt(k)
                 val pStopCount = data.patternStopCount(patternIdx)
                 if (boardPos >= pStopCount - 1) continue
-                if (!tripSettings.isLineAllowed(data.patternRouteType[patternIdx], data.patternRouteShortName[patternIdx])) {
+                if (!tripSettings.isLineAllowed(data.patternRouteType[patternIdx], data.patternRouteShortName[patternIdx], data.patternAgency[patternIdx])) {
                     continue
                 }
 
@@ -6066,7 +6077,7 @@ class RaptorEngine(
             val pEnd = data.stopPatternEnd(stopIdx)
             for (idx in pStart until pEnd) {
                 val p = data.stopPatternAt(idx)
-                if (!tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p])) continue
+                if (!tripSettings.isLineAllowed(data.patternRouteType[p], data.patternRouteShortName[p], data.patternAgency[p])) continue
                 val pos = data.stopPatternPosAt(idx)
                 if (pos >= data.patternStopCount(p) - 1) continue
                 val tStart = data.patternTripStart(p)

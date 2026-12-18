@@ -850,7 +850,7 @@ private val RussianStrings = AppStrings(
         "Время в пути $pure мин ($extra). Билет $pureLbl впритык — советуем $recLbl ($price)."
     },
     filterRail = "Поезда",
-    railTicketBadgeShort = "Билет KW / POLREGIO",
+    railTicketBadgeShort = "KW / PR",
     railTicketNoticeWithinPoznan = "На поезд нужен отдельный билет KW / POLREGIO (разовые билеты ZTM и tPortmonetka в поезде не действуют; действует только проездной ZTM в границах Познани)",
     railTicketNoticeOutsidePoznan = "На поезд за пределы Познани нужен отдельный билет KW / POLREGIO (тариф ZTM не действует)",
     navMap = "Карта",
@@ -1215,7 +1215,7 @@ private val UkrainianStrings = AppStrings(
         "Час у дорозі $pure хв ($extra). Квиток $pureLbl впритул — радимо $recLbl ($price)."
     },
     filterRail = "Поїзди",
-    railTicketBadgeShort = "Квиток KW / POLREGIO",
+    railTicketBadgeShort = "KW / PR",
     railTicketNoticeWithinPoznan = "На поїзд потрібен окремий квиток KW / POLREGIO (разові квитки ZTM і tPortmonetka в поїзді не діють; діє лише проїзний ZTM у межах Познані)",
     railTicketNoticeOutsidePoznan = "На поїзд за межі Познані потрібен окремий квиток KW / POLREGIO (тариф ZTM не діє)",
     navMap = "Карта",
@@ -1626,7 +1626,7 @@ private val PolishStrings = AppStrings(
         "Czas jazdy $pure min ($extra). Bilet $pureLbl jest na styk — zalecamy $recLbl ($price)."
     },
     filterRail = "Pociągi",
-    railTicketBadgeShort = "Bilet KW / POLREGIO",
+    railTicketBadgeShort = "KW / PR",
     railTicketNoticeWithinPoznan = "Na pociąg potrzebny jest osobny bilet KW / POLREGIO (jednorazowe bilety ZTM i tPortmonetka nie obowiązują w pociągu; obowiązuje wyłącznie bilet okresowy ZTM w granicach Poznania)",
     railTicketNoticeOutsidePoznan = "Na pociąg poza granice Poznania potrzebny jest osobny bilet KW / POLREGIO (taryfa ZTM nie obowiązuje)",
     navMap = "Mapa",
@@ -2040,7 +2040,7 @@ private val EnglishStrings = AppStrings(
         "Ride time $pure min ($extra). A $pureLbl ticket is tight — we recommend $recLbl ($price)."
     },
     filterRail = "Trains",
-    railTicketBadgeShort = "KW / POLREGIO ticket",
+    railTicketBadgeShort = "KW / PR",
     railTicketNoticeWithinPoznan = "A separate KW / POLREGIO ticket is required for the train (single ZTM tickets and tPortmonetka are not valid on trains; only ZTM period passes are valid within Poznań)",
     railTicketNoticeOutsidePoznan = "A separate KW / POLREGIO ticket is required for trains outside Poznań (ZTM fare is not valid)",
     navMap = "Map",
@@ -2435,7 +2435,7 @@ private val GermanStrings = AppStrings(
         "Fahrzeit $pure Min. ($extra). Ein $pureLbl-Ticket ist knapp — empfohlen: $recLbl ($price)."
     },
     filterRail = "Züge",
-    railTicketBadgeShort = "KW / POLREGIO Ticket",
+    railTicketBadgeShort = "KW / PR",
     railTicketNoticeWithinPoznan = "Für den Zug ist ein separates KW / POLREGIO-Ticket erforderlich (ZTM-Einzeltickets und tPortmonetka gelten im Zug nicht; nur ZTM-Zeitkarten gelten innerhalb von Poznań)",
     railTicketNoticeOutsidePoznan = "Für den Zug außerhalb von Poznań ist ein separates KW / POLREGIO-Ticket erforderlich (ZTM-Tarif gilt nicht)",
     navMap = "Karte",

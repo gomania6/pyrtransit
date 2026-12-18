@@ -216,6 +216,14 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesRepository.toggleExcludedZone(zone) }
     }
 
+    fun toggleExcludedAgency(agencyKey: String) {
+        viewModelScope.launch { preferencesRepository.toggleExcludedAgency(agencyKey) }
+    }
+
+    fun clearExcludedAgencies() {
+        viewModelScope.launch { preferencesRepository.clearExcludedAgencies() }
+    }
+
     fun setLowFloorOnly(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setLowFloorOnly(enabled) }
     }

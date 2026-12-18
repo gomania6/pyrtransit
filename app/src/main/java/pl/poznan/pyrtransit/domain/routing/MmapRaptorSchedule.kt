@@ -177,6 +177,13 @@ class MmapRaptorSchedule(
         }
     }
 
+    override val patternAgency: Array<String> by lazy {
+        Array(patternCount) { p ->
+            val rIdx = store.patternRouteUiIdx(p)
+            uiCache.routeUiByIdx.getOrNull(rIdx)?.agency ?: "ZTM"
+        }
+    }
+
     override fun patternShapeId(patternIdx: Int): String {
         val rIdx = store.patternRouteUiIdx(patternIdx)
         return uiCache.routeUiByIdx.getOrNull(rIdx)?.shapeId ?: ""

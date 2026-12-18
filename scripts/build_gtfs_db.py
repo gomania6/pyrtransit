@@ -45,10 +45,11 @@ ZTM_GTFS_CATALOG_URL = "https://www.ztm.poznan.pl/pl/dla-deweloperow/gtfsFiles"
 ZTM_ARCHIVE_FILENAME_RE = re.compile(r"(\d{8})_(\d{8})\.zip")
 POLISH_TRAINS_GTFS_URL = "https://mkuran.pl/gtfs/polish_trains.zip"
 KW_FALLBACK_GTFS_URL = "http://ws.kolejewlkp.pl:83/gtfs_kw.zip"
-SKA_GTFS_URLS = (
-    "https://mkuran.pl/gtfs/swarzedz.zip",
-    "https://otwartedane.metropoliapoznan.pl/gtfs/swarzedz.zip",
-)
+# Все 18 линий Swarzędzka Komunikacja Autobusowa (SPK, 400–499, agency_id=11)
+# официально входят в основной GTFS ZTM Poznań; внешние URL (mkuran.pl / otwartedane) более не существуют.
+# Внешний SKA ZIP по-прежнему можно передать вручную через --ska-zip / --ska-url / SKA_GTFS_URL.
+SKA_GTFS_URLS: tuple[str, ...] = ()
+SPK_SWARZEDZ_AGENCY_ID = "11"
 RAIL_AGENCIES = {"KW", "PR"}
 RAIL_ID_PREFIX = "rail_"
 SKA_ID_PREFIX = "ska_"
@@ -661,6 +662,7 @@ def parse_ztm_feed(
     id_prefix: str = "",
     min_date: dt.date | None = None,
     max_date: dt.date | None = None,
+    on_demand_stop_ids: set[str] | None = None,
 ) -> set[str]:
     ztm_route_short_names: set[str] = set()
     with zipfile.ZipFile(zip_path, "r") as zf:
@@ -672,10 +674,11 @@ def parse_ztm_feed(
             if not rid:
                 continue
             short = (r.get("route_short_name") or rid).strip()
+            agency_id = (r.get("agency_id") or "").strip() or "ZTM"
             ztm_route_short_names.add(short.upper())
             routes[rid] = RouteRec(
                 route_id=rid,
-                agency="ZTM",
+                agency=agency_id,
                 short_name=short,
                 long_name=r.get("route_long_name", ""),
                 route_type=int(r.get("route_type") or 3),
@@ -735,6 +738,8 @@ def parse_ztm_feed(
                 | (2 if pickup_type == 1 else 0)
                 | (4 if drop_off_type == 1 else 0)
             )
+            if on_demand_stop_ids is not None and (flags & 1) != 0:
+                on_demand_stop_ids.add(sid)
             st_by_trip[tid].append((seq, sid, arr_sec, dep_sec, flags))
 
         used_shape_ids: set[str] = set()
@@ -960,6 +965,7 @@ def parse_ska_feed(
     routes: dict[str, RouteRec],
     trips: list[TripRec],
     shapes: dict[str, list[tuple[int, float, float]]],
+    on_demand_stop_ids: set[str] | None = None,
 ) -> tuple[int, int, int]:
     """Добавляет SKA (400–499, дедупликация с ZTM по номеру и общим остановкам <= 25 м)."""
     with zipfile.ZipFile(ska_zip_path, "r") as zf:
@@ -1098,6 +1104,10 @@ def parse_ska_feed(
             t = raw_trips[tid]
             sts = sorted(st_by_trip[tid], key=lambda x: x[0])
             mapped_sts = [(seq, stop_id_map[sid], arr, dep, fl) for seq, sid, arr, dep, fl in sts]
+            if on_demand_stop_ids is not None:
+                for _, mapped_sid, _, _, fl in mapped_sts:
+                    if (fl & 1) != 0:
+                        on_demand_stop_ids.add(mapped_sid)
             last_name = (raw_stops[sts[-1][1]].get("stop_name") or "").strip()
             shid = t.get("shape_id", "")
             trips.append(TripRec(
@@ -1174,6 +1184,7 @@ def build_hybrid_artifacts(
     trips: list[TripRec] = []
     shapes: dict[str, list[tuple[int, float, float]]] = {}
     raw_transfers: list[tuple[str, str, int]] = []
+    on_demand_stop_ids: set[str] = set()
 
     if next_ztm_zip_path is not None and next_ztm_zip_path.exists() and transition_date is not None:
         cutoff_date = transition_date - dt.timedelta(days=1)
@@ -1194,6 +1205,7 @@ def build_hybrid_artifacts(
             raw_transfers,
             id_prefix="cur_",
             max_date=cutoff_date,
+            on_demand_stop_ids=on_demand_stop_ids,
         )
         next_names = parse_ztm_feed(
             next_ztm_zip_path,
@@ -1205,10 +1217,20 @@ def build_hybrid_artifacts(
             raw_transfers,
             id_prefix="next_",
             min_date=transition_date,
+            on_demand_stop_ids=on_demand_stop_ids,
         )
         ztm_short_names = cur_names | next_names
     else:
-        ztm_short_names = parse_ztm_feed(zip_path, today, stops, routes, trips, shapes, raw_transfers)
+        ztm_short_names = parse_ztm_feed(
+            zip_path,
+            today,
+            stops,
+            routes,
+            trips,
+            shapes,
+            raw_transfers,
+            on_demand_stop_ids=on_demand_stop_ids,
+        )
     ztm_trips_count = len(trips)
     day0_ztm_trips = sum(1 for t in trips if (t.service_mask & 1) != 0)
     print(f"ZTM trips merged: total={ztm_trips_count}, active today ({today.isoformat()}, bit 0)={day0_ztm_trips}")
@@ -1228,9 +1250,27 @@ def build_hybrid_artifacts(
     if ska_zip_path is not None and ska_zip_path.exists():
         print(f"Merging Swarzędz SKA GTFS (400-499, deduplicated) from {ska_zip_path}...")
         ska_stops_count, ska_routes_count, ska_trips_count = parse_ska_feed(
-            ska_zip_path, today, ztm_short_names, stops, routes, trips, shapes
+            ska_zip_path, today, ztm_short_names, stops, routes, trips, shapes,
+            on_demand_stop_ids=on_demand_stop_ids,
         )
-        print(f"Merged SKA: {ska_stops_count} stops, {ska_routes_count} routes, {ska_trips_count} trips.")
+        print(f"Merged external SKA: {ska_stops_count} stops, {ska_routes_count} routes, {ska_trips_count} trips.")
+
+    # Учитываем в статистике линии SPK Swarzędz (agency_id = "11"), официально входящие в GTFS ZTM Poznań
+    spk_stop_ids: set[str] = set()
+    spk_route_ids: set[str] = set()
+    spk_trips = 0
+    for tr in trips:
+        r = routes.get(tr.route_id)
+        if r is not None and r.agency == SPK_SWARZEDZ_AGENCY_ID:
+            spk_trips += 1
+            spk_route_ids.add(tr.route_id)
+            for _, sid, _, _, _ in tr.stop_times:
+                spk_stop_ids.add(sid)
+    if spk_trips > 0:
+        ska_stops_count += len(spk_stop_ids)
+        ska_routes_count += len(spk_route_ids)
+        ska_trips_count += spk_trips
+        print(f"Included SPK Swarzędz (ZTM agency_id={SPK_SWARZEDZ_AGENCY_ID}): {len(spk_stop_ids)} stops, {len(spk_route_ids)} routes, {spk_trips} trips.")
 
     # Оставляем только остановки, реально используемые хотя бы в одном рейсе (или при наличии пересадок)
     used_stop_ids: set[str] = set()
@@ -1317,7 +1357,7 @@ def build_hybrid_artifacts(
         fl = _encode_zone_bits(st.zone_id)
         if st.is_rail:
             fl |= (1 << 3)
-        if _is_on_demand_name(st.stop_name):
+        if _is_on_demand_name(st.stop_name) or sid in on_demand_stop_ids:
             fl |= (1 << 4)
         fl |= ((stop_group_ids[idx] & 0xFFFF) << 16)
         stop_flags[idx] = fl
@@ -1808,7 +1848,12 @@ def run_self_test() -> None:
         ztm_zip = tmp_path / "ztm.zip"
         with zipfile.ZipFile(ztm_zip, "w") as zf:
             zf.writestr("agency.txt", "agency_id,agency_name,agency_url,agency_timezone\nztm,ZTM Poznan,https://ztm.poznan.pl,Europe/Warsaw\n")
-            zf.writestr("routes.txt", "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n10,ztm,10,Debiec - Blazejewa,0,0066CC\n")
+            zf.writestr(
+                "routes.txt",
+                "route_id,agency_id,route_short_name,route_long_name,route_type,route_color\n"
+                "10,2,10,Debiec - Blazejewa,0,0066CC\n"
+                "401,11,401,Rondo Srodka - Swarzedz,3,0B6E4F\n",
+            )
             zf.writestr(
                 "stops.txt",
                 "stop_id,stop_code,stop_name,stop_lat,stop_lon,zone_id,platform_code\n"
@@ -1827,17 +1872,20 @@ def run_self_test() -> None:
                 "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n"
                 "10,SVC1,T_LATE,Blazejewa,0,SH1\n"
                 "10,SVC1,T_EARLY,Blazejewa,0,SH1\n"
-                "10,SVC_OLD,T_EXPIRED,Blazejewa,0,SH1\n",
+                "10,SVC_OLD,T_EXPIRED,Blazejewa,0,SH1\n"
+                "401,SVC1,T_SPK,Swarzedz,0,SH1\n",
             )
             zf.writestr(
                 "stop_times.txt",
-                "trip_id,arrival_time,departure_time,stop_id,stop_sequence\n"
-                "T_LATE,09:00:00,09:00:00,S1,1\n"
-                "T_LATE,09:04:00,09:04:00,S2,2\n"
-                "T_EARLY,08:00:00,08:00:00,S1,1\n"
-                "T_EARLY,08:04:00,08:04:00,S2,2\n"
-                "T_EXPIRED,10:00:00,10:00:00,S1,1\n"
-                "T_EXPIRED,10:04:00,10:04:00,S2,2\n",
+                "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n"
+                "T_LATE,09:00:00,09:00:00,S1,1,0,0\n"
+                "T_LATE,09:04:00,09:04:00,S2,2,0,0\n"
+                "T_EARLY,08:00:00,08:00:00,S1,1,0,0\n"
+                "T_EARLY,08:04:00,08:04:00,S2,2,0,0\n"
+                "T_EXPIRED,10:00:00,10:00:00,S1,1,0,0\n"
+                "T_EXPIRED,10:04:00,10:04:00,S2,2,0,0\n"
+                "T_SPK,08:30:00,08:30:00,S1,1,0,0\n"
+                "T_SPK,08:40:00,08:40:00,S2,2,3,3\n",
             )
             zf.writestr(
                 "shapes.txt",
@@ -1849,9 +1897,10 @@ def run_self_test() -> None:
 
         out_dir = tmp_path / "out"
         meta = build_hybrid_artifacts(ztm_zip, out_dir)
-        assert meta["trips_count"] == 2, f"Expected 2 active trips (expired dropped), got {meta['trips_count']}"
-        assert meta["patterns_count"] == 1
+        assert meta["trips_count"] == 3, f"Expected 3 active trips (expired dropped), got {meta['trips_count']}"
+        assert meta["patterns_count"] == 2
         assert meta["stops_count"] == 2  # S3 unused in trips
+        assert meta["ska_routes_count"] == 1 and meta["ska_trips_count"] == 1 and meta["ska_stops_count"] == 2
 
         raw = (out_dir / "raptor_engine.bin").read_bytes()
         magic, ver, base_day, crc, n_stops, n_pat, n_trips, n_st, n_tr, off_s, off_p, off_t, off_st, off_tr, off_rt, tot = struct.unpack_from(
@@ -1865,9 +1914,14 @@ def run_self_test() -> None:
         struct.pack_into("<I", zeroed, 12, 0)
         assert (zlib.crc32(zeroed) & 0xFFFFFFFF) == crc, "CRC32 mismatch!"
 
-        # Check trips sorted by departure (T_EARLY 28800 before T_LATE 32400)
+        # Check on_demand bit (1 << 4) propagated from stop_times pickup/dropoff=3 even without 'n/ż' in name
+        total_sp = struct.unpack_from("<i", raw, off_s + n_stops * 4)[0]
+        s_flags = struct.unpack_from(f"<{n_stops}i", raw, off_s + (n_stops + 1 + total_sp) * 4)
+        assert (s_flags[0] & (1 << 4)) == 0 and (s_flags[1] & (1 << 4)) != 0, f"Expected S2 on_demand bit set, got {s_flags}"
+
+        # Check trips sorted by departure within pattern 0 (T_EARLY 28800 before T_LATE 32400)
         first_deps = struct.unpack_from(f"<{n_trips}i", raw, off_t + n_trips * 8)
-        assert first_deps == (28800, 32400), f"Expected sorted departures, got {first_deps}"
+        assert first_deps[:2] == (28800, 32400), f"Expected sorted departures, got {first_deps}"
 
         # Check RtLookup binary search
         rt_hashes = struct.unpack_from(f"<{n_trips}q", raw, off_rt)
@@ -1876,8 +1930,10 @@ def run_self_test() -> None:
         pos = rt_hashes.index(target_h)
         assert rt_idxs[pos] == 1  # second trip in pattern
 
-        # Check ui_meta.db FTS5 and latitude-sorted stop ordering
+        # Check ui_meta.db FTS5, real agency_id preservation and latitude-sorted stop ordering
         conn = sqlite3.connect(str(out_dir / "ui_meta.db"))
+        agencies_map = dict(conn.execute("SELECT route_id, agency FROM routes_ui").fetchall())
+        assert agencies_map == {"10": "2", "401": "11"}, f"Expected real agency_ids, got {agencies_map}"
         stop_lats = [r[0] for r in conn.execute("SELECT lat FROM stops_ui ORDER BY raptor_stop_idx ASC").fetchall()]
         assert stop_lats == sorted(stop_lats), f"Expected stops sorted by lat, got {stop_lats}"
         hits = conn.execute("SELECT stop_name FROM stops_fts WHERE stops_fts MATCH 'kaponiera*'").fetchall()
@@ -1939,12 +1995,12 @@ def run_self_test() -> None:
             next_ztm_zip_path=ztm_next_zip,
             transition_date=transition_day,
         )
-        assert merged_meta["trips_count"] == 3, f"Expected 2 cur_ + 1 next_ trips, got {merged_meta['trips_count']}"
+        assert merged_meta["trips_count"] == 4, f"Expected 3 cur_ + 1 next_ trips, got {merged_meta['trips_count']}"
         raw_m = (merged_dir / "raptor_engine.bin").read_bytes()
         _, _, _, _, _, _, m_trips, _, _, _, _, m_off_t, _, _, m_off_rt, _ = struct.unpack_from("<4sIiI12i", raw_m, 0)
         m_masks = struct.unpack_from(f"<{m_trips}Q", raw_m, m_off_t)
         # cur_ trips must be active ONLY on day 0 (mask == 1), next_ trip ONLY on day >= 1 ((mask & 1) == 0)
-        assert sorted(m & 1 for m in m_masks) == [0, 1, 1], f"Unexpected day-0 masks: {m_masks}"
+        assert sorted(m & 1 for m in m_masks) == [0, 1, 1, 1], f"Unexpected day-0 masks: {m_masks}"
         assert all((m & ~1) == 0 for m in m_masks if (m & 1) == 1), f"cur_ trip leaked past transition date: {m_masks}"
         m_rt_hashes = set(struct.unpack_from(f"<{m_trips}q", raw_m, m_off_rt))
         assert fnv1a_64_signed("cur_T_EARLY") in m_rt_hashes

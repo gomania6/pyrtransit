@@ -77,9 +77,11 @@ data class HomeUiState(
     val isSearchingAddresses: Boolean = false,
     val plannedTime: PlannedTime = PlannedTime(),
     val hasActiveFilters: Boolean = false,
+    val excludedAgencies: Set<String> = emptySet(),
 
     val nearbyBoards: List<NearbyStopBoard> = emptyList(),
     val userLocation: UserLocation? = null,
+    val isResolvingGpsFrom: Boolean = false,
     val isRefreshing: Boolean = false,
     val graphReady: Boolean = false,
     val scheduleCheckCompleted: Boolean = false,
@@ -230,7 +232,12 @@ class HomeViewModel(
         refreshDashboard()
         viewModelScope.launch {
             preferencesRepository.appSettings.collect { settings ->
-                _uiState.update { it.copy(hasActiveFilters = settings.tripSettings.hasActiveFilters) }
+                _uiState.update {
+                    it.copy(
+                        hasActiveFilters = settings.tripSettings.hasActiveFilters,
+                        excludedAgencies = settings.tripSettings.excludedAgencies
+                    )
+                }
             }
         }
     }
@@ -241,6 +248,10 @@ class HomeViewModel(
 
     fun resetPlannedTimeToNow() {
         _uiState.update { it.copy(plannedTime = PlannedTime(TimeQueryMode.DEPART_AT, null)) }
+    }
+
+    fun clearExcludedAgencies() {
+        viewModelScope.launch { preferencesRepository.clearExcludedAgencies() }
     }
 
     fun refreshDashboard() {
@@ -264,8 +275,9 @@ class HomeViewModel(
                 )
             }
 
+            // При загрузке экрана не инициируем активный GPS-запрос — используем только кэшированную позицию.
+            // Активный запрос геолокации выполняется строго по действию пользователя (иконка GPS или «Построить маршрут»).
             val loc = locationProvider.getLastKnownLocationSync()
-                ?: (locationProvider.getStrictCurrentLocation() as? StrictLocationResult.Success)?.location
             _uiState.update {
                 it.copy(
                     userLocation = loc,
@@ -645,10 +657,61 @@ class HomeViewModel(
             it.copy(
                 fromEndpoint = null,
                 fromQuery = "",
+                isResolvingGpsFrom = false,
                 matchedFrequentPlaces = emptyList(),
                 searchResults = emptyList(),
                 addressResults = emptyList()
             )
+        }
+    }
+
+    /**
+     * Явный выбор текущей GPS-геолокации в поле «Откуда» по клику на иконку GPS.
+     * Вызывается только после пользовательского действия и проверки [GpsReadiness].
+     */
+    fun resolveCurrentGpsAsFrom(fallbackLabel: String) {
+        if (_uiState.value.isResolvingGpsFrom) return
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isResolvingGpsFrom = true,
+                    activeField = null,
+                    matchedFrequentPlaces = emptyList(),
+                    searchResults = emptyList(),
+                    addressResults = emptyList()
+                )
+            }
+            val gpsPair = fetchCurrentGpsPair()
+            if (gpsPair == null) {
+                _uiState.update {
+                    it.copy(
+                        fromEndpoint = null,
+                        fromQuery = "",
+                        isResolvingGpsFrom = false
+                    )
+                }
+                return@launch
+            }
+            val (lat, lon) = gpsPair
+            val nearbyStops = runCatching { transitGraphRepository.searchStopGroups("", limit = 100) }
+                .getOrDefault(emptyList())
+            val resolvedAddress = runCatching {
+                reverseGeocoder.reverseGeocode(lat, lon, nearbyStops)
+            }.getOrNull() ?: AddressResult(
+                id = "gps_${lat}_${lon}",
+                displayName = fallbackLabel,
+                subtitle = "",
+                latitude = lat,
+                longitude = lon
+            )
+            _uiState.update {
+                it.copy(
+                    fromEndpoint = RouteEndpoint.Address(resolvedAddress),
+                    fromQuery = resolvedAddress.displayName,
+                    isResolvingGpsFrom = false,
+                    activeField = null
+                )
+            }
         }
     }
 

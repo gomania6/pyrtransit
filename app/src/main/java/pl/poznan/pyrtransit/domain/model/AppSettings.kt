@@ -132,6 +132,61 @@ enum class TransportMode(val key: String, val gtfsRouteType: Int?) {
     }
 }
 
+/**
+ * Компактные группы перевозчиков для фильтрации маршрутов в UI и RAPTOR.
+ * В базе `ui_meta.db` при этом сохраняется реальный `agency_id` из GTFS (`2`, `11`, `16`, `KW`, `REG` и т.д.),
+ * поэтому при необходимости группировку можно расширить без пересборки базы.
+ */
+enum class CarrierGroup(val key: String) {
+    ZTM_MPK("ztm_mpk"),
+    KW("kw"),
+    POLREGIO("polregio"),
+    SPK_SWARZEDZ("spk_swarzedz"),
+    PKS("pks"),
+    SUBURBAN_ZTM("suburban_ztm");
+
+    companion object {
+        val ALL: Set<CarrierGroup> = entries.toSet()
+
+        private val SPK_LEGACY_LINES: Set<String> = setOf(
+            "400", "401", "405", "406", "407", "412",
+            "484", "485", "486", "490", "491", "492", "493", "494", "495", "497", "498", "499"
+        )
+
+        fun fromKey(key: String): CarrierGroup? =
+            entries.firstOrNull { it.key.equals(key.trim(), ignoreCase = true) }
+
+        fun resolve(agency: String?, routeType: Int, shortName: String): CarrierGroup {
+            val upper = agency?.trim()?.uppercase(Locale.ROOT).orEmpty()
+            val lineUpper = shortName.trim().uppercase(Locale.ROOT)
+
+            // 1. Региональные поезда (KW / Polregio)
+            if (upper == "KW" || upper.contains("KOLEJE")) return KW
+            if (upper == "REG" || upper == "PR" || upper.contains("POLREGIO")) return POLREGIO
+            if (routeType == 2 || routeType == 100 || routeType == 109) {
+                return if (lineUpper.startsWith("PR") || lineUpper.startsWith("R")) POLREGIO else KW
+            }
+
+            // 2. Реальные agency_id из официального GTFS ZTM Poznań
+            when (upper) {
+                "2" -> return ZTM_MPK
+                "11", "SKA" -> return SPK_SWARZEDZ
+                "16" -> return PKS
+                "4", "5", "6", "7", "8", "9", "10", "12", "13", "14", "15", "17" -> return SUBURBAN_ZTM
+            }
+
+            // 3. Fallback для уже скачанных legacy-баз (где agency == "ZTM" или пусто)
+            if (lineUpper.contains("PKS")) return PKS
+            if (lineUpper in SPK_LEGACY_LINES) return SPK_SWARZEDZ
+            val digits = lineUpper.takeWhile { it.isDigit() }.toIntOrNull()
+            if (digits != null && digits >= 300 && routeType != 0 && routeType != 900) {
+                return SUBURBAN_ZTM
+            }
+            return ZTM_MPK
+        }
+    }
+}
+
 data class TripSettings(
     val routePreference: RoutePreference = RoutePreference.BEST,
     val avoidTransfers: Boolean = false,
@@ -140,6 +195,7 @@ data class TripSettings(
     val excludedLines: Set<String> = emptySet(),
     val preferredLines: Set<String> = emptySet(),
     val excludedZones: Set<String> = emptySet(),
+    val excludedAgencies: Set<String> = emptySet(),
     val lowFloorOnly: Boolean = false,
     val minTransferMinutes: Int = RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES,
     val allowRiskyTransfers: Boolean = false,
@@ -211,9 +267,18 @@ data class TripSettings(
         }
     }
 
-    fun isLineAllowed(routeType: Int, shortName: String): Boolean {
+    fun isAgencyAllowed(agency: String?, routeType: Int, shortName: String): Boolean {
+        if (excludedAgencies.isEmpty()) return true
+        val group = CarrierGroup.resolve(agency, routeType, shortName)
+        return excludedAgencies.none { it.trim().equals(group.key, ignoreCase = true) }
+    }
+
+    fun isLineAllowed(routeType: Int, shortName: String, agency: String? = null): Boolean {
         val normalized = shortName.trim().uppercase()
         if (excludedLines.any { it.trim().equals(normalized, ignoreCase = true) }) {
+            return false
+        }
+        if (!isAgencyAllowed(agency, routeType, shortName)) {
             return false
         }
         if (excludeBuses && (routeType == 3 || routeType == 700)) {
@@ -244,6 +309,7 @@ data class TripSettings(
             if (excludedLines.isNotEmpty()) count++
             if (preferredLines.isNotEmpty()) count++
             if (excludedZones.isNotEmpty()) count++
+            if (excludedAgencies.isNotEmpty()) count++
             if (lowFloorOnly) count++
             if (minTransferMinutes != RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES) count++
             if (allowRiskyTransfers) count++

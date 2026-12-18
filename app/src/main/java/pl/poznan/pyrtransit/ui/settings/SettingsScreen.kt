@@ -124,6 +124,7 @@ import pl.poznan.pyrtransit.data.notifications.BatteryOptimizationHelper
 import pl.poznan.pyrtransit.domain.model.AppLanguage
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.AppVisualStyle
+import pl.poznan.pyrtransit.domain.model.CarrierGroup
 import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.model.TransportMode
@@ -168,6 +169,9 @@ import pl.poznan.pyrtransit.ui.localization.devModeVehiclesCountLabel
 import pl.poznan.pyrtransit.ui.designsystem.PyrTextField
 import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.carrierGroupLabel
+import pl.poznan.pyrtransit.ui.localization.excludeCarriersSubtitle
+import pl.poznan.pyrtransit.ui.localization.excludeCarriersTitle
 import pl.poznan.pyrtransit.ui.localization.autoUpdateWifiOnlyDesc
 import pl.poznan.pyrtransit.ui.localization.autoUpdateWifiOnlyTitle
 import pl.poznan.pyrtransit.ui.localization.mobileDataAutoSyncNote
@@ -677,6 +681,42 @@ private fun SettingsRootContent(
                                 selected = zone in trip.excludedZones,
                                 onClick = { viewModel.toggleExcludedZone(zone) },
                                 label = { Text("${s.zonePrefix} $zone") }
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = s.excludeCarriersTitle(),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = s.excludeCarriersSubtitle(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        CarrierGroup.entries.forEach { group ->
+                            val isBlocked = group.key in trip.excludedAgencies
+                            FilterChip(
+                                selected = isBlocked,
+                                onClick = { viewModel.toggleExcludedAgency(group.key) },
+                                leadingIcon = if (isBlocked) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Default.Close,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                                label = { Text(s.carrierGroupLabel(group)) }
                             )
                         }
                     }

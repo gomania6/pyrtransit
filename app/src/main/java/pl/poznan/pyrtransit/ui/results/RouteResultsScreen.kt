@@ -39,6 +39,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1557,21 +1558,24 @@ private fun MinimalJourneyCard(
         modifier = modifier
             .fillMaxWidth()
             .alpha(if (isDeparted) 0.58f else 1f),
-        contentPadding = PaddingValues(start = 12.dp, end = 16.dp, top = 11.dp, bottom = 11.dp)
+        shape = RoundedCornerShape(18.dp),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 13.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 52.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Левая колонка: компактные цифры и подпись «мин» ровно по нижней базовой линии цифр
+            // Левая колонка: статус отправления сверху, крупное время / обратный отсчёт снизу
             Column(
-                modifier = Modifier.widthIn(min = 68.dp, max = 92.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                modifier = Modifier.widthIn(min = 72.dp, max = 94.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     Text(
                         text = when {
@@ -1580,8 +1584,8 @@ private fun MinimalJourneyCard(
                             isOverHour -> s.onSchedule
                             else -> s.departingCaption
                         },
-                        fontSize = 9.5.sp,
-                        lineHeight = 11.5.sp,
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
                         color = if (isDepartingNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = if (isDepartingNow) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
@@ -1601,8 +1605,9 @@ private fun MinimalJourneyCard(
                     if (isOverHour) {
                         Text(
                             text = TimeFormatUtils.formatClock(predictedDepSec),
-                            fontSize = 24.sp,
-                            lineHeight = 26.sp,
+                            fontSize = 26.sp,
+                            lineHeight = 29.sp,
+                            letterSpacing = (-0.5).sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -1611,9 +1616,9 @@ private fun MinimalJourneyCard(
                     } else if (isDepartingNow) {
                         Text(
                             text = "<1",
-                            fontSize = 30.sp,
+                            fontSize = 28.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 32.sp,
+                            lineHeight = 31.sp,
                             color = departingNowColor,
                             maxLines = 1,
                             softWrap = false,
@@ -1621,8 +1626,8 @@ private fun MinimalJourneyCard(
                         )
                         Text(
                             text = s.minShort,
-                            fontSize = 11.sp,
-                            lineHeight = 13.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1632,9 +1637,9 @@ private fun MinimalJourneyCard(
                     } else {
                         Text(
                             text = if (isDeparted) "-${deltaMins.coerceAtLeast(1)}" else "$deltaMins",
-                            fontSize = if (isDeparted) 27.sp else 30.sp,
+                            fontSize = if (isDeparted) 25.sp else 28.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 32.sp,
+                            lineHeight = 31.sp,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false,
@@ -1642,8 +1647,8 @@ private fun MinimalJourneyCard(
                         )
                         Text(
                             text = s.minShort,
-                            fontSize = 11.sp,
-                            lineHeight = 13.sp,
+                            fontSize = 12.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1655,26 +1660,31 @@ private fun MinimalJourneyCard(
             }
 
             // Центральная колонка (weight(1f)):
-            // 1-я строка: крупные бейджи линий (FlowRow — не обрезаются при 3+ пересадках)
-            // 2-я строка: 🚶 X мин (отпр + сдвиг) · длит · (приб)
-            val isCompactLegs = journey.transitLegs.size >= 3
+            // 1-я строка: пилюли линий в один ряд (при >2 линиях иконки скрываются, чтобы не было переноса)
+            // 2-я строка: чистая однострочная шкала времени 00:30 · 47 мин · 01:17
+            val isCompactLegs = journey.transitLegs.size > 2
             val initialWalkMins = journey.displayedInitialWalkMinutes
             val transitDurationMins = journey.displayedTransitSpanMinutes
+            val compactMinUnit = s.minShort.take(1)
+            val useCompactTimeline = initialWalkMins > 0 || isEarlyDep || isLateDep
             val compactTransitDur = if (transitDurationMins >= 60) {
                 val h = transitDurationMins / 60
                 val m = transitDurationMins % 60
-                if (m == 0) "$h${s.hourShort}" else "$h${s.hourShort} $m${s.minShort.take(1)}"
+                if (m == 0) "$h${s.hourShort}" else "$h${s.hourShort} $m$compactMinUnit"
+            } else if (useCompactTimeline) {
+                "$transitDurationMins$compactMinUnit"
             } else {
                 "$transitDurationMins ${s.minShort}"
             }
+            val timelineFontSize = if (useCompactTimeline) 11.5.sp else 13.sp
 
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactLegs) 5.dp else 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     journey.transitLegs.forEach { leg ->
                         MinimalLineChip(
@@ -1682,111 +1692,114 @@ private fun MinimalJourneyCard(
                             isTram = leg.isTram,
                             isRail = leg.isRail,
                             compact = isCompactLegs,
-                            showIcon = leg.isRail
+                            showIcon = !isCompactLegs
                         )
                     }
                 }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     if (initialWalkMins > 0) {
-                        Row(
-                            modifier = Modifier.align(Alignment.CenterVertically),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = "$initialWalkMins ${s.minShort}",
-                                fontSize = 10.sp,
-                                lineHeight = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = "$initialWalkMins$compactMinUnit ·",
+                            fontSize = timelineFontSize,
+                            lineHeight = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
+                        )
                     }
                     if (isEarlyDep) {
                         val earlyAccent = earlyWarningAccentColor()
                         Text(
                             text = TimeFormatUtils.formatClock(scheduledDepSec),
-                            fontSize = 9.5.sp,
-                            lineHeight = 12.sp,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textDecoration = TextDecoration.LineThrough,
                             maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            softWrap = false
                         )
-                        CompactTimeBadge(
+                        Text(
                             text = TimeFormatUtils.formatClock(predictedDepSec),
-                            isDeparture = true,
-                            isEarlyWarning = true,
-                            earlyAccent = earlyAccent,
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            fontSize = timelineFontSize,
+                            lineHeight = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = earlyAccent,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Text(
                             text = "-$earlyDisplayMins",
-                            fontSize = 10.sp,
-                            lineHeight = 12.sp,
+                            fontSize = 11.sp,
+                            lineHeight = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = earlyAccent,
                             maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            softWrap = false
                         )
                     } else {
-                        CompactTimeBadge(
+                        Text(
                             text = TimeFormatUtils.formatClock(predictedDepSec),
-                            isDeparture = true,
-                            modifier = Modifier.align(Alignment.CenterVertically)
+                            fontSize = timelineFontSize,
+                            lineHeight = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         if (isLateDep) {
                             Text(
                                 text = "+$lateDisplayMins",
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = DelayRed,
                                 maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.align(Alignment.CenterVertically)
+                                softWrap = false
                             )
                         }
                     }
                     Text(
                         text = "· $compactTransitDur ·",
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
+                        fontSize = timelineFontSize,
+                        lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.align(Alignment.CenterVertically)
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    CompactTimeBadge(
+                    Text(
                         text = TimeFormatUtils.formatClock(predictedArrSec),
-                        isDeparture = false,
-                        modifier = Modifier.align(Alignment.CenterVertically)
+                        fontSize = timelineFontSize,
+                        lineHeight = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.tertiary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
 
-            // Правая колонка (измеряется до weight(1f), поэтому время и цена никогда не обрезаются)
+            // Правая колонка (одинаковая высота карточки даже при наличии бейджа пробок)
+            val hasTrafficBadge = trafficWarning != null
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(if (hasTrafficBadge) 2.dp else 6.dp)
             ) {
                 Text(
                     text = TimeFormatUtils.formatDuration(journey.displayedTotalDurationMinutes, s),
-                    fontSize = 12.sp,
-                    lineHeight = 15.sp,
+                    fontSize = if (hasTrafficBadge) 13.sp else 13.5.sp,
+                    lineHeight = if (hasTrafficBadge) 15.sp else 16.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -1796,12 +1809,12 @@ private fun MinimalJourneyCard(
                     val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
                     val warnFg = if (isDarkCard) DelayAmber else Color(0xFF9A5B00)
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(5.dp),
                         color = DelayAmber.copy(alpha = if (isDarkCard) 0.18f else 0.14f),
                         border = BorderStroke(0.7.dp, DelayAmber.copy(alpha = 0.55f))
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
@@ -1809,12 +1822,12 @@ private fun MinimalJourneyCard(
                                 imageVector = Icons.Default.Warning,
                                 contentDescription = null,
                                 tint = warnFg,
-                                modifier = Modifier.size(11.dp)
+                                modifier = Modifier.size(10.dp)
                             )
                             Text(
                                 text = s.trafficBadgeShort,
-                                fontSize = 9.5.sp,
-                                lineHeight = 11.5.sp,
+                                fontSize = 9.sp,
+                                lineHeight = 11.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = warnFg,
                                 maxLines = 1,
@@ -1827,9 +1840,9 @@ private fun MinimalJourneyCard(
                     if (ticket.showSeparateRailTicketOnlyInResults) {
                         Text(
                             text = s.railTicketBadgeShort,
-                            fontSize = 10.5.sp,
-                            lineHeight = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = if (hasTrafficBadge) 13.5.sp else 14.sp,
+                            lineHeight = if (hasTrafficBadge) 16.sp else 17.sp,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             softWrap = false
@@ -1837,9 +1850,9 @@ private fun MinimalJourneyCard(
                     } else {
                         Text(
                             text = ZtmTicketCalculator.formatPln(bestPricePln),
-                            fontSize = 12.5.sp,
-                            lineHeight = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = if (hasTrafficBadge) 14.sp else 14.5.sp,
+                            lineHeight = if (hasTrafficBadge) 16.sp else 17.sp,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             softWrap = false
@@ -1862,115 +1875,70 @@ private fun MinimalLineChip(
     val isNightLine = TransportMode.isNightLine(shortName)
     val isGlass = isLiquidGlassTheme
     val isZtm = isZtmPoznanTheme
-    val glassPalette = LocalLiquidGlassPalette.current
-    val railAccent = Color(0xFFD32F2F)
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp)
-    ) {
-        if (showIcon) {
-            Icon(
-                imageVector = when {
-                    isRail -> Icons.Default.Train
-                    isTram -> Icons.Default.Tram
-                    else -> Icons.Default.DirectionsBus
-                },
-                contentDescription = null,
-                tint = when {
-                    isRail -> railAccent
-                    isNightLine -> NightBusWhite
-                    isZtm && isTram -> MaterialTheme.colorScheme.primary
-                    isZtm && !isTram -> MaterialTheme.colorScheme.tertiary
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-                modifier = Modifier.size(if (compact) 14.dp else 16.dp)
-            )
-        }
-        Surface(
-            shape = RoundedCornerShape(if (isGlass) 10.dp else 8.dp),
-            color = when {
-                isRail -> railAccent.copy(alpha = if (isGlass) 0.22f else 0.14f)
-                isNightLine -> NightBusWhite
-                isZtm && isTram -> ZtmPoznanGreenLight
-                isZtm -> ZtmPoznanYellow
-                isGlass -> glassPalette.badgeFill
-                else -> Color.Transparent
-            },
-            border = BorderStroke(
-                width = 1.25.dp,
-                color = when {
-                    isRail -> railAccent
-                    isNightLine && isZtm -> ZtmPoznanYellow
-                    isNightLine -> NightBusWhite
-                    isZtm && isTram -> ZtmPoznanYellow
-                    isZtm -> ZtmPoznanGreenLight.copy(alpha = 0.65f)
-                    isGlass -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                    else -> MaterialTheme.colorScheme.outline
-                }
-            )
-        ) {
-            Text(
-                text = shortName,
-                fontSize = if (compact) 14.sp else 15.sp,
-                lineHeight = if (compact) 17.sp else 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = when {
-                    isNightLine -> NightBusOnWhite
-                    isZtm && isTram -> Color.White
-                    isZtm && !isRail -> ZtmPoznanOnYellow
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.padding(
-                    horizontal = if (compact) 8.dp else 10.dp,
-                    vertical = 4.dp
-                )
-            )
-        }
-    }
-}
-
-@Composable
-private fun CompactTimeBadge(
-    text: String,
-    isDeparture: Boolean,
-    modifier: Modifier = Modifier,
-    isEarlyWarning: Boolean = false,
-    earlyAccent: Color = DelayAmber
-) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val glassPalette = LocalLiquidGlassPalette.current
+    val railAccent = if (isDark) Color(0xFFFF6B6B) else Color(0xFFD32F2F)
+
     val containerColor = when {
-        isEarlyWarning -> DelayAmber.copy(alpha = if (isDark) 0.22f else 0.16f)
-        isDeparture -> MaterialTheme.colorScheme.primaryContainer
-        else -> MaterialTheme.colorScheme.tertiaryContainer
+        isRail -> railAccent.copy(alpha = if (isGlass) 0.22f else 0.16f)
+        isNightLine -> NightBusWhite
+        isZtm && isTram -> ZtmPoznanGreenLight
+        isZtm -> ZtmPoznanYellow
+        isGlass -> glassPalette.badgeFill
+        else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val contentColor = when {
-        isEarlyWarning -> earlyAccent
-        isDeparture -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onTertiaryContainer
+        isRail -> railAccent
+        isNightLine -> NightBusOnWhite
+        isZtm && isTram -> Color.White
+        isZtm -> ZtmPoznanOnYellow
+        else -> MaterialTheme.colorScheme.onSurface
     }
-    val borderColor = when {
-        isEarlyWarning -> DelayAmber.copy(alpha = 0.72f)
-        isDeparture -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-        else -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+    val borderStroke = when {
+        isRail -> BorderStroke(1.2.dp, railAccent)
+        isNightLine && isZtm -> BorderStroke(1.25.dp, ZtmPoznanYellow)
+        isNightLine -> null
+        isZtm && isTram -> BorderStroke(1.25.dp, ZtmPoznanYellow)
+        isZtm -> BorderStroke(1.25.dp, ZtmPoznanGreenLight.copy(alpha = 0.65f))
+        isGlass -> BorderStroke(1.1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
+        else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     }
+
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
         color = containerColor,
-        border = BorderStroke(0.9.dp, borderColor)
+        border = borderStroke
     ) {
-        Text(
-            text = text,
-            fontSize = 9.5.sp,
-            lineHeight = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = contentColor,
-            maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 5.5.dp, vertical = 1.5.dp)
-        )
+        Row(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 7.dp else 9.dp,
+                vertical = if (compact) 3.dp else 3.5.dp
+            ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (showIcon) {
+                Icon(
+                    imageVector = when {
+                        isRail -> Icons.Default.Train
+                        isTram -> Icons.Default.Tram
+                        else -> Icons.Default.DirectionsBus
+                    },
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Text(
+                text = shortName,
+                fontSize = if (compact) 13.5.sp else 15.sp,
+                lineHeight = if (compact) 16.sp else 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
     }
 }
 

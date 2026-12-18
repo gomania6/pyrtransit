@@ -57,7 +57,9 @@ class RaptorData(
     val footpathWalkSec: IntArray,
     val footpathDistanceMeters: IntArray,
     /** Пользовательская версия/хэш графа (опционально для тестов и инвалидации кэша) */
-    val customGraphVersionHash: Long? = null
+    val customGraphVersionHash: Long? = null,
+    /** Реальный `agency_id` для каждого паттерна (по умолчанию `"ZTM"` для обратной совместимости тестов) */
+    override val patternAgency: Array<String> = Array(patternCount) { "ZTM" }
 ) : RaptorSchedule {
     override val graphVersionHash: Long by lazy {
         customGraphVersionHash ?: run {

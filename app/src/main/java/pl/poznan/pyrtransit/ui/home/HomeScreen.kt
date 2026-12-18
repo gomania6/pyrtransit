@@ -177,6 +177,8 @@ import pl.poznan.pyrtransit.ui.designsystem.PyrLongClickableCard
 import pl.poznan.pyrtransit.ui.designsystem.PyrTextField
 import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.localization.fromGpsPlaceholder
+import pl.poznan.pyrtransit.ui.localization.toFieldPlaceholder
 import pl.poznan.pyrtransit.ui.localization.navActiveTripBannerTitle
 import pl.poznan.pyrtransit.ui.localization.navCountdownText
 import pl.poznan.pyrtransit.ui.localization.navHeadlineArrived
@@ -492,11 +494,11 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        // Поле 1: Откуда (`PyrTextField`)
+                        // Поле 1: Откуда (`PyrTextField`) — по умолчанию пустое
                         PyrTextField(
                             value = state.fromQuery,
                             onValueChange = viewModel::onFromQueryChange,
-                            placeholder = s.myLocationGps,
+                            placeholder = s.fromGpsPlaceholder(),
                             showSearchIcon = false,
                             minHeight = 40.dp,
                             focusRequester = fromFocusRequester,
@@ -513,29 +515,6 @@ fun HomeScreen(
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary)
                                 )
-                            },
-                            trailingContent = if (state.activeField == ActiveStopField.FROM) {
-                                {
-                                    IconButton(
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            mapPickerField = ActiveStopField.FROM
-                                            scope.launch {
-                                                mapPickerStops = viewModel.getAllStopGroupsForMap()
-                                            }
-                                        },
-                                        modifier = Modifier.size(26.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Map,
-                                            contentDescription = s.pickOnMapLabel,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = PyrTokens.current.accentPrimary
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
                             }
                         )
 
@@ -564,38 +543,15 @@ fun HomeScreen(
                                             .clip(CircleShape)
                                             .background(PyrTokens.current.accentInfo)
                                     )
-                                },
-                                trailingContent = if (state.activeField == ActiveStopField.VIA) {
-                                    {
-                                        IconButton(
-                                            onClick = {
-                                                focusManager.clearFocus()
-                                                mapPickerField = ActiveStopField.VIA
-                                                scope.launch {
-                                                    mapPickerStops = viewModel.getAllStopGroupsForMap()
-                                                }
-                                            },
-                                            modifier = Modifier.size(26.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Map,
-                                                contentDescription = s.pickOnMapLabel,
-                                                modifier = Modifier.size(18.dp),
-                                                tint = PyrTokens.current.accentPrimary
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    null
                                 }
                             )
                         }
 
-                        // Поле 2: Куда (`PyrTextField`) + иконка карты (в режиме поиска)
+                        // Поле 2: Куда (`PyrTextField`)
                         PyrTextField(
                             value = state.toQuery,
                             onValueChange = viewModel::onToQueryChange,
-                            placeholder = s.chooseStopPlaceholder,
+                            placeholder = s.toFieldPlaceholder(),
                             showSearchIcon = false,
                             minHeight = 40.dp,
                             focusRequester = toFocusRequester,
@@ -611,29 +567,6 @@ fun HomeScreen(
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.tertiary)
                                 )
-                            },
-                            trailingContent = if (state.activeField == ActiveStopField.TO) {
-                                {
-                                    IconButton(
-                                        onClick = {
-                                            focusManager.clearFocus()
-                                            mapPickerField = ActiveStopField.TO
-                                            scope.launch {
-                                                mapPickerStops = viewModel.getAllStopGroupsForMap()
-                                            }
-                                        },
-                                        modifier = Modifier.size(26.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Map,
-                                            contentDescription = s.pickOnMapLabel,
-                                            modifier = Modifier.size(18.dp),
-                                            tint = PyrTokens.current.accentPrimary
-                                        )
-                                    }
-                                }
-                            } else {
-                                null
                             }
                         )
                     }
@@ -1108,6 +1041,40 @@ fun HomeScreen(
                             )
                             Text(
                                 text = s.myLocationGps,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                    }
+                }
+
+                state.activeField?.let { fieldForMap ->
+                    item(key = "pick_on_map_row") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    focusManager.clearFocus()
+                                    mapPickerField = fieldForMap
+                                    scope.launch {
+                                        mapPickerStops = viewModel.getAllStopGroupsForMap()
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Map,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = s.pickOnMapLabel,
                                 style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary,

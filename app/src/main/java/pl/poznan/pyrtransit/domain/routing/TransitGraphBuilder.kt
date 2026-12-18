@@ -140,6 +140,7 @@ object TransitGraphBuilder {
         val patternRouteType = IntArray(patternCount)
         val patternRouteColor = arrayOfNulls<String>(patternCount)
         val patternHeadsign = Array(patternCount) { "" }
+        val patternAgency = Array(patternCount) { "ZTM" }
 
         var totalPatternStops = 0
         var totalTrips = 0
@@ -164,6 +165,7 @@ object TransitGraphBuilder {
             patternHeadsign[p] = pTrips.firstOrNull()?.trip?.tripHeadsign
                 ?.ifBlank { route?.longName.orEmpty() }
                 .orEmpty()
+            patternAgency[p] = route?.agencyId?.trim()?.ifEmpty { "ZTM" } ?: "ZTM"
         }
         patternStopOffsets[patternCount] = totalPatternStops
         patternTripOffsets[patternCount] = totalTrips
@@ -357,6 +359,7 @@ object TransitGraphBuilder {
             patternRouteType = patternRouteType,
             patternRouteColor = patternRouteColor,
             patternHeadsign = patternHeadsign,
+            patternAgency = patternAgency,
             tripCount = totalTrips,
             tripIds = tripIds,
             tripShapeIds = tripShapeIds,

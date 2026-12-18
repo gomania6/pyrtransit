@@ -189,6 +189,7 @@ class PreferencesRepository(private val context: Context) {
         val EXCLUDED_LINES = stringSetPreferencesKey("excluded_lines")
         val PREFERRED_LINES = stringSetPreferencesKey("preferred_lines")
         val EXCLUDED_ZONES = stringSetPreferencesKey("excluded_zones")
+        val EXCLUDED_AGENCIES = stringSetPreferencesKey("excluded_agencies")
         val LOW_FLOOR_ONLY = booleanPreferencesKey("low_floor_only")
         val MIN_TRANSFER_MINUTES = intPreferencesKey("min_transfer_minutes")
         val ALLOW_RISKY_TRANSFERS = booleanPreferencesKey("allow_risky_transfers")
@@ -534,6 +535,7 @@ class PreferencesRepository(private val context: Context) {
                 excludedLines = prefs[Keys.EXCLUDED_LINES] ?: emptySet(),
                 preferredLines = prefs[Keys.PREFERRED_LINES] ?: emptySet(),
                 excludedZones = prefs[Keys.EXCLUDED_ZONES] ?: emptySet(),
+                excludedAgencies = prefs[Keys.EXCLUDED_AGENCIES] ?: emptySet(),
                 lowFloorOnly = prefs[Keys.LOW_FLOOR_ONLY] ?: false,
                 minTransferMinutes = prefs[Keys.MIN_TRANSFER_MINUTES] ?: RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES,
                 allowRiskyTransfers = prefs[Keys.ALLOW_RISKY_TRANSFERS] ?: false,
@@ -685,6 +687,24 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun toggleExcludedAgency(agencyKey: String) {
+        val clean = agencyKey.trim().lowercase()
+        if (clean.isEmpty()) return
+        context.dataStore.edit { prefs ->
+            val current = (prefs[Keys.EXCLUDED_AGENCIES] ?: emptySet()).toMutableSet()
+            if (!current.add(clean)) {
+                current.remove(clean)
+            }
+            prefs[Keys.EXCLUDED_AGENCIES] = current
+        }
+    }
+
+    suspend fun clearExcludedAgencies() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.EXCLUDED_AGENCIES] = emptySet()
+        }
+    }
+
     suspend fun setLowFloorOnly(enabled: Boolean) {
         context.dataStore.edit { it[Keys.LOW_FLOOR_ONLY] = enabled }
     }
@@ -786,6 +806,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.EXCLUDED_LINES] = emptySet()
             prefs[Keys.PREFERRED_LINES] = emptySet()
             prefs[Keys.EXCLUDED_ZONES] = emptySet()
+            prefs[Keys.EXCLUDED_AGENCIES] = emptySet()
             prefs[Keys.LOW_FLOOR_ONLY] = false
             prefs[Keys.MIN_TRANSFER_MINUTES] = RoutingConfig.DEFAULT_MIN_TRANSFER_MINUTES
             prefs[Keys.ALLOW_RISKY_TRANSFERS] = false
