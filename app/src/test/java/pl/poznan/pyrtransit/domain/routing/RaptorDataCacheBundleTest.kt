@@ -344,14 +344,25 @@ class RaptorDataCacheBundleTest {
                 scriptFile.absolutePath,
                 "--zip", ztmZip.absolutePath,
                 "--no-rail",
-                "--no-ska",
+                "--ska-zip", skaZip.absolutePath,
                 "--existing-version-json", versionFile.absolutePath,
                 "--output-dir", outDir.absolutePath
             ).apply {
                 environment()["GITHUB_OUTPUT"] = ghOut.absolutePath
             }.redirectErrorStream(true).start()
             assertEquals(0, skipProc.waitFor())
-            assertTrue("Expected updated=false when ZTM sha256 unchanged", ghOut.readText().contains("updated=false"))
+            assertTrue("Unchanged inputs", ghOut.readText().contains("updated=false"))
+
+            val changed = ProcessBuilder(
+                "python", scriptFile.absolutePath, "--zip", ztmZip.absolutePath,
+                "--no-rail", "--no-ska", "--existing-version-json", versionFile.absolutePath,
+                "--output-dir", File(tempDir, "changed").absolutePath
+            ).apply {
+                environment()["GITHUB_OUTPUT"] = ghOut.absolutePath
+            }.redirectErrorStream(true).start()
+            val output = changed.inputStream.bufferedReader().readText()
+            assertEquals(output, 0, changed.waitFor())
+            assertTrue("Removing SKA must trigger rebuild", ghOut.readText().contains("updated=true"))
         } finally {
             tempDir.deleteRecursively()
         }

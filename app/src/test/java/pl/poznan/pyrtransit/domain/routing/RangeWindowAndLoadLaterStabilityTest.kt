@@ -407,4 +407,38 @@ class RangeWindowAndLoadLaterStabilityTest {
             results.take(6).map { it.transitDepartureTimeSec }
         )
     }
+
+    private fun connection(lines: List<String>, minute: Int, ride: Int, wait: Int, lastRide: Int): TransitJourney {
+        val start = minute * 60
+        val end = start + (ride + wait + lastRide) * 60
+        val j = makeMultiLegJourney("transfer", start, end, lines, listOf("out", "back"))
+        return j.copy(legs = listOf(
+            j.transitLegs.first().copy(endTimeSec = start + ride * 60),
+            j.transitLegs.last().copy(startTimeSec = end - lastRide * 60)
+        ))
+    }
+
+    private fun checkSimplerOption(j: TransitJourney) {
+        val direct = makeMultiLegJourney("direct", j.departureTimeSec + 300, j.arrivalTimeSec + 60,
+            listOf("11"), listOf("directTrip"))
+        val options = listOf(j, direct)
+        assertEquals(listOf(direct), GeneralizedCostRanker.pruneWastefulTransfers(options, TripSettings()))
+        assertEquals(listOf(j), GeneralizedCostRanker.pruneWastefulTransfers(listOf(j), TripSettings()))
+        assertEquals(options, GeneralizedCostRanker.pruneWastefulTransfers(options,
+            TripSettings(routePreference = RoutePreference.FASTEST)))
+    }
+
+    @Test fun rejectMidnightSameLineReturn() {
+        val loop = connection(listOf("223", "223"), 23 * 60 + 30, 10, 36, 8)
+        assertTrue(GeneralizedCostRanker.pruneWastefulTransfers(listOf(loop), TripSettings()).isEmpty())
+    }
+
+    @Test fun avoidHourWaitAfterShortTrain() =
+        checkSimplerOption(connection(listOf("PKM2", "224"), 23 * 60 + 13, 4, 60, 7))
+
+    @Test fun avoidTwoOneStopRides() =
+        checkSimplerOption(connection(listOf("163", "222"), 23 * 60 + 11, 2, 9, 2))
+
+    @Test fun avoidOneMinuteFeederToTram() =
+        checkSimplerOption(connection(listOf("9", "11"), 21 * 60 + 57, 1, 10, 31))
 }

@@ -16,7 +16,6 @@ import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -596,8 +595,7 @@ class TripTrackingService : Service() {
     private fun postActiveNotification(nav: NavigationState) {
         if (!OffDojadeNotifications.canPostNotifications(this)) return
         runCatching {
-            NotificationManagerCompat.from(this)
-                .notify(TripNotificationManager.NOTIFICATION_ID_ACTIVE_TRIP, buildActiveNotification(nav))
+            OffDojadeNotifications.post(this, TripNotificationManager.NOTIFICATION_ID_ACTIVE_TRIP, buildActiveNotification(nav))
         }
     }
 

@@ -230,22 +230,6 @@ class RaptorData(
         hasOvernightTrips
     }
 
-    private val latSortedIndices: IntArray by lazy {
-        Array(stopCount) { it }
-            .apply { sortWith(compareBy<Int>({ stopLats[it] }, { stopLons[it] }, { it })) }
-            .toIntArray()
-    }
-
-    private val latSortedLats: DoubleArray by lazy {
-        val idxs = latSortedIndices
-        DoubleArray(stopCount) { stopLats[idxs[it]] }
-    }
-
-    private val latSortedLons: DoubleArray by lazy {
-        val idxs = latSortedIndices
-        DoubleArray(stopCount) { stopLons[idxs[it]] }
-    }
-
     private val spatialGrid: StopSpatialGrid by lazy {
         StopSpatialGrid(stopLats, stopLons)
     }

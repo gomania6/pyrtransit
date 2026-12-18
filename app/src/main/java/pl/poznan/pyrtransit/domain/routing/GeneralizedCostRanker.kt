@@ -251,6 +251,55 @@ object GeneralizedCostRanker {
         return matches
     }
 
+    internal fun hasCostlyTransfer(journey: TransitJourney): Boolean {
+        if (journey.transferCount == 0) return false
+        val legs = journey.transitLegs
+        val gap = legs.zipWithNext().maxOfOrNull { (a, b) ->
+            b.startTimeSec - a.endTimeSec
+        } ?: return false
+        return (gap >= 30 * 60 && gap > legs.sumOf { it.endTimeSec - it.startTimeSec }) ||
+            (gap >= 5 * 60 && legs.any { it.stopsPassed == 1 && it.endTimeSec - it.startTimeSec <= 120 })
+    }
+
+    // Also runs after midnight stitching, where neither half sees the other half's legs.
+    internal fun pruneWastefulTransfers(
+        journeys: List<TransitJourney>,
+        settings: TripSettings
+    ): List<TransitJourney> {
+        val valid = journeys.filter { journey ->
+            if (journey.transferCount == 0) return@filter true
+            val legs = journey.transitLegs
+            legs.zipWithNext().none { (a, b) ->
+                a.routeShortName.isNotBlank() && a.routeShortName.equals(b.routeShortName, true) ||
+                    a.boardingStop.stopId == b.alightingStop.stopId
+            }
+        }
+        if (valid.size < 2) return valid
+        return valid.filter { journey ->
+            if (!hasCostlyTransfer(journey) ||
+                hasMatchingCustomTransfer(journey, settings.customTransfers)) return@filter true
+            val longWait = journey.transitLegs.zipWithNext().any { (a, b) ->
+                b.startTimeSec - a.endTimeSec >= 30 * 60
+            }
+            val slack = when {
+                settings.routePreference == RoutePreference.FASTEST -> 0
+                longWait -> 10 * 60
+                else -> 5 * 60
+            }
+            valid.none { other ->
+                other !== journey &&
+                    other.departureTimeSec >= journey.departureTimeSec - 5 * 60 &&
+                    other.arrivalTimeSec <= journey.arrivalTimeSec + slack &&
+                    other.totalWalkSeconds <= journey.totalWalkSeconds + 5 * 60 &&
+                    (other.transferCount < journey.transferCount ||
+                        longWait && other.transferCount == journey.transferCount &&
+                        other.transitLegs.zipWithNext().all { (a, b) ->
+                            b.startTimeSec - a.endTimeSec < 15 * 60
+                        })
+            }
+        }
+    }
+
     fun hasMatchingCustomTransfer(
         journey: TransitJourney,
         customTransfers: List<CustomTransfer>

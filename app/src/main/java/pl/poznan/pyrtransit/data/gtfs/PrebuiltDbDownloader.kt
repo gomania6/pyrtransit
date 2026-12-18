@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
@@ -58,7 +59,13 @@ class PrebuiltDbDownloader(
         versionUrl = AppConfig.SCHEDULE_VERSION_URL,
         releasesApiUrl = AppConfig.SCHEDULE_RELEASES_API_URL,
         uiMetaValidator = ::validateUiMetaSqlite,
-        beforeAtomicReplace = { transitGraphRepository?.closeBinaryStoreForAtomicReplace() },
+        replaceWhileClosed = { install ->
+            // The repository uses this monitor when opening either slot.
+            synchronized(transitGraphRepository ?: databaseHolder) {
+                transitGraphRepository?.closeBinaryStoreForAtomicReplace()
+                install()
+            }
+        },
         prevVersionUrl = AppConfig.SCHEDULE_PREV_VERSION_URL
     )
 
@@ -91,7 +98,17 @@ class PrebuiltDbDownloader(
     fun syncFromGitHubReleases(
         forceDownload: Boolean = false
     ): Flow<GtfsImportProgress> = flow {
-        emit(GtfsImportProgress("Проверка version.json на GitHub…", 0.05f))
+        sync(forceDownload) { emit(it) }
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun syncInBackground(): DualSlotSyncResult =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { sync(false) {} }
+
+    private suspend fun sync(
+        forceDownload: Boolean,
+        onProgress: suspend (GtfsImportProgress) -> Unit
+    ): DualSlotSyncResult = databaseHolder.scheduleWriteMutex.withLock {
+        onProgress(GtfsImportProgress("Проверка version.json на GitHub…", 0.05f))
 
         val remote = fetchRemoteVersion()
             ?: throw IOException("Не удалось получить version.json из GitHub Releases")
@@ -106,7 +123,7 @@ class PrebuiltDbDownloader(
 
         val binFile = databaseHolder.getRaptorBinFile()
         val uiFile = databaseHolder.getUiMetaDbFile()
-        val localHash = preferencesRepository.getSyncMetadata().prebuiltDbSha256
+        val metadata = preferencesRepository.getSyncMetadata()
         val localBinValid = binFile.exists() &&
             uiFile.exists() &&
             uiFile.length() > 0L &&
@@ -114,22 +131,28 @@ class PrebuiltDbDownloader(
 
         val result = updater.sync(
             remote = remote,
-            localSha256 = localHash,
+            localSha256 = metadata.prebuiltDbSha256,
+            localUiSha256 = metadata.prebuiltUiSha256,
             localBinValid = localBinValid,
             forceDownload = forceDownload,
-            onProgress = { progress -> emit(progress) }
+            onProgress = onProgress
         )
 
         if (result.primaryUpdated || result.prevDownloadedOnColdStart) {
             // Гарантированно удаляем старую Room-базу (~150 МБ) и legacy-кэши, НЕ трогая активные .tmp-файлы карты
             databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true, includeTmpFiles = false)
+        }
+        // Older installations have only the graph hash. sync() checked the UI file on disk.
+        if (result.primaryUpdated || result.prevDownloadedOnColdStart || metadata.prebuiltUiSha256 == null) {
             preferencesRepository.updatePrebuiltDbMetadata(
+                uiSha256 = remote.uiMetaSha256.orEmpty(),
                 sha256 = remote.raptorBinSha256.orEmpty(),
                 buildDate = remote.buildDate,
                 feedVersion = remote.feedVersion
             )
         }
-    }.flowOn(Dispatchers.IO)
+        result
+    }
 
     private fun validateUiMetaSqlite(uiFile: File, expectedStopsCount: Int): Boolean {
         return runCatching {

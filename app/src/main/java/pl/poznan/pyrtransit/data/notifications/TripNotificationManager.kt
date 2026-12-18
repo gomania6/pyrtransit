@@ -168,7 +168,7 @@ object TripNotificationManager {
         }
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_EXIT_ALERT, builder.build())
+            OffDojadeNotifications.post(context, NOTIFICATION_ID_EXIT_ALERT, builder.build())
         }
     }
 

@@ -7,7 +7,6 @@ import pl.poznan.pyrtransit.data.local.RouteUiRow
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.math.sqrt
 
 /**
  * Лёгкий in-memory кэш метаданных UI из `ui_meta.db` (~2500 остановок и ~300 маршрутов).
@@ -41,39 +40,6 @@ class UiMetaCache(
         for (r in routesUi) {
             if (r.routeUiIdx in indices) this[r.routeUiIdx] = r
         }
-    }
-
-    private val isSortedByLat: Boolean = run {
-        var sorted = true
-        for (i in 1 until stopLats.size) {
-            if (stopLats[i] < stopLats[i - 1]) {
-                sorted = false
-                break
-            }
-        }
-        sorted
-    }
-
-    private val latSortedIndices: IntArray? = if (isSortedByLat) {
-        null
-    } else {
-        Array(stops.size) { it }
-            .apply { sortWith(compareBy<Int>({ stopLats[it] }, { stopLons[it] }, { it })) }
-            .toIntArray()
-    }
-
-    private val latSortedLats: DoubleArray = if (isSortedByLat) {
-        stopLats
-    } else {
-        val idxs = latSortedIndices!!
-        DoubleArray(idxs.size) { stopLats[idxs[it]] }
-    }
-
-    private val latSortedLons: DoubleArray = if (isSortedByLat) {
-        stopLons
-    } else {
-        val idxs = latSortedIndices!!
-        DoubleArray(idxs.size) { stopLons[idxs[it]] }
     }
 
     private val spatialGrid: StopSpatialGrid = StopSpatialGrid(stopLats, stopLons)
@@ -197,14 +163,14 @@ class MmapRaptorSchedule(
     override fun tripId(tripIdx: Int): String = "$TRIP_IDX_PREFIX$tripIdx"
     override fun tripShapeId(tripIdx: Int): String = patternShapeId(store.tripPatternIdx(tripIdx))
     override fun tripPatternIndex(tripIdx: Int): Int = store.tripPatternIdx(tripIdx)
-    override fun tripWheelchairAccessible(tripIdx: Int): Int = 1
+    override fun tripWheelchairAccessible(tripIdx: Int): Int = store.accessibility(tripIdx)
     override fun tripFirstDepartureSec(tripIdx: Int): Int = store.tripFirstDepartureSec(tripIdx)
     override fun tripArrivalAt(tripIdx: Int, pos: Int): Int = store.tripArrivalSec(tripIdx, pos)
     override fun tripDepartureAt(tripIdx: Int, pos: Int): Int = store.tripDepartureSec(tripIdx, pos)
     override fun tripIsOnDemandAt(tripIdx: Int, pos: Int): Boolean =
         store.stopIsOnDemand(store.patternStopAt(store.tripPatternIdx(tripIdx), pos))
-    override fun tripCanBoardAt(tripIdx: Int, pos: Int): Boolean = true
-    override fun tripCanAlightAt(tripIdx: Int, pos: Int): Boolean = true
+    override fun tripCanBoardAt(tripIdx: Int, pos: Int): Boolean = store.timeFlags(tripIdx, pos) and 2 == 0
+    override fun tripCanAlightAt(tripIdx: Int, pos: Int): Boolean = store.timeFlags(tripIdx, pos) and 4 == 0
 
     private val activeOnTargetDayBits: LongArray by lazy {
         val bits = LongArray((tripCount + 63) ushr 6)
@@ -221,7 +187,7 @@ class MmapRaptorSchedule(
 
     private val activeOnPrevDayBits: LongArray by lazy {
         val bits = LongArray((tripCount + 63) ushr 6)
-        val prevOffset = if (dayOffset > 0) dayOffset - 1 else 0
+        val prevOffset = dayOffset - 1
         if (prevOffset in 0..63) {
             val mask = 1L shl prevOffset
             for (t in 0 until tripCount) {
@@ -248,8 +214,12 @@ class MmapRaptorSchedule(
     override fun footpathEnd(stopIdx: Int): Int = store.transferEnd(stopIdx)
     override fun footpathToStopAt(k: Int): Int = store.transferTargetStop(k)
     override fun footpathWalkSecAt(k: Int): Int = store.transferWalkSec(k)
-    override fun footpathDistanceMetersAt(k: Int): Int = (store.transferWalkSec(k) * 1.25).toInt()
-    override fun footpathHubMinTransferSecAt(k: Int): Int = 0 // Уже учтено при предрасчёте transfers в build_gtfs_db.py
+    override fun footpathWalkSecAt(k: Int, speedMps: Double): Int =
+        if (store.hasRoutingRules) kotlin.math.ceil(store.transferMeters(k) / speedMps).toInt().coerceAtLeast(15)
+        else store.transferWalkSec(k)
+    override fun footpathDistanceMetersAt(k: Int): Int = store.transferMeters(k)
+    override fun footpathHubMinTransferSecAt(k: Int): Int = store.transferMinimum(k)
+    override fun transferForbidden(from: Int, to: Int): Boolean = store.transferForbidden(from, to)
 
     override val hasOvernightTrips: Boolean = true
 

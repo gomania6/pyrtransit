@@ -7,8 +7,6 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.local.dao.GtfsDao
 import java.io.File
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -29,6 +27,13 @@ class DatabaseHolder(private val context: Context) {
     fun getUiMetaDbFile(): File = File(context.filesDir, AppConfig.LOCAL_UI_META_FILENAME)
 
     fun getUiMetaPrevDbFile(): File = File(context.filesDir, AppConfig.LOCAL_UI_META_PREV_FILENAME)
+
+    internal val scheduleWriteMutex = kotlinx.coroutines.sync.Mutex()
+    init {
+        // Recover before any graph reader or startup cleanup can access these files.
+        ScheduleTransaction(getRaptorBinFile(), getUiMetaDbFile(), getRaptorPrevBinFile(), getUiMetaPrevDbFile()).recover()
+        ScheduleTransaction(getRaptorPrevBinFile(), getUiMetaPrevDbFile()).recover()
+    }
 
     private val lock = Any()
 
@@ -350,19 +355,20 @@ class DatabaseHolder(private val context: Context) {
                 throw IOException("Временный файл ${uiTmp.name} отсутствует или пуст")
             }
 
-            if (rotateCurrentToPrev && binFile.exists() && binFile.length() > 0L) {
-                atomicReplaceFile(binFile, binPrevFile)
-                if (uiFile != null && uiPrevFile != null && uiFile.exists() && uiFile.length() > 0L) {
-                    cleanupSqliteJournals(uiPrevFile)
-                    cleanupSqliteJournals(uiFile)
-                    atomicReplaceFile(uiFile, uiPrevFile)
+            ScheduleTransaction(binFile, uiFile, binPrevFile, uiPrevFile).commit {
+                if (rotateCurrentToPrev && binFile.length() > 0L) {
+                    atomicReplaceFile(binFile, binPrevFile)
+                    if (uiFile != null && uiPrevFile != null && uiFile.length() > 0L) {
+                        cleanupSqliteJournals(uiPrevFile)
+                        cleanupSqliteJournals(uiFile)
+                        atomicReplaceFile(uiFile, uiPrevFile)
+                    }
                 }
-            }
-
-            atomicReplaceFile(binTmp, binFile)
-            if (uiTmp != null && uiFile != null) {
-                cleanupSqliteJournals(uiFile)
-                atomicReplaceFile(uiTmp, uiFile)
+                atomicReplaceFile(binTmp, binFile)
+                if (uiTmp != null && uiFile != null) {
+                    cleanupSqliteJournals(uiFile)
+                    atomicReplaceFile(uiTmp, uiFile)
+                }
             }
         }
 
@@ -373,73 +379,13 @@ class DatabaseHolder(private val context: Context) {
             }
         }
 
-        /**
-         * Надёжная атомарная подмена целевого файла из временного `.tmp`-файла на Android:
-         * 1. Проверяет, что `.tmp` существует и не пуст, и создаёт родительскую директорию цели.
-         * 2. Пытается выполнить `Files.move(..., ATOMIC_MOVE, REPLACE_EXISTING)` → `Files.move(..., REPLACE_EXISTING)`.
-         * 3. При неудаче удаляет старый `targetFile` и пробует `renameTo()`.
-         * 4. Fallback: потоковое копирование с `flush()` + `fd.sync()`, проверкой размера и удалением `.tmp`.
-         */
+        /** All downloaders stage in the destination directory. Never truncate the active file. */
         fun atomicReplaceFile(tmpFile: File, targetFile: File) {
-            if (!tmpFile.exists() || tmpFile.length() <= 0L) {
+            if (!tmpFile.isFile || tmpFile.length() == 0L) {
                 throw IOException("Временный файл ${tmpFile.name} отсутствует или пуст")
             }
-            targetFile.parentFile?.mkdirs()
-
-            val expectedLen = tmpFile.length()
-
-            // 1. POSIX atomic move (если в одной файловой системе)
-            val atomicMoved = runCatching {
-                Files.move(
-                    tmpFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE
-                )
-                true
-            }.getOrDefault(false)
-            if (atomicMoved && targetFile.exists() && targetFile.length() == expectedLen) return
-
-            // 2. Standard Files.move с REPLACE_EXISTING
-            val standardMoved = runCatching {
-                Files.move(
-                    tmpFile.toPath(),
-                    targetFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-                true
-            }.getOrDefault(false)
-            if (standardMoved && targetFile.exists() && targetFile.length() == expectedLen) return
-
-            // 3. Явное удаление цели + renameTo
-            if (targetFile.exists()) {
-                runCatching { targetFile.delete() }
-            }
-            if (tmpFile.renameTo(targetFile) && targetFile.exists() && targetFile.length() == expectedLen) {
-                return
-            }
-
-            // 4. Fallback: потоковое копирование с fsync и последующим удалением .tmp
-            try {
-                FileInputStream(tmpFile).use { input ->
-                    FileOutputStream(targetFile).use { fos ->
-                        val buf = ByteArray(128 * 1024)
-                        while (true) {
-                            val read = input.read(buf)
-                            if (read == -1) break
-                            fos.write(buf, 0, read)
-                        }
-                        fos.flush()
-                        fos.fd.sync()
-                    }
-                }
-                if (!targetFile.exists() || targetFile.length() != expectedLen) {
-                    throw IOException("Размер сохранённого файла ${targetFile.name} не совпал ($expectedLen байт)")
-                }
-                runCatching { tmpFile.delete() }
-            } catch (e: Exception) {
-                throw IOException("Не удалось атомарно сохранить ${targetFile.name}: ${e.message}", e)
-            }
+            Files.move(tmpFile.toPath(), targetFile.toPath(),
+                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         }
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {

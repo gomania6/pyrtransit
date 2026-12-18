@@ -68,9 +68,14 @@ class GtfsSyncWorker(
             // 1. Обновление базы расписаний GTFS + предсобранного бандла RAPTOR
             if (AppConfig.isPrebuiltScheduleConfigured()) {
                 scheduleOk = runCatching {
-                    prebuiltDbDownloader.syncFromGitHubReleases(forceDownload = false).collect()
-                    transitGraphRepository.reloadForToday(preferDiskCache = true)
-                }.isSuccess
+                    val result = prebuiltDbDownloader.syncInBackground()
+                    val graph = if (result.primaryUpdated || result.prevDownloadedOnColdStart) {
+                        transitGraphRepository.reloadForToday(preferDiskCache = true)
+                    } else {
+                        transitGraphRepository.ensureLoadedForToday()
+                    }
+                    graph != null && graph.stopCount > 0
+                }.getOrDefault(false)
             }
 
             if (!scheduleOk && !transitGraphRepository.hasDatabaseData()) {

@@ -3,6 +3,9 @@ package pl.poznan.pyrtransit.data.realtime
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -11,6 +14,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
 import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
@@ -24,6 +28,9 @@ import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
 sealed interface RealtimeStatus {
+    /** Идёт первичное подключение / синхронизация с ZTM (не показываем ложную плашку «Нет интернета»). */
+    data object Connecting : RealtimeStatus
+
     data class Live(
         val lastUpdatedEpochMs: Long,
         val trackedTrips: Int,
@@ -181,7 +188,7 @@ class RealtimeRepository(
         }
     }
 
-    private val _status = MutableStateFlow<RealtimeStatus>(RealtimeStatus.Offline("Ожидание синхронизации"))
+    private val _status = MutableStateFlow<RealtimeStatus>(RealtimeStatus.Connecting)
     val status: StateFlow<RealtimeStatus> = _status.asStateFlow()
 
     private val _vehicles = MutableStateFlow<List<LiveVehicle>>(emptyList())
@@ -202,36 +209,77 @@ class RealtimeRepository(
     private val lastVehicleTripBinding = ConcurrentHashMap<String, Triple<String, String?, Long>>()
     /** Single-flight блокировка `refreshOnce()`: исключает гонки при параллельных вызовах из pollLoop и экранов. */
     private val refreshMutex = Mutex()
+    /** Сигнал немедленного пробуждения `pollLoop` при появлении/смене сети (Wi-Fi ↔ LTE/5G). */
+    private val pollWakeupChannel = Channel<Unit>(Channel.CONFLATED)
+    @Volatile
+    private var isPollingDisabledBySettings: Boolean = false
 
     val corridorTrafficSnapshot: StateFlow<CorridorTrafficSnapshot> = _corridorTrafficSnapshot.asStateFlow()
 
     /**
+     * Вызывается из `ConnectivityManager.NetworkCallback` при появлении или смене сети (Wi-Fi ↔ LTE/5G).
+     * Сбрасывает протухшие сокеты пула и мгновенно будит [pollLoop] без ожидания конца таймера.
+     */
+    fun onNetworkAvailable(evictConnections: Boolean = true) {
+        if (evictConnections) {
+            client.evictIdleConnections()
+        }
+        if (!isPollingDisabledBySettings &&
+            _status.value is RealtimeStatus.Offline &&
+            _lastUpdatedTimestamp.value == 0L
+        ) {
+            _status.value = RealtimeStatus.Connecting
+        }
+        pollWakeupChannel.trySend(Unit)
+    }
+
+    /**
+     * Вызывается при потере активной сети: сразу очищает idle-сокеты пула.
+     */
+    fun onNetworkLost() {
+        client.evictIdleConnections()
+    }
+
+    /**
      * Запускает бесконечный цикл опроса с настраиваемым интервалом [intervalMsProvider]
      * (если интервал <= 0 — режим экономии трафика / оффлайн без опроса GTFS-RT).
+     * При кратковременном сбое (пробуждение модема, смена Wi-Fi ↔ LTE) делает быстрый retry
+     * с экспоненциальным backoff (2 с → 4 с → 8 с) и мгновенно просыпается по [onNetworkAvailable].
      */
     suspend fun pollLoop(
         intervalMsProvider: () -> Long = { AppConfig.GTFS_RT_POLL_INTERVAL_MS }
     ) {
         withContext(Dispatchers.IO) {
+            var consecutiveFailures = 0
             while (isActive) {
                 val intervalMs = intervalMsProvider()
                 if (intervalMs <= 0L) {
+                    isPollingDisabledBySettings = true
+                    consecutiveFailures = 0
                     if (_status.value !is RealtimeStatus.Offline) {
                         clearStaleDelays()
                         _status.value = RealtimeStatus.Offline("Оффлайн-режим (настройки)")
                     }
-                    delay(5_000L)
+                    withTimeoutOrNull(5_000L) { pollWakeupChannel.receive() }
                 } else {
-                    refreshOnce()
-                    delay(intervalMs.coerceAtLeast(10_000L))
+                    isPollingDisabledBySettings = false
+                    val ok = refreshOnce()
+                    val waitMs = if (ok) {
+                        consecutiveFailures = 0
+                        intervalMs.coerceAtLeast(10_000L)
+                    } else {
+                        consecutiveFailures++
+                        retryDelayMsForFailure(consecutiveFailures, intervalMs)
+                    }
+                    withTimeoutOrNull(waitMs) { pollWakeupChannel.receive() }
                 }
             }
         }
     }
 
     /**
-     * Однократное обновление `trip_updates.pb` и `vehicle_positions.pb` с поддержкой `304 Not Modified`
-     * и безопасным fallback.
+     * Однократное обновление `trip_updates.pb` и `vehicle_positions.pb` в параллельном режиме
+     * с поддержкой `304 Not Modified`, ранней публикацией задержек `trip_updates.pb` и безопасным fallback.
      */
     suspend fun refreshOnce(): Boolean = withContext(Dispatchers.IO) {
         refreshMutex.withLock {
@@ -240,218 +288,65 @@ class RealtimeRepository(
     }
 
     private suspend fun refreshOnceLocked(): Boolean {
-        return try {
-            var anySuccess = false
-            val nowFetchMs = System.currentTimeMillis()
-            val tripRes = client.fetchTripUpdatesConditional()
-            if (tripRes is GtfsRtFetchResult.Updated) {
-                val tripFeed = tripRes.feed
-                val updatedDelays = HashMap<String, Int>(tripFeed.entity.size + 32)
-                val updatedDetail = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size + 32)
-                val updatedCore = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size + 32)
-                val seenInFeed = HashSet<String>(tripFeed.entity.size * 2)
-                val store = binaryStore
-                val nowSecWarsaw = Instant.ofEpochMilli(nowFetchMs)
-                    .atZone(WARSAW_ZONE)
-                    .toLocalTime()
-                    .toSecondOfDay()
-                store?.beginBackgroundDelayUpdate()
+        val nowFetchMs = System.currentTimeMillis()
+        var anySuccess = false
+        var lastError: Exception? = null
 
-                for (entity in tripFeed.entity) {
-                    val tu = entity.trip_update ?: continue
-                    val tripId = tu.trip.trip_id ?: continue
-                    seenInFeed.add(tripId)
-                    tripLastSeenEpochMs[tripId] = nowFetchMs
-
-                    val prevUpdate = tripUpdates[tripId]
-                    val prevTripDelay = tripDelaysSec[tripId]
-                    val matchedTripIdx = store?.findTripIndexByGtfsId(tripId) ?: -1
-                    val isBeforeTripStart = if (store != null && matchedTripIdx >= 0) {
-                        isBeforeScheduledTripStart(
-                            firstDepartureSec = store.tripFirstDepartureSec(matchedTripIdx),
-                            nowSecOfDay = nowSecWarsaw
-                        )
-                    } else {
-                        false
-                    }
-
-                    val (stopEntries, stabilizedTripDelay, stabilizedTripLevel) = extractTripUpdateDelays(
-                        tu = tu,
-                        prevUpdate = prevUpdate,
-                        prevTripDelay = prevTripDelay,
-                        isBeforeScheduledTripStart = isBeforeTripStart
-                    )
-
-                    val tuVehicleNum = VehicleEquipmentMask.extractVehicleNumber(
-                        vehicleId = tu.vehicle?.id,
-                        label = tu.vehicle?.label
-                    )
-                    val tuEquipmentMask = if (tuVehicleNum != null) {
-                        vehicleDictionaryRepository?.lookupMask(tuVehicleNum) ?: VehicleEquipmentMask.UNKNOWN
-                    } else {
-                        VehicleEquipmentMask.UNKNOWN
-                    }
-
-                    val updateObj = TripRealtimeUpdate(
-                        tripId = tripId,
-                        routeId = tu.trip.route_id?.takeIf { it.isNotBlank() },
-                        tripDelaySeconds = stabilizedTripLevel,
-                        stopUpdates = stopEntries,
-                        vehicleNumber = tuVehicleNum,
-                        equipmentMask = tuEquipmentMask
-                    )
-                    updatedDelays[tripId] = stabilizedTripDelay
-                    updatedDetail[tripId] = updateObj
-                    if (store != null && matchedTripIdx >= 0) {
-                        store.setBackgroundLiveDelay(matchedTripIdx, stabilizedTripDelay)
-                        val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$matchedTripIdx"
-                        updatedDelays[idxKey] = stabilizedTripDelay
-                        updatedDetail[idxKey] = updateObj
-                    }
-                    val core = tripId.substringAfter('_', "")
-                    if (core.isNotEmpty()) {
-                        updatedCore[core] = updateObj
-                    }
+        return coroutineScope {
+            val tripDeferred = async {
+                try {
+                    Result.success(client.fetchTripUpdatesConditional())
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Result.failure<GtfsRtFetchResult>(e)
                 }
-
-                // Grace TTL (40 сек): если рейс временно пропал из очередного пакета TripUpdates,
-                // удерживаем его последний известный прогноз вместо мгновенного отката к статическому расписанию.
-                val staleKeys = ArrayList<String>()
-                for ((prevTripId, lastSeenMs) in tripLastSeenEpochMs) {
-                    if (prevTripId in seenInFeed) continue
-                    if (nowFetchMs - lastSeenMs <= MISSING_TRIP_GRACE_TTL_MS) {
-                        val keptDelay = tripDelaysSec[prevTripId]
-                        val keptDetail = tripUpdates[prevTripId]
-                        if (keptDelay != null) {
-                            updatedDelays[prevTripId] = keptDelay
-                            if (keptDetail != null) {
-                                updatedDetail[prevTripId] = keptDetail
-                                val core = prevTripId.substringAfter('_', "")
-                                if (core.isNotEmpty() && core !in updatedCore) {
-                                    updatedCore[core] = keptDetail
-                                }
-                            }
-                            if (store != null) {
-                                val idx = store.findTripIndexByGtfsId(prevTripId)
-                                if (idx >= 0) {
-                                    store.setBackgroundLiveDelay(idx, keptDelay)
-                                    val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
-                                    updatedDelays[idxKey] = keptDelay
-                                    if (keptDetail != null) updatedDetail[idxKey] = keptDetail
-                                }
-                            }
-                        }
-                    } else {
-                        staleKeys.add(prevTripId)
-                    }
+            }
+            val vehicleDeferred = async {
+                try {
+                    Result.success(client.fetchVehiclePositionsConditional())
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Result.failure<GtfsRtFetchResult>(e)
                 }
-                for (k in staleKeys) {
-                    tripLastSeenEpochMs.remove(k)
-                }
-
-                // Атомарное обновление без пустого окна (сначала putAll, затем удаление устаревших ключей):
-                // исключает мигание задержек в 0 при конкурентном чтении из UI.
-                tripDelaysSec.putAll(updatedDelays)
-                tripDelaysSec.keys.removeIf { it !in updatedDelays }
-                store?.commitBackgroundDelayUpdate(tripDelaysSec)
-                tripUpdates.putAll(updatedDetail)
-                tripUpdates.keys.removeIf { it !in updatedDetail }
-                coreTripUpdates.putAll(updatedCore)
-                coreTripUpdates.keys.removeIf { it !in updatedCore }
-                anySuccess = true
-            } else {
-                // 304 Not Modified или идентичный SHA-256 тела — данные актуальны, парсинг пропущен
-                anySuccess = true
             }
 
-            val vehicleList = try {
-                when (val vehicleRes = client.fetchVehiclePositionsConditional()) {
-                    is GtfsRtFetchResult.Updated -> {
-                        anySuccess = true
-                        val store = binaryStore
-                        vehicleRes.feed.entity.mapNotNull { entity ->
-                            val vp = entity.vehicle ?: return@mapNotNull null
-                            val pos = vp.position ?: return@mapNotNull null
-                            val vehicleKey = vp.vehicle?.id?.takeIf { it.isNotBlank() } ?: entity.id
-                            val routeId = vp.trip?.route_id?.takeIf { it.isNotBlank() }
-                            val directTripId = vp.trip?.trip_id?.takeIf { it.isNotBlank() }
-                            val rawTripId = if (directTripId != null) {
-                                lastVehicleTripBinding[vehicleKey] = Triple(directTripId, routeId, nowFetchMs)
-                                directTripId
-                            } else {
-                                // При проезде остановки GTFS-RT иногда на 1 пакет очищает trip_id при том же vehicle_id:
-                                // удерживаем последнюю привязку до 90 сек, если совпадает линия (или линия не указана).
-                                val cached = lastVehicleTripBinding[vehicleKey]
-                                if (cached != null &&
-                                    (nowFetchMs - cached.third) <= VEHICLE_TRIP_BINDING_TTL_MS &&
-                                    (routeId == null || cached.second == null || routeId == cached.second)
-                                ) {
-                                    cached.first
-                                } else {
-                                    null
-                                }
-                            }
-                            val tripIdx = if (store != null && rawTripId != null) {
-                                store.findTripIndexByGtfsId(rawTripId)
-                            } else {
-                                -1
-                            }
-                            val resolvedIdxKey = if (tripIdx >= 0) "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$tripIdx" else null
-                            val inferredDelay = if (store != null && tripIdx >= 0) {
-                                inferVehicleDelayFromSchedule(
-                                    store = store,
-                                    tripIdx = tripIdx,
-                                    stopSequence = vp.current_stop_sequence,
-                                    timestampEpochSec = vp.timestamp
-                                )
-                            } else {
-                                null
-                            }
-                            val vpVehicleId = vp.vehicle?.id ?: entity.id
-                            val vpVehicleLabel = vp.vehicle?.label ?: vp.trip?.route_id.orEmpty()
-                            val vpVehicleNumber = VehicleEquipmentMask.extractVehicleNumber(
-                                vehicleId = vp.vehicle?.id,
-                                label = vp.vehicle?.label
-                            ) ?: VehicleEquipmentMask.extractVehicleNumber(entity.id)
-                            val vpEquipmentMask = if (vpVehicleNumber != null) {
-                                vehicleDictionaryRepository?.lookupMask(vpVehicleNumber) ?: VehicleEquipmentMask.UNKNOWN
-                            } else {
-                                VehicleEquipmentMask.UNKNOWN
-                            }
-                            LiveVehicle(
-                                vehicleId = vpVehicleId,
-                                label = vpVehicleLabel,
-                                tripId = rawTripId,
-                                routeId = vp.trip?.route_id,
-                                latitude = pos.latitude.toDouble(),
-                                longitude = pos.longitude.toDouble(),
-                                bearing = pos.bearing,
-                                timestampEpochSec = vp.timestamp,
-                                currentStopId = vp.stop_id,
-                                currentStopSequence = vp.current_stop_sequence,
-                                directionId = vp.trip?.direction_id,
-                                speedMps = pos.speed,
-                                resolvedTripIdxKey = resolvedIdxKey,
-                                inferredDelaySeconds = inferredDelay,
-                                vehicleNumber = vpVehicleNumber,
-                                equipmentMask = vpEquipmentMask
-                            )
-                        }.also {
-                            if (lastVehicleTripBinding.size > 2048) {
-                                lastVehicleTripBinding.entries.removeIf { (_, v) ->
-                                    nowFetchMs - v.third > VEHICLE_TRIP_BINDING_TTL_MS
-                                }
-                            }
-                        }
-                    }
-                    GtfsRtFetchResult.NotModified -> {
-                        anySuccess = true
-                        _vehicles.value
-                    }
+            // 1. Сначала обрабатываем trip_updates.pb и сразу публикуем задержки в UI,
+            // не дожидаясь завершения vehicle_positions.pb (если тот задерживается на мобильной сети).
+            val tripOutcome = tripDeferred.await()
+            val tripRes = tripOutcome.getOrNull()
+            if (tripRes != null) {
+                if (tripRes is GtfsRtFetchResult.Updated) {
+                    applyTripUpdatesFeed(tripRes.feed, nowFetchMs)
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Exception) {
+                anySuccess = true
+                // Ранняя публикация Live-статуса и задержек, чтобы опоздания появились сразу
+                val earlyNowMs = System.currentTimeMillis()
+                val uniqueTrackedTrips = tripDelaysSec.keys.count { !it.startsWith(MmapRaptorSchedule.TRIP_IDX_PREFIX) }
+                _lastUpdatedTimestamp.value = earlyNowMs
+                _status.value = RealtimeStatus.Live(
+                    lastUpdatedEpochMs = earlyNowMs,
+                    trackedTrips = uniqueTrackedTrips,
+                    activeVehicles = _vehicles.value.size
+                )
+            } else {
+                lastError = tripOutcome.exceptionOrNull() as? Exception
+            }
+
+            // 2. Затем забираем результат параллельного vehicle_positions.pb
+            val vehicleOutcome = vehicleDeferred.await()
+            val vehicleRes = vehicleOutcome.getOrNull()
+            val vehicleList = if (vehicleRes != null) {
+                anySuccess = true
+                when (vehicleRes) {
+                    is GtfsRtFetchResult.Updated -> parseVehiclePositionsFeed(vehicleRes.feed, nowFetchMs)
+                    GtfsRtFetchResult.NotModified -> _vehicles.value
+                }
+            } else {
+                if (lastError == null) {
+                    lastError = vehicleOutcome.exceptionOrNull() as? Exception
+                }
                 _vehicles.value
             }
 
@@ -472,26 +367,219 @@ class RealtimeRepository(
                     trackedTrips = uniqueTrackedTrips,
                     activeVehicles = vehicleList.size
                 )
-            } else if (!isRealtimeFresh(nowFetchMs)) {
-                clearStaleDelays()
-                _status.value = RealtimeStatus.Offline("Офлайн-режим")
+            } else {
+                // Защита от разового сетевого сбоя: пока последний успешный пакет свежее 90 с,
+                // не сбрасываем задержки и не мигаем в Offline. Сброс только при реальном устаревании (> 90 с).
+                val nowErrMs = System.currentTimeMillis()
+                val lastOk = _lastUpdatedTimestamp.value
+                val isStillWithinFreshWindow = lastOk > 0L && (nowErrMs - lastOk) <= REALTIME_STALE_TIMEOUT_MS
+                if (!isStillWithinFreshWindow) {
+                    clearStaleDelays()
+                    _status.value = RealtimeStatus.Offline(
+                        reason = lastError?.localizedMessage ?: "Офлайн-режим"
+                    )
+                }
             }
             anySuccess
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: Exception) {
-            // Защита от разового сетевого сбоя: пока последний успешный пакет свежее 90 с,
-            // не сбрасываем задержки и не мигаем в Offline. Сброс только при реальном устаревании (> 90 с).
-            val nowErrMs = System.currentTimeMillis()
-            val lastOk = _lastUpdatedTimestamp.value
-            val isStillWithinFreshWindow = lastOk > 0L && (nowErrMs - lastOk) <= REALTIME_STALE_TIMEOUT_MS
-            if (!isStillWithinFreshWindow) {
-                clearStaleDelays()
-                _status.value = RealtimeStatus.Offline(
-                    reason = e.localizedMessage ?: "Офлайн-режим"
+        }
+    }
+
+    private fun applyTripUpdatesFeed(
+        tripFeed: pl.poznan.pyrtransit.gtfsrt.FeedMessage,
+        nowFetchMs: Long
+    ) {
+        val updatedDelays = HashMap<String, Int>(tripFeed.entity.size + 32)
+        val updatedDetail = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size + 32)
+        val updatedCore = HashMap<String, TripRealtimeUpdate>(tripFeed.entity.size + 32)
+        val seenInFeed = HashSet<String>(tripFeed.entity.size * 2)
+        val store = binaryStore
+        val nowSecWarsaw = Instant.ofEpochMilli(nowFetchMs)
+            .atZone(WARSAW_ZONE)
+            .toLocalTime()
+            .toSecondOfDay()
+        store?.beginBackgroundDelayUpdate()
+
+        for (entity in tripFeed.entity) {
+            val tu = entity.trip_update ?: continue
+            val tripId = tu.trip.trip_id ?: continue
+            seenInFeed.add(tripId)
+            tripLastSeenEpochMs[tripId] = nowFetchMs
+
+            val prevUpdate = tripUpdates[tripId]
+            val prevTripDelay = tripDelaysSec[tripId]
+            val matchedTripIdx = store?.findTripIndexByGtfsId(tripId) ?: -1
+            val isBeforeTripStart = if (store != null && matchedTripIdx >= 0) {
+                isBeforeScheduledTripStart(
+                    firstDepartureSec = store.tripFirstDepartureSec(matchedTripIdx),
+                    nowSecOfDay = nowSecWarsaw
                 )
+            } else {
+                false
             }
-            false
+
+            val (stopEntries, stabilizedTripDelay, stabilizedTripLevel) = extractTripUpdateDelays(
+                tu = tu,
+                prevUpdate = prevUpdate,
+                prevTripDelay = prevTripDelay,
+                isBeforeScheduledTripStart = isBeforeTripStart
+            )
+
+            val tuVehicleNum = VehicleEquipmentMask.extractVehicleNumber(
+                vehicleId = tu.vehicle?.id,
+                label = tu.vehicle?.label
+            )
+            val tuEquipmentMask = if (tuVehicleNum != null) {
+                vehicleDictionaryRepository?.lookupMask(tuVehicleNum) ?: VehicleEquipmentMask.UNKNOWN
+            } else {
+                VehicleEquipmentMask.UNKNOWN
+            }
+
+            val updateObj = TripRealtimeUpdate(
+                tripId = tripId,
+                routeId = tu.trip.route_id?.takeIf { it.isNotBlank() },
+                tripDelaySeconds = stabilizedTripLevel,
+                stopUpdates = stopEntries,
+                vehicleNumber = tuVehicleNum,
+                equipmentMask = tuEquipmentMask
+            )
+            updatedDelays[tripId] = stabilizedTripDelay
+            updatedDetail[tripId] = updateObj
+            if (store != null && matchedTripIdx >= 0) {
+                store.setBackgroundLiveDelay(matchedTripIdx, stabilizedTripDelay)
+                val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$matchedTripIdx"
+                updatedDelays[idxKey] = stabilizedTripDelay
+                updatedDetail[idxKey] = updateObj
+            }
+            val core = tripId.substringAfter('_', "")
+            if (core.isNotEmpty()) {
+                updatedCore[core] = updateObj
+            }
+        }
+
+        // Grace TTL (40 сек): если рейс временно пропал из очередного пакета TripUpdates,
+        // удерживаем его последний известный прогноз вместо мгновенного отката к статическому расписанию.
+        val staleKeys = ArrayList<String>()
+        for ((prevTripId, lastSeenMs) in tripLastSeenEpochMs) {
+            if (prevTripId in seenInFeed) continue
+            if (nowFetchMs - lastSeenMs <= MISSING_TRIP_GRACE_TTL_MS) {
+                val keptDelay = tripDelaysSec[prevTripId]
+                val keptDetail = tripUpdates[prevTripId]
+                if (keptDelay != null) {
+                    updatedDelays[prevTripId] = keptDelay
+                    if (keptDetail != null) {
+                        updatedDetail[prevTripId] = keptDetail
+                        val core = prevTripId.substringAfter('_', "")
+                        if (core.isNotEmpty() && core !in updatedCore) {
+                            updatedCore[core] = keptDetail
+                        }
+                    }
+                    if (store != null) {
+                        val idx = store.findTripIndexByGtfsId(prevTripId)
+                        if (idx >= 0) {
+                            store.setBackgroundLiveDelay(idx, keptDelay)
+                            val idxKey = "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$idx"
+                            updatedDelays[idxKey] = keptDelay
+                            if (keptDetail != null) updatedDetail[idxKey] = keptDetail
+                        }
+                    }
+                }
+            } else {
+                staleKeys.add(prevTripId)
+            }
+        }
+        for (k in staleKeys) {
+            tripLastSeenEpochMs.remove(k)
+        }
+
+        // Атомарное обновление без пустого окна (сначала putAll, затем удаление устаревших ключей):
+        // исключает мигание задержек в 0 при конкурентном чтении из UI.
+        tripDelaysSec.putAll(updatedDelays)
+        tripDelaysSec.keys.removeIf { it !in updatedDelays }
+        store?.commitBackgroundDelayUpdate(tripDelaysSec)
+        tripUpdates.putAll(updatedDetail)
+        tripUpdates.keys.removeIf { it !in updatedDetail }
+        coreTripUpdates.putAll(updatedCore)
+        coreTripUpdates.keys.removeIf { it !in updatedCore }
+    }
+
+    private fun parseVehiclePositionsFeed(
+        vehicleFeed: pl.poznan.pyrtransit.gtfsrt.FeedMessage,
+        nowFetchMs: Long
+    ): List<LiveVehicle> {
+        val store = binaryStore
+        return vehicleFeed.entity.mapNotNull { entity ->
+            val vp = entity.vehicle ?: return@mapNotNull null
+            val pos = vp.position ?: return@mapNotNull null
+            val vehicleKey = vp.vehicle?.id?.takeIf { it.isNotBlank() } ?: entity.id
+            val routeId = vp.trip?.route_id?.takeIf { it.isNotBlank() }
+            val directTripId = vp.trip?.trip_id?.takeIf { it.isNotBlank() }
+            val rawTripId = if (directTripId != null) {
+                lastVehicleTripBinding[vehicleKey] = Triple(directTripId, routeId, nowFetchMs)
+                directTripId
+            } else {
+                // При проезде остановки GTFS-RT иногда на 1 пакет очищает trip_id при том же vehicle_id:
+                // удерживаем последнюю привязку до 90 сек, если совпадает линия (или линия не указана).
+                val cached = lastVehicleTripBinding[vehicleKey]
+                if (cached != null &&
+                    (nowFetchMs - cached.third) <= VEHICLE_TRIP_BINDING_TTL_MS &&
+                    (routeId == null || cached.second == null || routeId == cached.second)
+                ) {
+                    cached.first
+                } else {
+                    null
+                }
+            }
+            val tripIdx = if (store != null && rawTripId != null) {
+                store.findTripIndexByGtfsId(rawTripId)
+            } else {
+                -1
+            }
+            val resolvedIdxKey = if (tripIdx >= 0) "${MmapRaptorSchedule.TRIP_IDX_PREFIX}$tripIdx" else null
+            val inferredDelay = if (store != null && tripIdx >= 0) {
+                inferVehicleDelayFromSchedule(
+                    store = store,
+                    tripIdx = tripIdx,
+                    stopSequence = vp.current_stop_sequence,
+                    timestampEpochSec = vp.timestamp
+                )
+            } else {
+                null
+            }
+            val vpVehicleId = vp.vehicle?.id ?: entity.id
+            val vpVehicleLabel = vp.vehicle?.label ?: vp.trip?.route_id.orEmpty()
+            val vpVehicleNumber = VehicleEquipmentMask.extractVehicleNumber(
+                vehicleId = vp.vehicle?.id,
+                label = vp.vehicle?.label
+            ) ?: VehicleEquipmentMask.extractVehicleNumber(entity.id)
+            val vpEquipmentMask = if (vpVehicleNumber != null) {
+                vehicleDictionaryRepository?.lookupMask(vpVehicleNumber) ?: VehicleEquipmentMask.UNKNOWN
+            } else {
+                VehicleEquipmentMask.UNKNOWN
+            }
+            LiveVehicle(
+                vehicleId = vpVehicleId,
+                label = vpVehicleLabel,
+                tripId = rawTripId,
+                routeId = vp.trip?.route_id,
+                latitude = pos.latitude.toDouble(),
+                longitude = pos.longitude.toDouble(),
+                bearing = pos.bearing,
+                timestampEpochSec = vp.timestamp,
+                currentStopId = vp.stop_id,
+                currentStopSequence = vp.current_stop_sequence,
+                directionId = vp.trip?.direction_id,
+                speedMps = pos.speed,
+                resolvedTripIdxKey = resolvedIdxKey,
+                inferredDelaySeconds = inferredDelay,
+                vehicleNumber = vpVehicleNumber,
+                equipmentMask = vpEquipmentMask
+            )
+        }.also {
+            if (lastVehicleTripBinding.size > 2048) {
+                lastVehicleTripBinding.entries.removeIf { (_, v) ->
+                    nowFetchMs - v.third > VEHICLE_TRIP_BINDING_TTL_MS
+                }
+            }
         }
     }
 
@@ -500,7 +588,7 @@ class RealtimeRepository(
      * В офлайне или при устаревании возвращает `false`, переводя расчёт на статическое расписание GTFS.
      */
     fun isRealtimeFresh(nowEpochMs: Long = System.currentTimeMillis()): Boolean {
-        if (_status.value is RealtimeStatus.Offline) return false
+        if (_status.value !is RealtimeStatus.Live) return false
         val ts = _lastUpdatedTimestamp.value
         if (ts <= 0L) return false
         return (nowEpochMs - ts) <= REALTIME_STALE_TIMEOUT_MS
@@ -678,9 +766,23 @@ class RealtimeRepository(
             lastUpdatedEpochMs: Long,
             nowEpochMs: Long = System.currentTimeMillis()
         ): Boolean {
-            if (status is RealtimeStatus.Offline) return false
+            if (status !is RealtimeStatus.Live) return false
             if (lastUpdatedEpochMs <= 0L) return false
             return (nowEpochMs - lastUpdatedEpochMs) <= REALTIME_STALE_TIMEOUT_MS
+        }
+
+        /**
+         * Вычисляет задержку повторного опроса после сбоя сети:
+         * 1-й сбой → 2 с, 2-й → 4 с, 3-й → 8 с, далее обычный интервал (не меньше 10 с).
+         */
+        fun retryDelayMsForFailure(consecutiveFailures: Int, normalIntervalMs: Long): Long {
+            val baseInterval = normalIntervalMs.coerceAtLeast(10_000L)
+            return when (consecutiveFailures) {
+                1 -> 2_000L
+                2 -> 4_000L
+                3 -> 8_000L
+                else -> baseInterval
+            }.coerceAtMost(baseInterval)
         }
 
         /**

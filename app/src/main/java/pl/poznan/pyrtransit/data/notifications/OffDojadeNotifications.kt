@@ -59,6 +59,14 @@ object OffDojadeNotifications {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
+    internal fun post(context: Context, id: Int, notification: android.app.Notification) {
+        try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+        } catch (_: SecurityException) {
+            // Permission may have been revoked since canPostNotifications().
+        }
+    }
+
     fun isAppInForeground(context: Context): Boolean {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
         val appProcesses = am.runningAppProcesses ?: return false
@@ -83,7 +91,7 @@ object OffDojadeNotifications {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
         runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_BG_SYNC, notification)
+            post(context, NOTIFICATION_ID_BG_SYNC, notification)
         }
     }
 

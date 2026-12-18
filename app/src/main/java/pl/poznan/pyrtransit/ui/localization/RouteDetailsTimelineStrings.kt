@@ -105,3 +105,38 @@ fun AppStrings.stopsCountFull(count: Int): String {
         else -> if (count == 1) "$count stop" else "$count stops"
     }
 }
+
+val AppStrings.possibleTraffic: String
+    get() = when (localeTag) {
+        "ru" -> "Возможны пробки"
+        "uk" -> "Можливі затори"
+        "pl" -> "Możliwe korki"
+        "de" -> "Stau möglich"
+        else -> "Possible congestion"
+    }
+
+fun AppStrings.transferRisk(line: String): String = when (localeTag) {
+    "ru" -> "Риск не успеть на №$line"
+    "uk" -> "Ризик не встигнути на №$line"
+    "pl" -> "Możesz nie zdążyć na linię $line"
+    "de" -> "Anschluss an Linie $line gefährdet"
+    else -> "You may miss line $line"
+}
+
+val AppStrings.insufficientTime: String
+    get() = when (localeTag) {
+        "ru" -> "Времени на пересадку не хватает"
+        "uk" -> "Бракує часу на пересадку"
+        "pl" -> "Za mało czasu na przesiadkę"
+        "de" -> "Zu wenig Zeit zum Umsteigen"
+        else -> "Not enough time to transfer"
+    }
+
+val AppStrings.timelineTransfer: String
+    get() = when (localeTag) {
+        "ru" -> "Пересадка"
+        "uk" -> "Пересадка"
+        "pl" -> "Przesiadka"
+        "de" -> "Umstieg"
+        else -> "Transfer"
+    }

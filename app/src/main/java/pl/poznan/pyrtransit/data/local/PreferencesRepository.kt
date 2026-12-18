@@ -73,6 +73,7 @@ data class SyncMetadata(
     val lastModified: String?,
     val archiveName: String?,
     val lastSyncEpochMs: Long,
+    val prebuiltUiSha256: String? = null,
     val prebuiltDbSha256: String? = null,
     val prebuiltBuildDate: String? = null,
     val feedVersion: String? = null,
@@ -156,6 +157,7 @@ class PreferencesRepository(private val context: Context) {
         val LAST_GTFS_MODIFIED = stringPreferencesKey("last_gtfs_modified")
         val LAST_GTFS_ARCHIVE_NAME = stringPreferencesKey("last_gtfs_archive_name")
         val LAST_GTFS_SYNC_MS = longPreferencesKey("last_gtfs_sync_ms")
+        val LAST_PREBUILT_UI_SHA256 = stringPreferencesKey("last_prebuilt_ui_sha256")
         val LAST_PREBUILT_SHA256 = stringPreferencesKey("last_prebuilt_sha256")
         val LAST_PREBUILT_BUILD_DATE = stringPreferencesKey("last_prebuilt_build_date")
         val LAST_FEED_VERSION = stringPreferencesKey("last_feed_version")
@@ -234,6 +236,7 @@ class PreferencesRepository(private val context: Context) {
             lastModified = prefs[Keys.LAST_GTFS_MODIFIED],
             archiveName = prefs[Keys.LAST_GTFS_ARCHIVE_NAME],
             lastSyncEpochMs = prefs[Keys.LAST_GTFS_SYNC_MS] ?: 0L,
+            prebuiltUiSha256 = prefs[Keys.LAST_PREBUILT_UI_SHA256],
             prebuiltDbSha256 = prefs[Keys.LAST_PREBUILT_SHA256],
             prebuiltBuildDate = prefs[Keys.LAST_PREBUILT_BUILD_DATE],
             feedVersion = prefs[Keys.LAST_FEED_VERSION],
@@ -861,6 +864,7 @@ class PreferencesRepository(private val context: Context) {
             if (archiveName != null) prefs[Keys.LAST_GTFS_ARCHIVE_NAME] = archiveName
             if (clearPrebuiltHash) {
                 prefs.remove(Keys.LAST_PREBUILT_SHA256)
+                prefs.remove(Keys.LAST_PREBUILT_UI_SHA256)
                 prefs.remove(Keys.LAST_PREBUILT_BUILD_DATE)
             }
             prefs[Keys.LAST_GTFS_SYNC_MS] = syncEpochMs
@@ -869,12 +873,14 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun updatePrebuiltDbMetadata(
         sha256: String,
+        uiSha256: String,
         buildDate: String,
         feedVersion: String? = null,
         syncEpochMs: Long = System.currentTimeMillis()
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LAST_PREBUILT_SHA256] = sha256
+            prefs[Keys.LAST_PREBUILT_UI_SHA256] = uiSha256
             prefs[Keys.LAST_PREBUILT_BUILD_DATE] = buildDate
             if (!feedVersion.isNullOrBlank()) {
                 prefs[Keys.LAST_FEED_VERSION] = feedVersion
@@ -890,6 +896,7 @@ class PreferencesRepository(private val context: Context) {
     suspend fun clearScheduleSyncMetadata() {
         context.dataStore.edit { prefs ->
             prefs.remove(Keys.LAST_PREBUILT_SHA256)
+            prefs.remove(Keys.LAST_PREBUILT_UI_SHA256)
             prefs.remove(Keys.LAST_PREBUILT_BUILD_DATE)
             prefs.remove(Keys.LAST_FEED_VERSION)
             prefs.remove(Keys.LAST_GTFS_SYNC_MS)

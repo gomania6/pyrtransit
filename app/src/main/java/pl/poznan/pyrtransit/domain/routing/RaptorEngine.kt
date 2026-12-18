@@ -220,7 +220,7 @@ class RaptorEngine(
             if (!transfer.isEnabled) continue
             val fromIdx = data.stopIdToIndex[transfer.fromStopId] ?: continue
             val toIdx = data.stopIdToIndex[transfer.toStopId] ?: continue
-            if (fromIdx == toIdx) continue
+            if (fromIdx == toIdx || data.transferForbidden(fromIdx, toIdx)) continue
             val straightDist = GeoUtils.haversineMeters(
                 data.stopLats[fromIdx], data.stopLons[fromIdx],
                 data.stopLats[toIdx], data.stopLons[toIdx]
@@ -3473,7 +3473,8 @@ class RaptorEngine(
             val tEnd = data.patternTripEnd(patternIdx)
             for (tripIdx in tStart until tEnd) {
                 val activeToday = data.isTripActiveOnTargetDay(tripIdx)
-                val activePrevOvernight = !activeToday &&
+                if (!data.tripCanBoardAt(tripIdx, pos)) continue
+                val activePrevOvernight =
                     currentTimeSec < 6 * 3600 &&
                     data.hasOvernightTrips &&
                     data.isTripActiveOnPrevDay(tripIdx) &&
@@ -4497,7 +4498,7 @@ class RaptorEngine(
                     val toStop = data.footpathToStopAt(f)
                     if (!allowedStop[toStop] || isTargetStop[toStop]) continue
                     if (data.footpathDistanceMetersAt(f) > maxFootpathMeters) continue
-                    val wSec = data.footpathWalkSecAt(f)
+                    val wSec = data.footpathWalkSecAt(f, tripSettings.walkingPace.speedMps)
                     val arr = departureTimeSec + wSec
                     if (tryInsertLabel(
                             k = 0,
@@ -4626,6 +4627,7 @@ class RaptorEngine(
                                 val prevType = arena.parentType[prevId]
 
                                 val transferBuffer = if (k > 1 && prevType != PARENT_FOOTPATH) {
+                                    if (data.transferForbidden(stop, stop)) continue
                                     val prevTripIdx = arena.parentTrip[prevId]
                                     val prevPatternIdx = if (prevTripIdx >= 0) data.tripPatternIndex(prevTripIdx) else -1
                                     val prevIsTram = prevType == PARENT_TRANSIT && prevPatternIdx >= 0 && data.patternRouteType[prevPatternIdx] == 0
@@ -4827,7 +4829,7 @@ class RaptorEngine(
                             }).coerceAtMost(RoutingConfig.MAX_INTERNAL_TRANSFER_WALK_METERS)
                             if (edgeDistMeters > effectiveMaxFp) continue
                         }
-                        val edgeWalk = data.footpathWalkSecAt(f)
+                        val edgeWalk = data.footpathWalkSecAt(f, tripSettings.walkingPace.speedMps)
                         val hubMin = data.footpathHubMinTransferSecAt(f)
                         val sameGroup = fromGroup == data.stopGroupIds[toStop]
                         val transferTime = when {
@@ -5652,7 +5654,7 @@ class RaptorEngine(
         }
 
         // Постобработка сохранения прямых рейсов («Bezpośrednio») поверх Парето-набора без изменения базового правила Парето
-        val filtered = if (filteredBase.any { it.transferCount > 0 }) {
+        val withAlternatives = if (filteredBase.any { it.transferCount > 0 }) {
             val bestDirectRaw = findBestDirectRawCandidate(
                 data = data,
                 query = query,
@@ -5693,6 +5695,7 @@ class RaptorEngine(
             filteredBase
         }
 
+        val filtered = GeneralizedCostRanker.pruneWastefulTransfers(withAlternatives, tripSettings)
         val totalMatNs = System.nanoTime() - tMat0
         val pekaNs = pekaNsAcc[0]
         val stringUiNs = (totalMatNs - pekaNs).coerceAtLeast(0L)
@@ -6617,6 +6620,7 @@ class RaptorEngine(
                     for (pos in (curAlightPos + 1) until pStopCount) {
                         val sIdx = data.patternStopAt(patternIdx, pos)
                         if (!tripSettings.isZoneAllowed(data.stopZones[sIdx])) break
+                        if (!data.tripCanAlightAt(tripIdx, pos) || data.transferForbidden(sIdx, nextBoardStopIdx)) continue
                         if (data.stopGroupIds[sIdx] == boardGroup) continue
                         val dist = GeoUtils.fastFlatDistanceMeters(
                             data.stopLats[sIdx], data.stopLons[sIdx],
@@ -6884,7 +6888,7 @@ class RaptorEngine(
             }
         }
         return GeneralizedCostRanker.sortChronologically(
-            journeys = dedupBySig.values.toList(),
+            journeys = GeneralizedCostRanker.pruneWastefulTransfers(dedupBySig.values.toList(), tripSettings),
             settings = tripSettings,
             todayDate = searchDate
         ).take(limit)
@@ -7040,7 +7044,17 @@ class RaptorEngine(
             )
             for (rawS2 in stage2List) {
                 val shiftedS2 = shiftJourneyByOneDay(rawS2, tomorrowDate)
-                if (shiftedS2.departureTimeSec - bestStage1.arrivalTimeSec > MAX_CROSS_MIDNIGHT_WAIT_SEC) continue
+                val last = bestStage1.transitLegs.lastOrNull() ?: continue
+                val first = shiftedS2.transitLegs.firstOrNull() ?: continue
+                val gap = first.startTimeSec - last.endTimeSec
+                if (gap !in minTransferSec..GeneralizedCostRanker.NIGHT_MAX_TRANSFER_WAIT_SEC) continue
+                if (last.routeShortName.isNotBlank() && last.routeShortName.equals(first.routeShortName, true)) continue
+                if (last.boardingStop.stopId == first.alightingStop.stopId) continue
+                if (listOf(todayData, tomorrowData).any { schedule ->
+                        val from = schedule.stopIdToIndex[last.alightingStop.stopId]
+                        val to = schedule.stopIdToIndex[first.boardingStop.stopId]
+                        from != null && to != null && schedule.transferForbidden(from, to)
+                    }) continue
                 val combined = ViaRouteComposer.stitchJourneys(
                     stage1 = bestStage1,
                     stage2 = shiftedS2,
@@ -7127,7 +7141,6 @@ class RaptorEngine(
         private const val OVERNIGHT_SCAN_FLOOR_SEC = 21 * 3600
         private const val CROSS_MIDNIGHT_START_SEC = 22 * 3600
         private const val MAX_CROSS_MIDNIGHT_HUBS = 3
-        private const val MAX_CROSS_MIDNIGHT_WAIT_SEC = 2 * 3600
         private const val PARENT_NONE = 0
         private const val PARENT_ORIGIN = 1
         private const val PARENT_TRANSIT = 2

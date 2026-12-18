@@ -1,7 +1,10 @@
 package pl.poznan.pyrtransit
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -86,6 +89,7 @@ import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.notifications.TripNotificationManager
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.data.realtime.VehicleDictionaryRepository
 import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
@@ -206,9 +210,35 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 realtimeRepository.isAppInForeground = true
                 realtimeRepository.isUiForeground = true
+                val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                var lastActiveNetwork: Network? = null
+                val networkCallback = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        val prev = lastActiveNetwork
+                        lastActiveNetwork = network
+                        val switchedInterface = prev != null && prev != network
+                        val recoveringFromOffline = realtimeRepository.status.value is RealtimeStatus.Offline
+                        if (switchedInterface || recoveringFromOffline) {
+                            realtimeRepository.onNetworkAvailable(evictConnections = true)
+                        }
+                    }
+
+                    override fun onLost(network: Network) {
+                        if (lastActiveNetwork == network) {
+                            lastActiveNetwork = null
+                            realtimeRepository.onNetworkLost()
+                        }
+                    }
+                }
+                val callbackRegistered = cm != null && runCatching {
+                    cm.registerDefaultNetworkCallback(networkCallback)
+                }.isSuccess
                 try {
                     realtimeRepository.pollLoop(intervalMsProvider = { realtimeIntervalMs })
                 } finally {
+                    if (callbackRegistered) {
+                        runCatching { cm?.unregisterNetworkCallback(networkCallback) }
+                    }
                     realtimeRepository.isAppInForeground = false
                     realtimeRepository.isUiForeground = false
                     locationProvider.stopAllActiveUpdates()
@@ -357,7 +387,9 @@ class MainActivity : ComponentActivity() {
                             !transitGraphRepository.todayUncoveredByHybrid &&
                             !remoteBinSha.isNullOrBlank() &&
                             localMeta.prebuiltDbSha256 != null &&
-                            localMeta.prebuiltDbSha256.equals(remoteBinSha, ignoreCase = true)
+                            localMeta.prebuiltDbSha256.equals(remoteBinSha, ignoreCase = true) &&
+                            !remote.uiMetaSha256.isNullOrBlank() &&
+                            localMeta.prebuiltUiSha256.equals(remote.uiMetaSha256, ignoreCase = true)
                         if (!isSame) {
                             val synced = runCatching {
                                 prebuiltDbDownloader.syncFromGitHubReleases(

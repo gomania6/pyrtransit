@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -58,6 +59,7 @@ class MapDownloader(
     private val okHttpClient: OkHttpClient,
     private val preferencesRepository: PreferencesRepository
 ) {
+    private val updateMutex = kotlinx.coroutines.sync.Mutex()
     private val json = Json { ignoreUnknownKeys = true }
 
     fun getLocalMapFile(): File = File(context.filesDir, AppConfig.LOCAL_MAP_FILENAME)
@@ -98,6 +100,14 @@ class MapDownloader(
         onGraphUpdated: (() -> Unit)? = null,
         onAddressesUpdated: (() -> Unit)? = null
     ): Boolean = withContext(Dispatchers.IO) {
+        updateMutex.withLock { syncPacks(forceDownload, onGraphUpdated, onAddressesUpdated) }
+    }
+
+    private suspend fun syncPacks(
+        forceDownload: Boolean,
+        onGraphUpdated: (() -> Unit)?,
+        onAddressesUpdated: (() -> Unit)?
+    ): Boolean {
         val localMeta = preferencesRepository.getSyncMetadata()
         val remote = fetchRemoteMapVersion()
         var anyUpdated = false
@@ -161,7 +171,7 @@ class MapDownloader(
             }
         }
 
-        anyUpdated
+        return anyUpdated
     }
 
     /**
@@ -283,6 +293,13 @@ class MapDownloader(
         url: String = AppConfig.MAP_DOWNLOAD_URL,
         forceRedownload: Boolean = false
     ): Flow<MapDownloadProgress> = flow {
+        updateMutex.withLock { downloadMapLocked(url, forceRedownload) }
+    }.flowOn(Dispatchers.IO)
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<MapDownloadProgress>.downloadMapLocked(
+        url: String,
+        forceRedownload: Boolean
+    ) {
         val targetFile = getLocalMapFile()
         if (!forceRedownload && targetFile.exists() && targetFile.length() > 0L) {
             val mb = targetFile.length() / BYTES_PER_MB
@@ -296,7 +313,7 @@ class MapDownloader(
                     isCompleted = true
                 )
             )
-            return@flow
+            return
         }
 
         val remoteMeta = fetchRemoteMapVersion()
@@ -393,7 +410,7 @@ class MapDownloader(
             if (tmpFile.exists()) tmpFile.delete()
             throw e
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
     private fun computeSha256Hex(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")

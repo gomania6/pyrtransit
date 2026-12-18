@@ -457,8 +457,9 @@ def write_addresses_sqlite(
 
 
 def gzip_file(src: Path, dst: Path) -> int:
-    with open(src, "rb") as f_in, gzip.open(dst, "wb", compresslevel=9) as f_out:
-        shutil.copyfileobj(f_in, f_out, length=256 * 1024)
+    with src.open("rb") as f_in, dst.open("wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as f_out:
+            shutil.copyfileobj(f_in, f_out, length=256 * 1024)
     return dst.stat().st_size
 
 
@@ -743,6 +744,12 @@ def run_self_test() -> None:
         assert n_cnt == 4 and e_cnt == 6, f"Unexpected counts: {n_cnt}, {e_cnt}"
         raw = bin_path.read_bytes()
         assert raw[:4] == PTWG_MAGIC
+        first, second = out_dir / "first.gz", out_dir / "second.gz"
+        gzip_file(bin_path, first)
+        gzip_file(bin_path, second)
+        packed = first.read_bytes()
+        assert packed[4:8] == bytes(4) and packed == second.read_bytes()
+        assert gzip.decompress(packed) == raw
 
         rows = [
             (

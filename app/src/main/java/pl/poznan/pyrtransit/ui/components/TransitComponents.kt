@@ -304,10 +304,19 @@ fun RealtimeStatusBadge(
 ) {
     val tokens = PyrTokens.current
     val isLive = status is RealtimeStatus.Live
-    val color = if (isLive) tokens.liveActive else tokens.offlineMuted
-    val text = if (isLive) "Live • ZTM" else "Offline"
+    val isConnecting = status is RealtimeStatus.Connecting
+    val color = when {
+        isLive -> tokens.liveActive
+        isConnecting -> MaterialTheme.colorScheme.primary
+        else -> tokens.offlineMuted
+    }
+    val text = when {
+        isLive -> "Live • ZTM"
+        isConnecting -> "ZTM…"
+        else -> "Offline"
+    }
 
-    val dotAlpha = if (isLive) {
+    val dotAlpha = if (isLive || isConnecting) {
         val infinite = rememberInfiniteTransition(label = "statusDotPulse")
         val a by infinite.animateFloat(
             initialValue = 0.45f,

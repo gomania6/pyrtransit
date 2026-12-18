@@ -313,8 +313,8 @@ class RouteResultsViewModel(
         val rtStatusVal = realtimeRepository.status.value
         val rtStatusLabel = when (rtStatusVal) {
             is RealtimeStatus.Live -> "Live"
+            is RealtimeStatus.Connecting -> "Connecting"
             is RealtimeStatus.Offline -> "Offline"
-            else -> rtStatusVal::class.simpleName ?: "Unknown"
         }
         val liveDelaysMap = realtimeRepository.tripDelaysSec
         val liveVehiclesList = realtimeRepository.vehicles.value
@@ -912,7 +912,9 @@ class RouteResultsViewModel(
                         droppedOut = droppedOut
                     )
                 }
-                return applyFinalParetoCleanup(r, droppedOut)
+                val cleaned = applyFinalParetoCleanup(r, droppedOut)
+                return if (request.via == null) GeneralizedCostRanker.pruneWastefulTransfers(cleaned, settings)
+                    else cleaned
             }
 
             val viaEndpoint = request.via
@@ -1346,7 +1348,9 @@ class RouteResultsViewModel(
 
             // Ночной режим (22:00–05:00): при дистанции <= 2.5 км и отсутствии ночного транспорта разрешаем чисто пеший маршрут
             val isNightWindow = RoutingConfig.isNightWalkWindowSec(queryTimeSec)
-            if (results.isEmpty() &&
+            val compareWalk = planned.mode == TimeQueryMode.DEPART_AT &&
+                results.firstOrNull()?.let { GeneralizedCostRanker.hasCostlyTransfer(it) } == true
+            if ((results.isEmpty() || compareWalk) &&
                 viaEndpoint == null &&
                 directDistMeters <= RoutingConfig.NIGHT_WALK_ONLY_MAX_METERS &&
                 isNightWindow
@@ -1393,7 +1397,15 @@ class RouteResultsViewModel(
                     catchability = null,
                     departureDate = targetDate
                 )
-                results = listOf(shiftJourneyByDays(walkJourney, initialDayOffset, targetDate))
+                val walk = shiftJourneyByDays(walkJourney, initialDayOffset, targetDate)
+                if (results.isEmpty()) {
+                    results = listOf(walk)
+                } else if (directRoute.isFromRoadGraph &&
+                    walkDur <= settings.effectiveAccessWalkDurationLimitSec(isNightWindow) &&
+                    walk.arrivalTimeSec <= results.first().arrivalTimeSec) {
+                    // Keep the transit option for passengers who cannot walk the whole way.
+                    results = listOf(walk) + results
+                }
             }
 
             val durationMs = results.firstOrNull()?.searchDurationMs ?: 0L

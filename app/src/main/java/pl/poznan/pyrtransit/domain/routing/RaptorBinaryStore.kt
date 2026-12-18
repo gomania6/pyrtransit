@@ -27,6 +27,7 @@ class RaptorBinaryStore private constructor(
     val file: File,
     private val raf: RandomAccessFile,
     private val mappedBuffer: MappedByteBuffer,
+    private val rulesOffset: Int,
     val baseEpochDay: Int,
     val crc32: Long,
     val numStops: Int,
@@ -292,6 +293,36 @@ class RaptorBinaryStore private constructor(
     fun transferStart(stopIdx: Int): Int = transferOffsets.get(stopIdx)
     fun transferEnd(stopIdx: Int): Int = transferOffsets.get(stopIdx + 1)
     fun transferTargetStop(k: Int): Int = (transferData.get(k) ushr 32).toInt()
+    val hasRoutingRules: Boolean get() = rulesOffset != 0
+
+    fun accessibility(trip: Int): Int =
+        if (rulesOffset == 0) 0 else mappedBuffer.get(rulesOffset + trip).toInt()
+
+    fun timeFlags(trip: Int, pos: Int): Int =
+        if (rulesOffset == 0) 0 else mappedBuffer.get(rulesOffset + numTrips + tripStopTimeStart(trip) + pos).toInt()
+
+    private val transferDetailsOffset get() = rulesOffset + numTrips + numStopTimes
+    fun transferMeters(k: Int): Int = if (rulesOffset == 0) (transferWalkSec(k) * 1.25).toInt()
+        else mappedBuffer.getInt(transferDetailsOffset + 8 * k)
+    fun transferMinimum(k: Int): Int = if (rulesOffset == 0) 0
+        else mappedBuffer.getInt(transferDetailsOffset + 8 * k + 4)
+
+    fun transferForbidden(from: Int, to: Int): Boolean {
+        if (rulesOffset == 0) return false
+        val base = transferDetailsOffset + 8 * numTransfers
+        var lo = 0
+        var hi = mappedBuffer.getInt(base) - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val offset = base + 4 + 8 * mid
+            val cmp = mappedBuffer.getInt(offset).compareTo(from).takeIf { it != 0 }
+                ?: mappedBuffer.getInt(offset + 4).compareTo(to)
+            if (cmp == 0) return true
+            if (cmp < 0) lo = mid + 1 else hi = mid - 1
+        }
+        return false
+    }
+
     fun transferWalkSec(k: Int): Int = transferData.get(k).toInt()
 
     // --- GTFS-RT Fast Hash Lookup ---
@@ -813,10 +844,24 @@ class RaptorBinaryStore private constructor(
                 val rtTripHashSorted = sliceLongBuffer(mapped, offRtLookup, numTrips)
                 val rtTripIdx = sliceIntBuffer(mapped, offRtLookup + numTrips * 8, numTrips)
 
+                // PYRT v1 files without RFL1 end at the aligned RT index.
+                val tail = (offRtLookup.toLong() + 12L * numTrips + 7L) and -8L
+                val rulesOffset = if (tail == len) 0 else {
+                    val countAt = tail + 4L + numTrips + numStopTimes + 8L * numTransfers
+                    if (tail < 0 || countAt + 4 > len || mapped.getInt(tail.toInt()) != 0x314c4652) {
+                        throw IOException("Invalid RFL1 schedule extension")
+                    }
+                    val count = mapped.getInt(countAt.toInt())
+                    if (count < 0 || ((countAt + 4 + 8L * count + 7L) and -8L) != len) {
+                        throw IOException("Invalid RFL1 transfer count")
+                    }
+                    tail.toInt() + 4
+                }
                 return RaptorBinaryStore(
                     file = file,
                     raf = raf,
                     mappedBuffer = mapped,
+                    rulesOffset = rulesOffset,
                     baseEpochDay = baseEpochDay,
                     crc32 = expectedCrc,
                     numStops = numStops,

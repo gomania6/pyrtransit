@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`, отображаемое имя — **PyrTransit**, `versionCode = 41`, `versionName = "1.0.40.181226"`)
+- **Package / Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`, отображаемое имя — **PyrTransit**, `versionCode = 53`, `versionName = "1.0.52.181226"`)
 - **Changelog:** история изменений по версиям и датам ведётся в [changelog.md](changelog.md) — при каждом значимом изменении или обновлении версии ИИ обязан добавлять туда запись и обновлять `versionCode`/`versionName`.
 - **SDK:** `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`
 - **Сборка и среда (ВАЖНО):**
@@ -32,7 +32,7 @@
     - `schedule-latest`: `version.json`, `raptor_engine.bin.gz`, `ui_meta.db.gz`.
     - `map-v1`: `map_version.json`, `poznan.pmtiles`, `pedestrian_graph.bin.gz`, `poznan_addresses.db.gz`.
 - `RoutingConfig.kt`:
-  - Централизованный конфиг движка маршрутизации: пешие радиусы (`MAX_INITIAL_WALK_METERS = 800.0`, `MAX_FINAL_WALK_METERS = 800.0`, `WALK_SPEED_MPS = 1.15` (~4.14 км/ч), `STOP_CLUSTER_RADIUS_METERS = 350.0`, `RAIL_ENDPOINT_CLUSTER_RADIUS_METERS = 700.0`), раунды и пересадки (`MAX_ROUNDS = 4` до 3 пересадок, `RANGE_RAPTOR_WINDOW_SEC = 45 * 60`, `MAX_RANGE_PROBES = 10`, `PARETO_BAG_CAPACITY = 3`, `MAX_RESULTS_COUNT = 8`, `MAX_MODAL_ALT_DELAY_SEC = 90 * 60`), пороги анти-объезда и веса режимов `BEST` / `CONVENIENT` / `FASTEST`.
+  - Централизованный конфиг движка маршрутизации: пешие радиусы (`MAX_INITIAL_WALK_METERS = 800.0`, `MAX_FINAL_WALK_METERS = 800.0`, `WALK_SPEED_MPS = 1.35` (~4.86 км/ч), `STOP_CLUSTER_RADIUS_METERS = 350.0`, `RAIL_ENDPOINT_CLUSTER_RADIUS_METERS = 700.0`), раунды и пересадки (`MAX_ROUNDS = 4` до 3 пересадок, `RANGE_RAPTOR_WINDOW_SEC = 45 * 60`, `MAX_RANGE_PROBES = 10`, `PARETO_BAG_CAPACITY = 3`, `MAX_RESULTS_COUNT = 8`, `MAX_MODAL_ALT_DELAY_SEC = 90 * 60`), пороги анти-объезда и веса режимов `BEST` / `CONVENIENT` / `FASTEST`.
 - `ZtmTariffConfig.kt` + `ZtmTicketCalculator.kt`:
   - Временные билеты ZTM (15 / 45 / 90 мин / 24 ч, Normalny и Ulgowy, буфер +5 мин и опоздания).
   - PEKA tPortmonetka с учётом правила продолжения тарифа при пересадке `≤ 20 мин` (`pekaStopGroups`).
@@ -44,7 +44,7 @@
 ### C. Гибридный слой данных (`data/`) и GitHub Actions (`format_version = 2`)
 - **Основной путь — Zero-copy `mmap` (`RaptorBinaryStore.kt` + `MmapRaptorSchedule.kt` + `UiMetaDatabase.kt`):**
   - `scripts/build_gtfs_db.py` собирает два компактных артефакта:
-    1. `raptor_engine.bin.gz` (формат CSR `PYRT` v1, Little-Endian, выравнивание секций по 8 байт, CRC32, дельта-упакованные `stop_times`, 64-битные битовые маски календаря на окно **60 дней** `[today .. today + 60]`, предрасчитанные footpaths с учётом `pedestrian_graph.bin.gz`, отсортированная таблица FNV-1a хэшей `gtfs_trip_id` для O(log N) привязки GTFS-RT).
+    1. `raptor_engine.bin.gz` (формат CSR `PYRT` v1, расширение `RFL1` после индекса RT для ограничений посадки, высадки и пересадок, доступности рейсов, расстояний и минимального времени перехода, Little-Endian, выравнивание секций по 8 байт, CRC32, дельта-упакованные `stop_times`, 64-битные битовые маски календаря на окно **60 дней** `[today .. today + 60]`, предрасчитанные footpaths с учётом `pedestrian_graph.bin.gz`, отсортированная таблица FNV-1a хэшей `gtfs_trip_id` для O(log N) привязки GTFS-RT).
     2. `ui_meta.db.gz` (лёгкая SQLite-база только для UI: `stops_ui`, `stops_fts` (FTS5 с безопасным fallback на `LIKE`), `routes_ui` и `shapes_ui` с упрощением Дугласа–Пекера 4.0 м и Google Polyline).
   - Объединяет ZTM Poznań, открытый фид **Swarzędz SKA** (серия `400–499`, префикс `ska_`, дедупликация с ZTM) и региональные поезда **Koleje Wielkopolskie / Polregio** (`KW` / `PR` в радиусе 40 км от Познани, префикс `rail_`).
   - `PrebuiltDbDownloader.kt` скачивает `version.json`, `raptor_engine.bin.gz` и `ui_meta.db.gz` во временные `.tmp`-файлы, проверяет SHA-256, заголовок `PYRT` + `CRC32` и целостность `ui_meta.db`, закрывает старый `MappedByteBuffer` (`TransitGraphRepository.closeBinaryStoreForAtomicReplace`), атомарно подменяет файлы и удаляет устаревшую Room-базу / legacy-кэши (`DatabaseHolder.cleanupTemporaryAndJunkFiles`).
@@ -56,7 +56,7 @@
 - **Автообновление с выбором сети Wi-Fi / мобильные данные (`GtfsSyncWorker.kt`, `MapDownloader.kt`, `MainActivity.kt`):**
   - `PeriodicWorkRequest` каждые **6 часов** (`SYNC_INTERVAL_HOURS = 6L`, `setRequiresBatteryNotLow(true)`) и фоновая проверка при старте обновляют гибридное расписание и офлайн-карту / OSM-паки с проверкой SHA-256 и атомарной заменой. По умолчанию включён режим «Автообновление только по Wi-Fi» (`autoUpdateWifiOnly = true`, `NetworkType.UNMETERED`), а при его выключении в настройках разрешается обновление через мобильные данные (`NetworkType.CONNECTED`).
 - **Единый пеший маршрутизатор и офлайн-геокодер (`data/location/`):**
-  - `PedestrianGraph.kt` + `PedestrianRouter.kt` — единый источник истины для RAPTOR (multi-source Дейкстра `computeWalkDistancesToTargets` / `computeMultiSourceWalks`), `RouteResultsViewModel` и `RouteDetailsViewModel` (офлайн A* по `pedestrian_graph.bin` -> кэш -> резерв OSRM / 1.25×, базовая скорость `1.15 м/с` с масштабированием по `WalkingPace`).
+  - `PedestrianGraph.kt` + `PedestrianRouter.kt` — единый источник истины для RAPTOR (multi-source Дейкстра `computeWalkDistancesToTargets` / `computeMultiSourceWalks`), `RouteResultsViewModel` и `RouteDetailsViewModel` (офлайн A* по `pedestrian_graph.bin` -> кэш -> резерв OSRM / 1.25×, базовая скорость `1.35 м/с` с масштабированием по `WalkingPace`).
   - `OfflineAddressDatabase.kt` + `ReverseGeocoder.kt` + `AddressSearchProvider.kt` + `TextSearchUtils.kt` — офлайн-поиск по улицам/домам/POI через FTS5 (с fallback на `LIKE`), нормализация польских диакритиков и сокращений (`św. ↔ święty`, `al. ↔ aleja`, `os. ↔ osiedle`, `pl. ↔ plac`), а также офлайн обратный геокодинг при выборе точки на карте.
 - **GTFS-RT и объявления (`data/realtime/`):**
   - `RealtimeRepository.kt` + `GtfsRtClient.kt` + `DepartureStatusResolver.kt` + `RealTimeTransferValidator.kt`: настраиваемый интервал (`15/20/30/60 с` или выкл `0`), привязка к `Lifecycle.State.STARTED`, `ETag`/`Last-Modified` (`304 Not Modified`), `Accept-Encoding: gzip`, биндинг задержек к `RaptorBinaryStore.liveDelaysSec` по FNV-1a хэшу, Spatial/Sequence Lock и живая валидация пересадок.
@@ -78,7 +78,7 @@
 - **`OnboardingScreen` / `OnboardingViewModel`:** загрузка гибридного расписания (`raptor_engine.bin` + `ui_meta.db`) и офлайн-карты (`poznan.pmtiles` + OSM-паки).
 - **`HomeScreen` / `HomeViewModel` / `RecentPlaceRanker`:** чистый режим поиска с разделителями, кнопка выбора на карте внутри поля ввода (`MapLocationPickerDialog` с примагничиванием к остановкам в радиусе 20 м и тактильным откликом), 3-барабанный выбор даты/времени, быстрые маршруты и история.
 - **`RouteResultsScreen` / `RouteResultsViewModel`:** 8 маршрутов, реверс маршрута (`⇅`) в шапке без возврата на главный экран, свайпы «ранее/позже», бейджи `Отъезжает` / `<1 мин`, `⚠ Пробки`, живые задержки.
-- **`RouteDetailsScreen` / `RouteDetailsViewModel`:** контрастная палитра сегментов (в т.ч. фиолетовый 4-й сегмент), `ShapeSlicer` (сплошной активный участок поверх полупрозрачных хвостов `alpha = 0.35`), оффлайн-карта `OfflineMapStyleHelper` (лимит 30/60 FPS), строго 1 маркер транспорта на сегмент, кнопка сопровождения в TopAppBar.
+- **`RouteDetailsScreen` / `RouteDetailsViewModel`:** таймлайн на 90% ширины с видимой полоской карты слева, с переключением на карту и сохранением прокрутки, пересадка без отдельной карточки с пунктиром между временем прибытия и отправления, разбивка времени пересадки на переход и ожидание (`TransferTiming`), контрастная палитра сегментов (в т.ч. фиолетовый 4-й сегмент), `ShapeSlicer` (сплошной активный участок поверх полупрозрачных хвостов `alpha = 0.35`), оффлайн-карта `OfflineMapStyleHelper` (лимит 30/60 FPS), строго 1 маркер транспорта на сегмент, кнопка сопровождения в TopAppBar.
 - **`TimetablesScreen` / `TimetablesViewModel`:** вкладки «Трамваи | Автобусы | Поезда», «Список | Карта», *kursy wariantowe* (индексы `ᵃ`, `ᵇ` и легенда), до 4 недавних линий, шторка объявлений ZTM (*Komunikaty*) с кликабельными ссылками и линиями.
 - **`LiveMapScreen` / `LiveMapViewModel` / `StopBoardBottomSheet`:** живая оффлайн-карта транспорта из GTFS-RT с фильтрами, умным поиском линии (точное совпадение в приоритете, префиксный fallback и ряд кликабельных чипов-подсказок), слоем объединённых остановок (1 кружок на одно название в радиусе 650 м) и живым виртуальным табло с 15-секундным автообновлением, 30-секундным отсечением ушедших рейсов, кнопкой обновления, фильтром по линиям, значком зоны и отображением задержек / опережения (`-X min (przed czasem)`).
 - **`SettingsScreen` / `SettingsViewModel`:** двухуровневая структура (`AnimatedContent` + `BackHandler`): на верхнем уровне настройки поездок/тарифов/фильтров, ниже подэкраны уведомлений и смарт-часов, карты и геолокации, базы расписаний и данных, языка и оформления, информации о приложении.
@@ -86,6 +86,7 @@
 ---
 
 ## 3. Текущий статус (проверено 2026-12-18)
-- **Юнит-тесты:** **272/272 passed** (`.\gradlew.bat :app:testDebugUnitTest`, 42 тестовых класса; 0 failures, 0 errors, 0 skipped).
-- **Python-сборщики:** `python -m py_compile scripts/build_gtfs_db.py scripts/build_osm_offline_data.py` + `python scripts/build_gtfs_db.py --self-test` (`Self-test PASSED`).
-- **Релизная сборка:** подписанные `app/build/outputs/apk/release/app-release.apk` и `app/build/outputs/bundle/release/app-release.aab` (`BUILD SUCCESSFUL`, `lintVitalRelease` + R8).
+- **Юнит-тесты:** **287/287 passed** (`.\gradlew.bat :app:testDebugUnitTest`, 45 тестовых классов; 0 failures, 0 errors, 0 skipped).
+- **Android Lint:** 0 ошибок, 71 предупреждение (lintDebug).
+- **Python-сборщики:** `python -m py_compile scripts/build_gtfs_db.py scripts/build_osm_offline_data.py` + `python scripts/build_gtfs_db.py --self-test` и `python scripts/build_osm_offline_data.py --self-test` прошли.
+- **Релизная сборка:** для версии 1.0.52.181226 собран `app/build/outputs/apk/release/app-release.apk` (`lintVitalRelease` + R8, подпись проверена). AAB для этой версии не пересобирался.

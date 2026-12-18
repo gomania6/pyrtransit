@@ -354,6 +354,7 @@ fun RouteResultsScreen(
                     title = {
                         if (!state.isLoading && state.journeys.isNotEmpty()) {
                             val isLive = realtimeStatus is RealtimeStatus.Live
+                            val isConnecting = realtimeStatus is RealtimeStatus.Connecting
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -368,10 +369,10 @@ fun RouteResultsScreen(
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (isLive) {
-                                        PyrTokens.current.liveActive.copy(alpha = 0.14f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
+                                    color = when {
+                                        isLive -> PyrTokens.current.liveActive.copy(alpha = 0.14f)
+                                        isConnecting -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
                                     }
                                 ) {
                                     Row(
@@ -384,17 +385,25 @@ fun RouteResultsScreen(
                                                 .size(6.dp)
                                                 .clip(CircleShape)
                                                 .background(
-                                                    if (isLive) PyrTokens.current.liveActive else OfflineGray
+                                                    when {
+                                                        isLive -> PyrTokens.current.liveActive
+                                                        isConnecting -> MaterialTheme.colorScheme.primary
+                                                        else -> OfflineGray
+                                                    }
                                                 )
                                         )
                                         Text(
-                                            text = if (isLive) s.resultsHeaderLiveBadge() else s.resultsHeaderOfflineBadge(),
+                                            text = when {
+                                                isLive -> s.resultsHeaderLiveBadge()
+                                                isConnecting -> "Live…"
+                                                else -> s.resultsHeaderOfflineBadge()
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (isLive) {
-                                                PyrTokens.current.liveActive
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            color = when {
+                                                isLive -> PyrTokens.current.liveActive
+                                                isConnecting -> MaterialTheme.colorScheme.primary
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                                             },
                                             maxLines = 1
                                         )
