@@ -35,7 +35,8 @@ class RaptorEngine(
     @Volatile var collectOriginDiagnostics: Boolean = false
 ) {
 
-    private val threadLocalScratch = ThreadLocal<RaptorScratch>()
+    private val scratchPoolLock = Any()
+    private val scratchPool = ArrayDeque<RaptorScratch>(MAX_SCRATCH_POOL_SIZE)
 
     /**
      * Диагностическая запись по одному кандидату начальной остановки для разбора выбора старта.
@@ -175,17 +176,50 @@ class RaptorEngine(
     )
 
     private fun acquireScratch(stopCount: Int, patternCount: Int, maxRounds: Int): RaptorScratch {
-        val existing = threadLocalScratch.get()
-        if (existing != null &&
-            existing.stopCount == stopCount &&
-            existing.patternCount == patternCount &&
-            existing.maxRounds >= maxRounds
-        ) {
-            return existing
+        val targetRounds = maxOf(maxRounds, AppConfig.RAPTOR_MAX_TRANSFERS + 1)
+        synchronized(scratchPoolLock) {
+            for (i in scratchPool.indices) {
+                val cand = scratchPool[i]
+                if (cand.stopCount == stopCount &&
+                    cand.patternCount == patternCount &&
+                    cand.maxRounds >= maxRounds
+                ) {
+                    return scratchPool.removeAt(i)
+                }
+            }
         }
-        val created = RaptorScratch(stopCount, patternCount, maxOf(maxRounds, AppConfig.RAPTOR_MAX_TRANSFERS + 1), PARETO_BAG_CAPACITY)
-        threadLocalScratch.set(created)
-        return created
+        return RaptorScratch(stopCount, patternCount, targetRounds, PARETO_BAG_CAPACITY)
+    }
+
+    private fun releaseScratch(scratch: RaptorScratch) {
+        val maxRetainedArena = maxOf(scratch.stopCount * 6, 16_384)
+        scratch.arena.trimIfOversized(maxRetainedArena)
+        synchronized(scratchPoolLock) {
+            if (scratchPool.size < MAX_SCRATCH_POOL_SIZE) {
+                scratchPool.addLast(scratch)
+            }
+        }
+    }
+
+    private inline fun <T> withScratch(
+        stopCount: Int,
+        patternCount: Int,
+        maxRounds: Int,
+        block: (RaptorScratch) -> T
+    ): T {
+        val scratch = acquireScratch(stopCount, patternCount, maxRounds)
+        return try {
+            block(scratch)
+        } finally {
+            releaseScratch(scratch)
+        }
+    }
+
+    /** Освобождает пул рабочих буферов RAPTOR (например, при нехватке памяти `onTrimMemory`). */
+    fun clearScratchPool() {
+        synchronized(scratchPoolLock) {
+            scratchPool.clear()
+        }
     }
 
     internal data class OriginAccess(
@@ -290,24 +324,25 @@ class RaptorEngine(
         val geoNs = System.nanoTime() - tGeo0
 
         val effectiveMaxTransfers = minOf(maxTransfers, tripSettings.effectiveMaxTransfers)
-        val scratch = acquireScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1)
         val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         val virtualFootpaths = buildVirtualFootpaths(data, tripSettings.customTransfers)
         val coreAcc = LongArray(1)
         val paretoAcc = LongArray(1)
-        val rawRanked = searchDiverseRawAtTime(
-            data = data,
-            query = resolved,
-            departureTimeSec = departureTimeSec,
-            tripDelays = tripDelays,
-            tripDelayByIdx = tripDelayByIdx,
-            maxTransfers = effectiveMaxTransfers,
-            tripSettings = tripSettings,
-            scratch = scratch,
-            virtualFootpaths = virtualFootpaths,
-            coreNsOut = coreAcc,
-            paretoNsOut = paretoAcc
-        )
+        val rawRanked = withScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1) { scratch ->
+            searchDiverseRawAtTime(
+                data = data,
+                query = resolved,
+                departureTimeSec = departureTimeSec,
+                tripDelays = tripDelays,
+                tripDelayByIdx = tripDelayByIdx,
+                maxTransfers = effectiveMaxTransfers,
+                tripSettings = tripSettings,
+                scratch = scratch,
+                virtualFootpaths = virtualFootpaths,
+                coreNsOut = coreAcc,
+                paretoNsOut = paretoAcc
+            )
+        }
         return materializeAndFinalizeJourneys(
             data = data,
             query = resolved,
@@ -359,24 +394,25 @@ class RaptorEngine(
         val geoNs = System.nanoTime() - tGeo0
 
         val effectiveMaxTransfers = minOf(maxTransfers, tripSettings.effectiveMaxTransfers)
-        val scratch = acquireScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1)
         val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         val virtualFootpaths = buildVirtualFootpaths(data, tripSettings.customTransfers)
         val coreAcc = LongArray(1)
         val paretoAcc = LongArray(1)
-        val rawRanked = searchDiverseRawAtTime(
-            data = data,
-            query = resolved,
-            departureTimeSec = departureTimeSec,
-            tripDelays = tripDelays,
-            tripDelayByIdx = tripDelayByIdx,
-            maxTransfers = effectiveMaxTransfers,
-            tripSettings = tripSettings,
-            scratch = scratch,
-            virtualFootpaths = virtualFootpaths,
-            coreNsOut = coreAcc,
-            paretoNsOut = paretoAcc
-        )
+        val rawRanked = withScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1) { scratch ->
+            searchDiverseRawAtTime(
+                data = data,
+                query = resolved,
+                departureTimeSec = departureTimeSec,
+                tripDelays = tripDelays,
+                tripDelayByIdx = tripDelayByIdx,
+                maxTransfers = effectiveMaxTransfers,
+                tripSettings = tripSettings,
+                scratch = scratch,
+                virtualFootpaths = virtualFootpaths,
+                coreNsOut = coreAcc,
+                paretoNsOut = paretoAcc
+            )
+        }
         return materializeAndFinalizeJourneys(
             data = data,
             query = resolved,
@@ -453,24 +489,25 @@ class RaptorEngine(
         val geoNs = System.nanoTime() - tGeo0
 
         val effectiveMaxTransfers = minOf(maxTransfers, tripSettings.effectiveMaxTransfers)
-        val scratch = acquireScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1)
         val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         val virtualFootpaths = buildVirtualFootpaths(data, tripSettings.customTransfers)
         val coreAcc = LongArray(1)
         val paretoAcc = LongArray(1)
-        val rawRanked = searchDiverseRawAtTime(
-            data = data,
-            query = query,
-            departureTimeSec = departureTimeSec,
-            tripDelays = tripDelays,
-            tripDelayByIdx = tripDelayByIdx,
-            maxTransfers = effectiveMaxTransfers,
-            tripSettings = tripSettings,
-            scratch = scratch,
-            virtualFootpaths = virtualFootpaths,
-            coreNsOut = coreAcc,
-            paretoNsOut = paretoAcc
-        )
+        val rawRanked = withScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1) { scratch ->
+            searchDiverseRawAtTime(
+                data = data,
+                query = query,
+                departureTimeSec = departureTimeSec,
+                tripDelays = tripDelays,
+                tripDelayByIdx = tripDelayByIdx,
+                maxTransfers = effectiveMaxTransfers,
+                tripSettings = tripSettings,
+                scratch = scratch,
+                virtualFootpaths = virtualFootpaths,
+                coreNsOut = coreAcc,
+                paretoNsOut = paretoAcc
+            )
+        }
         return materializeAndFinalizeJourneys(
             data = data,
             query = query,
@@ -536,6 +573,7 @@ class RaptorEngine(
             tripSettings.effectiveMaxTransfers
         }
         val scratch = acquireScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1)
+        try {
         val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         val virtualFootpaths = buildVirtualFootpaths(data, tripSettings.customTransfers)
 
@@ -913,6 +951,9 @@ class RaptorEngine(
             rawCountBeforeFinalize = tripDeduped.size,
             droppedTrace = droppedTrace
         )
+        } finally {
+            releaseScratch(scratch)
+        }
     }
 
     /**
@@ -954,6 +995,7 @@ class RaptorEngine(
 
         val effectiveMaxTransfers = tripSettings.effectiveMaxTransfers
         val scratch = acquireScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1)
+        try {
         val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         val virtualFootpaths = buildVirtualFootpaths(data, tripSettings.customTransfers)
         val existingIds = existingJourneys.mapTo(HashSet(existingJourneys.size * 2)) { it.id }
@@ -1084,6 +1126,9 @@ class RaptorEngine(
             .sortedWith(compareByDescending<TransitJourney> { it.departureTimeSec }.then(GeneralizedCostRanker.deterministicTieBreaker))
             .take(limit)
             .sortedWith(compareBy<TransitJourney> { it.departureTimeSec }.then(GeneralizedCostRanker.deterministicTieBreaker))
+        } finally {
+            releaseScratch(scratch)
+        }
     }
 
     /**
@@ -1124,6 +1169,7 @@ class RaptorEngine(
 
         val effectiveMaxTransfers = tripSettings.effectiveMaxTransfers
         val scratch = acquireScratch(data.stopCount, data.patternCount, effectiveMaxTransfers + 1)
+        try {
         val tripDelayByIdx = data.resolveTripDelayArray(tripDelays)
         val virtualFootpaths = buildVirtualFootpaths(data, tripSettings.customTransfers)
         val collected = LinkedHashMap<String, RawCandidate>()
@@ -1173,6 +1219,9 @@ class RaptorEngine(
             .sortedWith(compareByDescending<TransitJourney> { it.departureTimeSec }.then(GeneralizedCostRanker.deterministicTieBreaker))
             .take(limit)
         return GeneralizedCostRanker.sortChronologically(bestArrivingBy, tripSettings)
+        } finally {
+            releaseScratch(scratch)
+        }
     }
 
     private fun hasPatternRouteTypeAtStops(
@@ -1473,7 +1522,7 @@ class RaptorEngine(
                         j.transferCount <= 1 ||
                             (j.hasRail && j.arrivalTimeSec <= bestSimpleArrival) ||
                             j.arrivalTimeSec <= bestSimpleArrival - FASTEST_TWO_TRANSFER_MIN_SAVING_SEC ||
-                            (j.transferCount == 2 && shouldPreserveTwoTransferRaw(j, simpleOptions))
+                            (j.transferCount == 2 && shouldPreserveTwoTransferRaw(j, simpleOptions, arrivalToleranceSec = 0))
                     }
                 }
                 RoutePreference.BEST -> {
@@ -1901,7 +1950,7 @@ class RaptorEngine(
         if (simpleRoutes.isEmpty()) return true
         val locallyDominated = simpleRoutes.any { simple ->
             simple.departureTimeSec >= candidate.departureTimeSec - departureToleranceSec &&
-                simple.arrivalTimeSec <= candidate.arrivalTimeSec + arrivalToleranceSec
+                simple.arrivalTimeSec < candidate.arrivalTimeSec + arrivalToleranceSec
         }
         return !locallyDominated
     }
@@ -3764,10 +3813,9 @@ class RaptorEngine(
         }
 
         // Трёхзонная стратифицированная выборка:
-        // - ближайшая зона (первые 30 мин): плотное покрытие (~45% квоты, шаг ~2–3 мин),
-        //   чтобы не пропускать трамвайные пересадки между рейсами частого прямого автобуса;
-        // - средняя зона (30–90 мин): ~32% квоты;
-        // - дальняя зона (90–210 мин): оставшаяся квота для редких пригородных волн.
+        // - ближайшая зона (первые 30 мин): ~35% квоты (шаг ~3 мин);
+        // - средняя зона (30–90 мин): ~35% квоты (шаг ~5–6 мин);
+        // - дальняя зона (90–210 мин): ~30% квоты для равномерного покрытия пригородных волн каждые 20–30 мин.
         val immediateHorizonSec = windowStartSec + 30 * 60
         val midHorizonSec = windowStartSec + 90 * 60
         var immediateEndIdx = 0
@@ -3803,14 +3851,14 @@ class RaptorEngine(
             }
         }
 
-        val desiredImmediate = ((probeCap * 45) / 100).coerceAtLeast(2)
+        val desiredImmediate = ((probeCap * 35) / 100).coerceAtLeast(2)
         sampleRange(0, immediateEndIdx, desiredImmediate)
 
         val midStartIdx = (lastPickedIdx + 1).coerceAtMost(uniqueCount - 1)
         val remainingAfterImmediate = probeCap - outCount
         val hasFarZone = midEndIdx < uniqueCount - 1
         val desiredMid = if (hasFarZone) {
-            ((remainingAfterImmediate * 56) / 100).coerceAtLeast(1)
+            ((remainingAfterImmediate * 54) / 100).coerceAtLeast(1)
         } else {
             remainingAfterImmediate
         }
@@ -4466,8 +4514,46 @@ class RaptorEngine(
                             if (edgeDistMeters > effectiveMaxFp) continue
                         }
                         val edgeWalk = data.footpathWalkSecAt(f, tripSettings.walkingPace.speedMps)
-                        val hubMin = data.footpathHubMinTransferSecAt(f)
+                        val bakedHubMin = data.footpathHubMinTransferSecAt(f)
                         val sameGroup = fromGroup == data.stopGroupIds[toStop]
+                        // Уточняем вшитый в бинарник hubMin с учётом реального вида транспорта (например,
+                        // Górczyn PKM автобус <-> трамвай 2–2.5 мин, Głogowska/Hetmańska и Most Teatralny трамвай <-> трамвай 2 мин)
+                        val hubMin = if (
+                            bakedHubMin > minTransferSec &&
+                            sameGroup &&
+                            !fromIsRail &&
+                            !stopIsRail[toStop] &&
+                            tripSettings.minTransferSeconds <= BEST_MIN_TRANSFER_SEC
+                        ) {
+                            val srcTripIdx = arena.parentTrip[srcLabelId]
+                            val fromRt = if (srcTripIdx >= 0) data.patternRouteType[data.tripPatternIndex(srcTripIdx)] else null
+                            var toRt: Int? = null
+                            var mixedTo = false
+                            val tpStart = data.stopPatternStart(toStop)
+                            val tpEnd = data.stopPatternEnd(toStop)
+                            for (pk in tpStart until tpEnd) {
+                                val rt = data.patternRouteType[data.stopPatternAt(pk)]
+                                if (toRt == null) {
+                                    toRt = rt
+                                } else if (toRt != rt) {
+                                    mixedTo = true
+                                    break
+                                }
+                            }
+                            val resolvedToRt = if (mixedTo) null else toRt
+                            val refined = PoznanHubTransferMatrix.minTransferSeconds(
+                                fromStopId = data.stopIds[s],
+                                fromStopName = data.stopNames[s],
+                                toStopId = data.stopIds[toStop],
+                                toStopName = data.stopNames[toStop],
+                                distanceMeters = edgeDistMeters,
+                                fromRouteType = fromRt,
+                                toRouteType = resolvedToRt
+                            )
+                            if (refined != null && refined < bakedHubMin) refined else bakedHubMin
+                        } else {
+                            bakedHubMin
+                        }
                         val transferTime = when {
                             toTarget -> edgeWalk
                             hubMin > 0 && sameGroup && !fromIsRail && !stopIsRail[toStop] &&
@@ -4651,10 +4737,18 @@ class RaptorEngine(
                     }
                     val effArr = totArr + overshootPen
 
-                    // Проверка доминирования среди уже собранных целевых вариантов (с бакетизацией ходьбы)
+                    // Проверка доминирования среди уже собранных целевых вариантов (с бакетизацией ходьбы).
+                    // Между разными раундами (меньше пересадок vs больше пересадок) сравниваем реальное
+                    // прибытие totArr без штрафа overshootPen, чтобы более быстрая 2-пересадочная связка
+                    // не отсекалась более медленной 1-пересадочной.
                     var dom = false
                     for (c in 0 until targetCandCount) {
-                        if (targetRound[c] <= k && targetEffArr[c] <= effArr && targetWalkBucket[c] <= walkBucket) {
+                        val arrDom = if (targetRound[c] < k) {
+                            targetTotalArr[c] <= totArr
+                        } else {
+                            targetEffArr[c] <= effArr
+                        }
+                        if (targetRound[c] <= k && arrDom && targetWalkBucket[c] <= walkBucket) {
                             if (targetRound[c] == k && targetEffArr[c] == effArr && targetWalkBucket[c] == walkBucket) {
                                 if (totWalk < targetTotalWalk[c]) continue
                                 if (totWalk == targetTotalWalk[c] && startTime > targetStartTime[c]) continue
@@ -6774,6 +6868,7 @@ class RaptorEngine(
 
     companion object {
         internal const val INF = Int.MAX_VALUE / 4
+        private const val MAX_SCRATCH_POOL_SIZE = 2
         private const val OVERNIGHT_SCAN_FLOOR_SEC = 21 * 3600
         private const val CROSS_MIDNIGHT_START_SEC = 22 * 3600
         private const val MAX_CROSS_MIDNIGHT_HUBS = 3

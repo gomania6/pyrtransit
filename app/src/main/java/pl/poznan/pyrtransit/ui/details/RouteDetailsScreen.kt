@@ -1315,7 +1315,10 @@ private fun JourneyHeaderSummary(
     }
 
     val countdown: @Composable () -> Unit = {
-        Column(modifier = Modifier.widthIn(min = 78.dp, max = 104.dp)) {
+        Column(
+            modifier = Modifier.widthIn(min = 76.dp, max = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1327,8 +1330,8 @@ private fun JourneyHeaderSummary(
                         isOverHour -> s.onSchedule
                         else -> s.departingCaption
                     },
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
                     color = if (isDepartingNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (isDepartingNow) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
@@ -1348,8 +1351,9 @@ private fun JourneyHeaderSummary(
                 if (isOverHour) {
                     Text(
                         text = TimeFormatUtils.formatClock(busDepSec),
-                        fontSize = 24.sp,
-                        lineHeight = 26.sp,
+                        fontSize = 31.sp,
+                        lineHeight = 33.sp,
+                        letterSpacing = (-0.8).sp,
                         fontWeight = FontWeight.Bold,
                         color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1362,9 +1366,9 @@ private fun JourneyHeaderSummary(
                             isDeparted -> "-${deltaMins.coerceAtLeast(1)}"
                             else -> "$deltaMins"
                         },
-                        fontSize = if (isDeparted) 27.sp else 30.sp,
+                        fontSize = if (isDeparted) 28.sp else 31.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 32.sp,
+                        lineHeight = 33.sp,
                         color = countdownColor,
                         maxLines = 1,
                         softWrap = false,
@@ -1372,7 +1376,7 @@ private fun JourneyHeaderSummary(
                     )
                     Text(
                         text = s.minShort,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         lineHeight = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1415,7 +1419,7 @@ private fun JourneyHeaderSummary(
                         color = if (isNightLine) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp)
                     )
                 }
             }
@@ -1424,12 +1428,16 @@ private fun JourneyHeaderSummary(
     val duration: @Composable () -> Unit = {
         Column(
             horizontalAlignment = Alignment.End,
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
                 text = TimeFormatUtils.formatDuration(journey.displayedTotalDurationMinutes, s),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                fontSize = 13.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
             )
             if (trafficWarning != null) {
                 val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -1452,8 +1460,8 @@ private fun JourneyHeaderSummary(
                         )
                         Text(
                             text = s.trafficBadgeShort,
-                            fontSize = 11.sp,
-                            lineHeight = 11.5.sp,
+                            fontSize = 10.5.sp,
+                            lineHeight = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = warnFg,
                             maxLines = 1,
@@ -1468,7 +1476,7 @@ private fun JourneyHeaderSummary(
     val timeline: @Composable (Boolean) -> Unit = { showOffset ->
         val initialWalkMins = journey.displayedInitialWalkMinutes
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (initialWalkMins > 0) {
@@ -1497,7 +1505,7 @@ private fun JourneyHeaderSummary(
             Row(
                 modifier = Modifier.align(Alignment.CenterVertically),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 val colors = MaterialTheme.colorScheme
                 val dark = colors.background.luminance() < 0.5f
@@ -1538,15 +1546,25 @@ private fun JourneyHeaderSummary(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
-        // At large font scales give the time range the full header width.
-        // Preserve both clocks even when accessibility text leaves no room for the offset.
-        val spanSp = if (transitDurationMins >= 60) 82 else 56
-        val offsetSp = if (isEarlyDep || isLateDep) 44 else 0
-        val rangeWidth = 36.dp + with(LocalDensity.current) {
-            (64 + spanSp + offsetSp).sp.toDp()
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        // При наличии бейджа пробок выносим правую колонку длительности отдельно, чтобы она не
+        // растягивала верхнюю строку с номерами линий и не отрывала их от шкалы времени.
+        val density = LocalDensity.current
+        val hasTraffic = trafficWarning != null
+        val initialWalkMins = journey.displayedInitialWalkMinutes
+        val spanSp = if (transitDurationMins >= 60) 76 else 50
+        val offsetSp = if (isEarlyDep || isLateDep) 40 else 0
+        val walkSp = if (initialWalkMins > 0) 48 else 0
+        val rangeWidth = 30.dp + with(density) {
+            (58 + spanSp + offsetSp).sp.toDp()
         }
-        val compact = maxWidth < 104.dp + rangeWidth
+        val timelineFullWidth = rangeWidth + with(density) { walkSp.sp.toDp() }
+        val durationColWidth = if (hasTraffic) {
+            with(density) { 64.sp.toDp() } + 8.dp
+        } else {
+            0.dp
+        }
+        val compact = maxWidth < 88.dp + timelineFullWidth + durationColWidth
         if (compact) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
@@ -1560,14 +1578,35 @@ private fun JourneyHeaderSummary(
                 lines(Modifier.fillMaxWidth())
                 timeline(this@BoxWithConstraints.maxWidth >= rangeWidth)
             }
-        } else {
+        } else if (hasTraffic) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 countdown()
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    lines(Modifier.fillMaxWidth())
+                    timeline(true)
+                }
+                duration()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                countdown()
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
@@ -2915,7 +2954,7 @@ private fun SmallTimePill(
         border = BorderStroke(0.8.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

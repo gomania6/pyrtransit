@@ -2193,7 +2193,7 @@ class RouteResultsViewModel(
 
     companion object {
         private const val INITIAL_RESULTS_LIMIT = RoutingConfig.MAX_RESULTS_COUNT
-        private const val LATER_RESULTS_LIMIT = 6
+        private const val LATER_RESULTS_LIMIT = 8
         private const val WALK_ONLY_THRESHOLD_METERS = 700.0
         const val REALTIME_CACHE_MAX_AGE_MS = 180_000L
         const val REALTIME_BG_REFRESH_MIN_AGE_MS = 20_000L

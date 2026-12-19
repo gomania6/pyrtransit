@@ -78,9 +78,9 @@ enum class RoutePreference(val key: String) {
 }
 
 enum class WalkingPace(val key: String, val speedMps: Double) {
-    SLOW("slow", 1.05),
+    SLOW("slow", 0.92),
     NORMAL("normal", RoutingConfig.WALK_SPEED_MPS),
-    FAST("fast", 1.60);
+    FAST("fast", 1.38);
 
     companion object {
         fun fromKey(key: String?): WalkingPace =
@@ -216,7 +216,7 @@ data class TripSettings(
     /**
      * Эффективный лимит времени пешего подхода/отхода (`walkDurationSeconds`) с обратной совместимостью:
      * - пресеты `5 / 10 / 15 мин` откалиброваны по базовой скорости ~5 км/ч (`417 / 833 / 1250 м` по уличной сети),
-     *   пересчитанной в секунды модели [RoutingConfig.WALK_SPEED_MPS] (1.15 м/с включает запас на светофоры и переходы),
+     *   пересчитанной в секунды модели [RoutingConfig.WALK_SPEED_MPS] (1.12 м/с включает запас на светофоры и переходы),
      *   при сохранении влияния индивидуального темпа ходьбы [walkingPace];
      * - если legacy-клиент изменил только [maxOriginWalkMeters] (при дефолтном 10 мин), пересчитывается по темпу ходьбы.
      */

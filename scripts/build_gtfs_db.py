@@ -83,7 +83,7 @@ HYBRID_FORMAT_VERSION = 2
 
 FOOTPATH_MAX_METERS = 350.0
 RAIL_FOOTPATH_MAX_METERS = 700.0
-WALKING_SPEED_MPS = 1.35
+WALKING_SPEED_MPS = 1.12
 EARTH_RADIUS_METERS = 6_371_000.0
 CELL_LAT_DEG = 0.0045
 CELL_LON_DEG = 0.0075
@@ -491,9 +491,14 @@ def poznan_hub_min_transfer_sec(
     if fn in gorczyn_set and tn in gorczyn_set:
         if from_id == to_id:
             return None
-        if not f_rail and not t_rail and dist_m <= 90:
-            return 60 if dist_m <= 50 else 75
-        return 240 if (f_rail != t_rail or dist_m >= 120) else 180
+        if not f_rail and not t_rail:
+            if dist_m <= 90:
+                return 60 if dist_m <= 50 else 75
+            if dist_m <= 120:
+                return 120
+            if dist_m <= 180:
+                return 150
+        return 240 if (f_rail != t_rail or dist_m >= 180) else 180
 
     med_hubs = {"rondo srodka", "glogowska/hetmanska", "glogowska / hetmanska", "hetmanska/glogowska", "most teatralny", "ogrody"}
     if (fn in med_hubs and tn == fn) or ("glogowska" in fn and "hetmanska" in fn and "glogowska" in tn and "hetmanska" in tn):

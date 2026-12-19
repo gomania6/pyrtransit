@@ -30,6 +30,23 @@ internal class FlatLabelArena(initialCapacity: Int) {
         size = 0
     }
 
+    /** Сжимает арену обратно к базовому размеру после пикового запроса, чтобы пул не держал лишнюю ОЗУ. */
+    fun trimIfOversized(maxRetainedCapacity: Int) {
+        size = 0
+        if (arrSec.size <= maxRetainedCapacity) return
+        arrSec = IntArray(maxRetainedCapacity)
+        walkSec = IntArray(maxRetainedCapacity)
+        startTimeSec = IntArray(maxRetainedCapacity)
+        parentType = IntArray(maxRetainedCapacity)
+        parentStop = IntArray(maxRetainedCapacity)
+        parentLabelId = IntArray(maxRetainedCapacity)
+        parentTrip = IntArray(maxRetainedCapacity)
+        parentBoardPos = IntArray(maxRetainedCapacity)
+        parentAlightPos = IntArray(maxRetainedCapacity)
+        walkDistMeters = IntArray(maxRetainedCapacity)
+        parentOvernightShift = IntArray(maxRetainedCapacity)
+    }
+
     fun add(
         arrivalSec: Int,
         cumWalkSec: Int,

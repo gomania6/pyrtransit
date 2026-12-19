@@ -200,7 +200,7 @@ class TrafficAnalyzerTest {
     }
 
     @Test
-    fun evaluateJourney_todayRushHour_prefersLiveOverRushHourProfile() {
+    fun evaluateJourney_todayUsesOnlyLiveDelaysAndNeverStaticProfile() {
         val thursday = LocalDate.of(2026, 12, 3) // Четверг
         val leg = busLeg(shortName = "703", depH = 7, depM = 30, arrH = 7, arrM = 48)
         val journey = buildJourney(leg, dayOffset = 0, departureDate = thursday)
@@ -223,17 +223,64 @@ class TrafficAnalyzerTest {
             rushHourEnabled = true
         )
         assertNotNull(liveWarn)
-        assertEquals(TrafficWarningSource.RUSH_HOUR_PROFILE, liveWarn!!.source)
+        assertEquals(TrafficWarningSource.LIVE_CORRIDOR, liveWarn!!.source)
 
-        // Без живых данных сегодня в час пик срабатывает профиль часа пик
-        val profileWarn = JourneyTrafficEvaluator.evaluateJourney(
+        // Без живых задержек сегодня плашка пробок не должна гореть (никаких ложных статических предупреждений на сегодня)
+        val noLiveWarn = JourneyTrafficEvaluator.evaluateJourney(
             journey = journey,
             todayDate = thursday,
             corridorSnapshot = CorridorTrafficSnapshot(),
             rushHourEnabled = true
         )
-        assertNotNull(profileWarn)
-        assertEquals(TrafficWarningSource.RUSH_HOUR_PROFILE, profileWarn!!.source)
+        assertNull(noLiveWarn)
+    }
+
+    @Test
+    fun evaluateJourney_futureEarlyMorning0613_doesNotTriggerRushHourTraffic() {
+        val saturdayToday = LocalDate.of(2026, 12, 19)
+        val mondayFuture = LocalDate.of(2026, 12, 21)
+
+        val bus704 = busLeg(
+            shortName = "704",
+            depH = 6,
+            depM = 13,
+            arrH = 6,
+            arrM = 30,
+            stops = listOf(
+                Triple("KMAL01", "Komorniki/Malinowa", "B"),
+                Triple("GORC01", "Górczyn PKM", "A")
+            )
+        )
+        val bus182 = busLeg(
+            shortName = "182",
+            depH = 6,
+            depM = 35,
+            arrH = 7,
+            arrM = 0,
+            stops = listOf(
+                Triple("GORC02", "Górczyn PKM", "A"),
+                Triple("UP01", "Uniwersytet Przyrodniczy", "A")
+            )
+        )
+        val earlyJourney = TransitJourney(
+            id = "d2_early_704_182",
+            legs = listOf(bus704, bus182),
+            departureTimeSec = bus704.startTimeSec,
+            arrivalTimeSec = bus182.endTimeSec,
+            transferCount = 1,
+            ticketRecommendation = ZtmTicketCalculator.calculateForLegs(listOf(bus704, bus182)),
+            catchability = null,
+            departureDate = mondayFuture
+        )
+        assertNull(
+            "Ранний утренний рейс 06:13 -> 07:00 не должен помечаться пробками",
+            JourneyTrafficEvaluator.evaluateJourney(
+                journey = earlyJourney,
+                todayDate = saturdayToday,
+                corridorSnapshot = CorridorTrafficSnapshot(),
+                rushHourEnabled = true
+            )
+        )
     }
 
     @Test

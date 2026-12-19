@@ -191,6 +191,7 @@ import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.NightBusWhite
 import pl.poznan.pyrtransit.ui.theme.OfflineGray
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenDark
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenLight
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanOnYellow
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanYellow
@@ -1569,8 +1570,8 @@ private fun MinimalJourneyCard(
         ) {
             // Левая колонка: статус отправления сверху, крупное время / обратный отсчёт снизу
             Column(
-                modifier = Modifier.widthIn(min = 72.dp, max = 94.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                modifier = Modifier.widthIn(min = 76.dp, max = 98.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1604,9 +1605,9 @@ private fun MinimalJourneyCard(
                     if (isOverHour) {
                         Text(
                             text = TimeFormatUtils.formatClock(predictedDepSec),
-                            fontSize = 26.sp,
-                            lineHeight = 29.sp,
-                            letterSpacing = (-0.5).sp,
+                            fontSize = 32.sp,
+                            lineHeight = 34.sp,
+                            letterSpacing = (-0.8).sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -1615,9 +1616,9 @@ private fun MinimalJourneyCard(
                     } else if (isDepartingNow) {
                         Text(
                             text = "<1",
-                            fontSize = 28.sp,
+                            fontSize = 32.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 31.sp,
+                            lineHeight = 34.sp,
                             color = departingNowColor,
                             maxLines = 1,
                             softWrap = false,
@@ -1636,9 +1637,9 @@ private fun MinimalJourneyCard(
                     } else {
                         Text(
                             text = if (isDeparted) "-${deltaMins.coerceAtLeast(1)}" else "$deltaMins",
-                            fontSize = if (isDeparted) 25.sp else 28.sp,
+                            fontSize = if (isDeparted) 28.sp else 32.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 31.sp,
+                            lineHeight = 34.sp,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false,
@@ -1682,7 +1683,7 @@ private fun MinimalJourneyCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompactLegs) 5.dp else 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactLegs) 5.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     journey.transitLegs.forEach { leg ->
@@ -1903,40 +1904,54 @@ private fun MinimalLineChip(
         else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     }
 
-    Surface(
-        shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
-        color = containerColor,
-        border = borderStroke
+    val iconTint = when {
+        isRail -> railAccent
+        isZtm && isTram -> if (isDark) ZtmPoznanGreenDark else ZtmPoznanGreenLight
+        isZtm && isDark -> ZtmPoznanYellow
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 7.dp else 9.dp,
-                vertical = if (compact) 3.dp else 3.5.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        if (showIcon) {
+            Icon(
+                imageVector = when {
+                    isRail -> Icons.Default.Train
+                    isTram -> Icons.Default.Tram
+                    else -> Icons.Default.DirectionsBus
+                },
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = containerColor,
+            border = borderStroke
         ) {
-            if (showIcon) {
-                Icon(
-                    imageVector = when {
-                        isRail -> Icons.Default.Train
-                        isTram -> Icons.Default.Tram
-                        else -> Icons.Default.DirectionsBus
-                    },
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(15.dp)
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 25.dp)
+                    .widthIn(min = 30.dp)
+                    .padding(
+                        horizontal = if (compact) 7.5.dp else 8.dp,
+                        vertical = 3.5.dp
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = shortName,
+                    fontSize = 15.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
-            Text(
-                text = shortName,
-                fontSize = if (compact) 13.5.sp else 15.sp,
-                lineHeight = if (compact) 16.sp else 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false
-            )
         }
     }
 }

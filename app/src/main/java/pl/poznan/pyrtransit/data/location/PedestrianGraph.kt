@@ -5,6 +5,8 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.IntBuffer
+import java.nio.ShortBuffer
 import java.nio.channels.FileChannel
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -19,11 +21,11 @@ data class PedestrianGraphRoute(
 )
 
 /**
- * Компактный офлайн-граф пешеходных дорожек, тротуаров и переходов OSM (формат `PTWG` v1).
+ * Компактный zero-copy офлайн-граф пешеходных дорожек, тротуаров и переходов OSM (формат `PTWG` v1).
  *
- * Хранит геометрию и CSR-смежность в плоских примитивных массивах (`IntArray`/`ShortArray`)
- * и пространственный индекс ячеек (`0.002°`), обеспечивая A*-маршрутизацию за 1–5 мс без
- * обращения к сети и без аллокаций узлов.
+ * Читает геометрию, CSR-смежность и пространственный индекс ячеек (`0.002°`) напрямую из
+ * `MappedByteBuffer` (`IntBuffer`/`ShortBuffer`) без копирования графа в Java Heap и без
+ * тяжёлой сборки вспомогательного индекса рёбер на старте.
  */
 class PedestrianGraph internal constructor(
     val nodeCount: Int,
@@ -33,17 +35,20 @@ class PedestrianGraph internal constructor(
     private val cellSizeE6: Int,
     private val gridRows: Int,
     private val gridCols: Int,
-    private val latE6: IntArray,
-    private val lonE6: IntArray,
-    private val adjOffsets: IntArray,
-    private val edgeTo: IntArray,
-    private val edgeDistMeters: ShortArray,
-    private val cellOffsets: IntArray,
-    private val cellNodeIds: IntArray
+    private val latE6: IntBuffer,
+    private val lonE6: IntBuffer,
+    private val adjOffsets: IntBuffer,
+    private val edgeTo: IntBuffer,
+    private val edgeDistMeters: ShortBuffer,
+    private val cellOffsets: IntBuffer,
+    private val cellNodeIds: IntBuffer,
+    /** Ссылка на корневой MappedByteBuffer (удерживает mmap живым до сборки мусора). */
+    @Suppress("unused")
+    private val backingBuffer: ByteBuffer? = null
 ) {
 
-    fun nodeLat(nodeId: Int): Double = latE6[nodeId] / 1_000_000.0
-    fun nodeLon(nodeId: Int): Double = lonE6[nodeId] / 1_000_000.0
+    fun nodeLat(nodeId: Int): Double = latE6.get(nodeId) / 1_000_000.0
+    fun nodeLon(nodeId: Int): Double = lonE6.get(nodeId) / 1_000_000.0
 
     /**
      * Находит ближайший узел пешеходного графа в радиусе [maxRadiusMeters] за O(1) по сетке ячеек.
@@ -76,10 +81,10 @@ class PedestrianGraph internal constructor(
                 for (c in cMin..cMax) {
                     if (ring > 0 && r != rMin && r != rMax && c != cMin && c != cMax) continue
                     val cellIdx = r * gridCols + c
-                    val start = cellOffsets[cellIdx]
-                    val end = cellOffsets[cellIdx + 1]
+                    val start = cellOffsets.get(cellIdx)
+                    val end = cellOffsets.get(cellIdx + 1)
                     for (i in start until end) {
-                        val nid = cellNodeIds[i]
+                        val nid = cellNodeIds.get(i)
                         val d = GeoUtils.haversineMeters(lat, lon, nodeLat(nid), nodeLon(nid))
                         if (d < bestDist) {
                             bestDist = d
@@ -130,72 +135,20 @@ class PedestrianGraph internal constructor(
             u == other.u || u == other.v || v == other.u || v == other.v
     }
 
-    /** Пространственный индекс рёбер (каждое неориентированное ребро зарегистрировано во всех ячейках своего bbox). */
-    private class EdgeCellIndex(
-        val cellOffsets: IntArray,
-        val edgeFrom: IntArray,
-        val edgeIdx: IntArray
-    )
-
-    private val edgeCellIndex: EdgeCellIndex by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { buildEdgeCellIndex() }
-
-    /** Принудительно прогревает пространственный индекс рёбер в фоне при старте приложения. */
+    /**
+     * Zero-copy граф не требует сборки отдельного индекса рёбер в Java Heap:
+     * метод оставлен для обратной совместимости вызовов прогрева.
+     */
     fun warmUpEdgeIndex() {
-        edgeCellIndex
-    }
-
-    private fun buildEdgeCellIndex(): EdgeCellIndex {
-        val totalCells = gridRows * gridCols
-        val counts = IntArray(totalCells + 1)
-        fun rowOf(latE: Int) = ((latE - minLatE6) / cellSizeE6).coerceIn(0, gridRows - 1)
-        fun colOf(lonE: Int) = ((lonE - minLonE6) / cellSizeE6).coerceIn(0, gridCols - 1)
-
-        // Проход 1: подсчёт регистраций по ячейкам
-        for (u in 0 until nodeCount) {
-            for (e in adjOffsets[u] until adjOffsets[u + 1]) {
-                val v = edgeTo[e]
-                if (v <= u) continue
-                val r0 = rowOf(minOf(latE6[u], latE6[v]))
-                val r1 = rowOf(maxOf(latE6[u], latE6[v]))
-                val c0 = colOf(minOf(lonE6[u], lonE6[v]))
-                val c1 = colOf(maxOf(lonE6[u], lonE6[v]))
-                for (r in r0..r1) for (c in c0..c1) counts[r * gridCols + c + 1]++
-            }
-        }
-        for (i in 1..totalCells) counts[i] += counts[i - 1]
-        val total = counts[totalCells]
-        val from = IntArray(total)
-        val idx = IntArray(total)
-        val cursor = counts.copyOf(totalCells)
-
-        // Проход 2: заполнение
-        for (u in 0 until nodeCount) {
-            for (e in adjOffsets[u] until adjOffsets[u + 1]) {
-                val v = edgeTo[e]
-                if (v <= u) continue
-                val r0 = rowOf(minOf(latE6[u], latE6[v]))
-                val r1 = rowOf(maxOf(latE6[u], latE6[v]))
-                val c0 = colOf(minOf(lonE6[u], lonE6[v]))
-                val c1 = colOf(maxOf(lonE6[u], lonE6[v]))
-                for (r in r0..r1) for (c in c0..c1) {
-                    val cell = r * gridCols + c
-                    val pos = cursor[cell]++
-                    from[pos] = u
-                    idx[pos] = e
-                }
-            }
-        }
-        return EdgeCellIndex(counts, from, idx)
+        // Zero-copy mmap: индекс рёбер в куче больше не строится
     }
 
     /**
      * Находит до [maxCandidates] ближайших **рёбер** пешеходного графа в радиусе [maxRadiusMeters]
      * (перпендикулярная проекция точки на отрезок), отсортированных по расстоянию.
      *
-     * В отличие от привязки к ближайшему узлу, длинные упрощённые рёбра (прямые улицы
-     * с узлами через 200–400 м) больше не уводят остановку на дальний перекрёсток.
-     * Кандидаты, делящие узел с уже выбранным более близким ребром, отбрасываются
-     * (это та же точка привязки), поэтому запасные кандидаты лежат на других дорожках.
+     * Работает zero-copy поверх пространственной сетки узлов `cellOffsets`/`cellNodeIds` в `mmap`
+     * с запасом колец `+2` (охватывает длинные упрощённые рёбра без отдельного `EdgeCellIndex` в Java Heap).
      */
     private val edgeSnapCache = ConcurrentHashMap<Long, List<EdgeSnap>>()
 
@@ -213,7 +166,6 @@ class PedestrianGraph internal constructor(
         if (useCache) {
             edgeSnapCache[cacheKey]?.let { return it }
         }
-        val index = edgeCellIndex
         val rawRow = Math.floorDiv(targetLatE6 - minLatE6, cellSizeE6)
         val rawCol = Math.floorDiv(targetLonE6 - minLonE6, cellSizeE6)
 
@@ -221,55 +173,62 @@ class PedestrianGraph internal constructor(
         val mLon = METERS_PER_DEG_LON * cos(Math.toRadians(lat)).coerceAtLeast(0.2)
         val cellMetersLat = (cellSizeE6 / 1_000_000.0) * mLat
         val cellMetersLon = (cellSizeE6 / 1_000_000.0) * mLon
-        val rings = ceil(maxRadiusMeters / minOf(cellMetersLat, cellMetersLon)).toInt().coerceIn(1, 6)
+        val baseRings = ceil(maxRadiusMeters / minOf(cellMetersLat, cellMetersLon)).toInt().coerceIn(1, 5)
+        val rings = (baseRings + EDGE_SNAP_EXTRA_NODE_RINGS).coerceAtMost(7)
 
         val rMin = (rawRow - rings).coerceAtLeast(0)
         val rMax = (rawRow + rings).coerceAtMost(gridRows - 1)
         val cMin = (rawCol - rings).coerceAtLeast(0)
         val cMax = (rawCol + rings).coerceAtMost(gridCols - 1)
         if (rMin > rMax || cMin > cMax) {
-            if (useCache && edgeSnapCache.size < 4096) edgeSnapCache[cacheKey] = emptyList()
+            if (useCache && edgeSnapCache.size < MAX_EDGE_SNAP_CACHE_SIZE) edgeSnapCache[cacheKey] = emptyList()
             return emptyList()
         }
 
         val found = ArrayList<EdgeSnap>(16)
-        val seenEdges = PrimitiveIntSet(initialCapacity = 64)
+        val visitedNodes = PrimitiveIntSet(initialCapacity = 64)
         for (r in rMin..rMax) {
             for (c in cMin..cMax) {
                 val cell = r * gridCols + c
-                for (i in index.cellOffsets[cell] until index.cellOffsets[cell + 1]) {
-                    val e = index.edgeIdx[i]
-                    if (!seenEdges.add(e)) continue
-                    val u = index.edgeFrom[i]
-                    val v = edgeTo[e]
-                    val ax = (lonE6[u] / 1_000_000.0 - lon) * mLon
-                    val ay = (latE6[u] / 1_000_000.0 - lat) * mLat
-                    val bx = (lonE6[v] / 1_000_000.0 - lon) * mLon
-                    val by = (latE6[v] / 1_000_000.0 - lat) * mLat
-                    val dx = bx - ax
-                    val dy = by - ay
-                    val len2 = dx * dx + dy * dy
-                    val t = if (len2 < 1e-9) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
-                    val px = ax + t * dx
-                    val py = ay + t * dy
-                    val perp = hypot(px, py)
-                    if (perp > maxRadiusMeters) continue
-                    found.add(
-                        EdgeSnap(
-                            u = u,
-                            v = v,
-                            edgeMeters = (edgeDistMeters[e].toInt() and 0xFFFF).toFloat(),
-                            t = t.toFloat(),
-                            perpMeters = perp.toFloat(),
-                            projLat = lat + py / mLat,
-                            projLon = lon + px / mLon
+                val cStart = cellOffsets.get(cell)
+                val cEnd = cellOffsets.get(cell + 1)
+                for (i in cStart until cEnd) {
+                    val u = cellNodeIds.get(i)
+                    val ax = (lonE6.get(u) / 1_000_000.0 - lon) * mLon
+                    val ay = (latE6.get(u) / 1_000_000.0 - lat) * mLat
+                    val eStart = adjOffsets.get(u)
+                    val eEnd = adjOffsets.get(u + 1)
+                    for (e in eStart until eEnd) {
+                        val v = edgeTo.get(e)
+                        if (visitedNodes.contains(v)) continue
+                        val bx = (lonE6.get(v) / 1_000_000.0 - lon) * mLon
+                        val by = (latE6.get(v) / 1_000_000.0 - lat) * mLat
+                        val dx = bx - ax
+                        val dy = by - ay
+                        val len2 = dx * dx + dy * dy
+                        val t = if (len2 < 1e-9) 0.0 else ((-ax * dx - ay * dy) / len2).coerceIn(0.0, 1.0)
+                        val px = ax + t * dx
+                        val py = ay + t * dy
+                        val perp = hypot(px, py)
+                        if (perp > maxRadiusMeters) continue
+                        found.add(
+                            EdgeSnap(
+                                u = u,
+                                v = v,
+                                edgeMeters = (edgeDistMeters.get(e).toInt() and 0xFFFF).toFloat(),
+                                t = t.toFloat(),
+                                perpMeters = perp.toFloat(),
+                                projLat = lat + py / mLat,
+                                projLon = lon + px / mLon
+                            )
                         )
-                    )
+                    }
+                    visitedNodes.add(u)
                 }
             }
         }
         if (found.isEmpty()) {
-            if (useCache && edgeSnapCache.size < 4096) edgeSnapCache[cacheKey] = emptyList()
+            if (useCache && edgeSnapCache.size < MAX_EDGE_SNAP_CACHE_SIZE) edgeSnapCache[cacheKey] = emptyList()
             return emptyList()
         }
         found.sortBy { it.perpMeters }
@@ -280,7 +239,7 @@ class PedestrianGraph internal constructor(
             if (result.size >= maxCandidates) break
         }
         if (useCache) {
-            if (edgeSnapCache.size >= 4096) edgeSnapCache.clear()
+            if (edgeSnapCache.size >= MAX_EDGE_SNAP_CACHE_SIZE) edgeSnapCache.clear()
             edgeSnapCache[cacheKey] = result
         }
         return result
@@ -424,9 +383,9 @@ class PedestrianGraph internal constructor(
             }
             expanded++
 
-            for (e in adjOffsets[curr] until adjOffsets[curr + 1]) {
-                val next = edgeTo[e]
-                val w = (edgeDistMeters[e].toInt() and 0xFFFF).toFloat()
+            for (e in adjOffsets.get(curr) until adjOffsets.get(curr + 1)) {
+                val next = edgeTo.get(e)
+                val w = (edgeDistMeters.get(e).toInt() and 0xFFFF).toFloat()
                 val tentativeG = currG + w
                 if (tentativeG > distLimit) continue
                 val prevG = gScore.getOrDefault(next, Float.POSITIVE_INFINITY)
@@ -605,9 +564,9 @@ class PedestrianGraph internal constructor(
             }
             expanded++
 
-            for (e in adjOffsets[curr] until adjOffsets[curr + 1]) {
-                val next = edgeTo[e]
-                val w = (edgeDistMeters[e].toInt() and 0xFFFF).toFloat()
+            for (e in adjOffsets.get(curr) until adjOffsets.get(curr + 1)) {
+                val next = edgeTo.get(e)
+                val w = (edgeDistMeters.get(e).toInt() and 0xFFFF).toFloat()
                 val tentativeG = currG + w
                 if (tentativeG > distLimit) continue
                 val prevG = gScore.getOrDefault(next, Float.POSITIVE_INFINITY)
@@ -628,54 +587,78 @@ class PedestrianGraph internal constructor(
         private const val FORMAT_VERSION = 1
         private const val PREFERRED_EDGE_SNAP_METERS = 80.0
         private const val MAX_SNAP_CANDIDATES = 3
+        private const val EDGE_SNAP_EXTRA_NODE_RINGS = 2
+        private const val MAX_EDGE_SNAP_CACHE_SIZE = 1_024
         private const val METERS_PER_DEG_LAT = 111_132.0
         private const val METERS_PER_DEG_LON = 111_412.0
         private val SNAP_PAIR_ORDER = listOf(0 to 0, 0 to 1, 1 to 0, 1 to 1, 0 to 2, 2 to 0)
 
+        private fun sliceIntBuffer(root: ByteBuffer, byteOffset: Int, intCount: Int): IntBuffer {
+            val dup = root.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            dup.position(byteOffset)
+            dup.limit(byteOffset + intCount * 4)
+            return dup.slice().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+        }
+
+        private fun sliceShortBuffer(root: ByteBuffer, byteOffset: Int, shortCount: Int): ShortBuffer {
+            val dup = root.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+            dup.position(byteOffset)
+            dup.limit(byteOffset + shortCount * 2)
+            return dup.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        }
+
         /**
-         * Загружает бинарный граф `pedestrian_graph.bin` (формат `PTWG` v1) через `MappedByteBuffer`.
+         * Загружает бинарный граф `pedestrian_graph.bin` (формат `PTWG` v1) напрямую через zero-copy `MappedByteBuffer`
+         * без копирования массивов узлов и рёбер в Java Heap.
          */
         fun loadFromFile(file: File): PedestrianGraph? {
             if (!file.exists() || file.length() < 40L) return null
             return runCatching {
                 RandomAccessFile(file, "r").use { raf ->
                     val channel = raf.channel
-                    val buf: ByteBuffer = channel.map(FileChannel.MapMode.READ_ONLY, 0L, channel.size())
+                    val fileSize = channel.size()
+                    val buf: ByteBuffer = channel.map(FileChannel.MapMode.READ_ONLY, 0L, fileSize)
                         .order(ByteOrder.LITTLE_ENDIAN)
 
-                    val m0 = buf.get()
-                    val m1 = buf.get()
-                    val m2 = buf.get()
-                    val m3 = buf.get()
+                    val m0 = buf.get(0)
+                    val m1 = buf.get(1)
+                    val m2 = buf.get(2)
+                    val m3 = buf.get(3)
                     if (m0 != MAGIC_P || m1 != MAGIC_T || m2 != MAGIC_W || m3 != MAGIC_G) {
                         return@runCatching null
                     }
 
-                    val version = buf.int
+                    val version = buf.getInt(4)
                     if (version != FORMAT_VERSION) return@runCatching null
 
-                    val nodeCount = buf.int
-                    val edgeCount = buf.int
-                    @Suppress("UNUSED_VARIABLE")
-                    val reservedFlags = buf.int
-                    val minLatE6 = buf.int
-                    val minLonE6 = buf.int
-                    val cellSizeE6 = buf.int
-                    val gridRows = buf.int
-                    val gridCols = buf.int
+                    val nodeCount = buf.getInt(8)
+                    val edgeCount = buf.getInt(12)
+                    val minLatE6 = buf.getInt(20)
+                    val minLonE6 = buf.getInt(24)
+                    val cellSizeE6 = buf.getInt(28)
+                    val gridRows = buf.getInt(32)
+                    val gridCols = buf.getInt(36)
 
                     if (nodeCount <= 0 || edgeCount < 0 || gridRows <= 0 || gridCols <= 0) {
                         return@runCatching null
                     }
-                    val totalCells = gridRows * gridCols
+                    val totalCellsLong = gridRows.toLong() * gridCols.toLong()
+                    if (totalCellsLong <= 0L || totalCellsLong > Int.MAX_VALUE / 4) {
+                        return@runCatching null
+                    }
+                    val totalCells = totalCellsLong.toInt()
 
-                    val latE6 = IntArray(nodeCount) { buf.int }
-                    val lonE6 = IntArray(nodeCount) { buf.int }
-                    val adjOffsets = IntArray(nodeCount + 1) { buf.int }
-                    val edgeTo = IntArray(edgeCount) { buf.int }
-                    val edgeDistMeters = ShortArray(edgeCount) { buf.short }
-                    val cellOffsets = IntArray(totalCells + 1) { buf.int }
-                    val cellNodeIds = IntArray(nodeCount) { buf.int }
+                    val offLat = 40L
+                    val offLon = offLat + nodeCount.toLong() * 4L
+                    val offAdj = offLon + nodeCount.toLong() * 4L
+                    val offEdgeTo = offAdj + (nodeCount.toLong() + 1L) * 4L
+                    val offEdgeDist = offEdgeTo + edgeCount.toLong() * 4L
+                    val offCellOffsets = offEdgeDist + edgeCount.toLong() * 2L
+                    val offCellNodes = offCellOffsets + (totalCells.toLong() + 1L) * 4L
+                    val expectedEnd = offCellNodes + nodeCount.toLong() * 4L
+                    if (expectedEnd > fileSize || expectedEnd > Int.MAX_VALUE) {
+                        return@runCatching null
+                    }
 
                     PedestrianGraph(
                         nodeCount = nodeCount,
@@ -685,13 +668,14 @@ class PedestrianGraph internal constructor(
                         cellSizeE6 = cellSizeE6,
                         gridRows = gridRows,
                         gridCols = gridCols,
-                        latE6 = latE6,
-                        lonE6 = lonE6,
-                        adjOffsets = adjOffsets,
-                        edgeTo = edgeTo,
-                        edgeDistMeters = edgeDistMeters,
-                        cellOffsets = cellOffsets,
-                        cellNodeIds = cellNodeIds
+                        latE6 = sliceIntBuffer(buf, offLat.toInt(), nodeCount),
+                        lonE6 = sliceIntBuffer(buf, offLon.toInt(), nodeCount),
+                        adjOffsets = sliceIntBuffer(buf, offAdj.toInt(), nodeCount + 1),
+                        edgeTo = sliceIntBuffer(buf, offEdgeTo.toInt(), edgeCount),
+                        edgeDistMeters = sliceShortBuffer(buf, offEdgeDist.toInt(), edgeCount),
+                        cellOffsets = sliceIntBuffer(buf, offCellOffsets.toInt(), totalCells + 1),
+                        cellNodeIds = sliceIntBuffer(buf, offCellNodes.toInt(), nodeCount),
+                        backingBuffer = buf
                     )
                 }
             }.getOrNull()
@@ -763,13 +747,13 @@ class PedestrianGraph internal constructor(
                 cellSizeE6 = cellSizeE6,
                 gridRows = rows,
                 gridCols = cols,
-                latE6 = latArr,
-                lonE6 = lonArr,
-                adjOffsets = adjOffsets,
-                edgeTo = edgeTo,
-                edgeDistMeters = edgeDist,
-                cellOffsets = cellOffsets,
-                cellNodeIds = cellNodes
+                latE6 = IntBuffer.wrap(latArr),
+                lonE6 = IntBuffer.wrap(lonArr),
+                adjOffsets = IntBuffer.wrap(adjOffsets),
+                edgeTo = IntBuffer.wrap(edgeTo),
+                edgeDistMeters = ShortBuffer.wrap(edgeDist),
+                cellOffsets = IntBuffer.wrap(cellOffsets),
+                cellNodeIds = IntBuffer.wrap(cellNodes)
             )
         }
     }

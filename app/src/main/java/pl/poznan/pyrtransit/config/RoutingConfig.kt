@@ -33,7 +33,7 @@ object RoutingConfig {
     const val SPARSE_ORIGIN_MAX_UNIQUE_LINES: Int = 2
     const val SPARSE_ORIGIN_MAX_HOUR_DEPARTURES: Int = 3
     const val SPARSE_ORIGIN_MAX_WALK_METERS: Double = 1600.0
-    const val SPARSE_ORIGIN_MAX_WALK_SECONDS: Int = 20 * 60
+    const val SPARSE_ORIGIN_MAX_WALK_SECONDS: Int = 25 * 60
 
     /** Пороги подавления длинных подходов днём при наличии быстрых остановок рядом. */
     const val NEARBY_FAST_STOP_RADIUS_METERS: Int = 500
@@ -51,8 +51,8 @@ object RoutingConfig {
             normalized < 5 * TransitTime.SECONDS_PER_HOUR
     }
 
-    /** Базовая расчётная скорость пешехода (~4.86 км/ч), масштабируется по WalkingPace. */
-    const val WALK_SPEED_MPS: Double = 1.35
+    /** Базовая расчётная скорость пешехода (~4.03 км/ч, с учётом переходов и светофоров), масштабируется по WalkingPace. */
+    const val WALK_SPEED_MPS: Double = 1.12
     const val INITIAL_WALK_WEIGHT: Double = 2.2
     const val FINAL_WALK_WEIGHT: Double = 2.8
     const val TRANSFER_WALK_WEIGHT: Double = 2.0
@@ -105,7 +105,7 @@ object RoutingConfig {
     const val CUSTOM_TRANSFER_BONUS_SEC: Int = 240
 
     // Фильтрация, дедупликация и ранжирование выдачи
-    const val MAX_RESULTS_COUNT: Int = 10
+    const val MAX_RESULTS_COUNT: Int = 8
     const val SUBOPTIMAL_ARRIVAL_WINDOW_SEC: Int = 15 * 60
     const val RT_DELAY_GRACE_SEC: Int = 60
     const val NOW_MODE_LOOKBACK_SEC: Int = 120
@@ -115,7 +115,7 @@ object RoutingConfig {
     const val CHAIN_DEDUP_DEPARTURE_DIFF_SEC: Int = 60
 
     const val RANGE_RAPTOR_WINDOW_SEC: Int = 210 * 60
-    const val MAX_RANGE_PROBES: Int = 28
+    const val MAX_RANGE_PROBES: Int = 32
     const val MAX_UPCOMING_JUMP_MINUTES: Int = 25
     const val MAX_UPCOMING_JUMP_SEC: Int = MAX_UPCOMING_JUMP_MINUTES * 60
 
@@ -131,7 +131,7 @@ object RoutingConfig {
     const val EVENING_SEARCH_HORIZON_SEC: Int = 10 * TransitTime.SECONDS_PER_HOUR
 
     const val MIN_SIMPLE_ROUTES_TO_HIDE_TWO_TRANSFERS: Int = 5
-    const val FASTEST_TWO_TRANSFER_MIN_SAVING_SEC: Int = 8 * 60
+    const val FASTEST_TWO_TRANSFER_MIN_SAVING_SEC: Int = 2 * 60
     const val MAX_MODAL_ALT_DELAY_SEC: Int = 90 * 60
 
     // Пороги анти-объезда и отсечения микро-поездок
