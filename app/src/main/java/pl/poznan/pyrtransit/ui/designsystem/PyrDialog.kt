@@ -24,7 +24,7 @@ import androidx.compose.ui.window.DialogProperties
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
 
 /**
- * UI Kit Component #6: Единое модальное окно `PyrDialog` для подтверждений и информационных сообщений
+ * Единое модальное окно `PyrDialog` для подтверждений и информационных сообщений
  * (GPS-проверка, пересборка кэша, лицензия, детали тарифов, завершение ведения).
  */
 @Composable

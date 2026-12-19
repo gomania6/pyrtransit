@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.ui.map
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -9,6 +10,7 @@ import android.graphics.Typeface
 import org.maplibre.android.style.expressions.Expression
 import org.maplibre.android.style.layers.CircleLayer
 import org.maplibre.android.style.layers.PropertyFactory
+import pl.poznan.pyrtransit.ui.components.drawTransitVectorIconOnCanvas
 import pl.poznan.pyrtransit.ui.designsystem.PyrMarkerHex
 
 /**
@@ -225,4 +227,108 @@ object PyrMapMarkerHelper {
         PropertyFactory.circleStrokeColor(STOP_STROKE_HEX),
         PropertyFactory.circleStrokeWidth(3.2f)
     )
+
+    private fun contrastColorForBackground(bgColor: Int): Int {
+        val r = Color.red(bgColor) / 255f
+        val g = Color.green(bgColor) / 255f
+        val b = Color.blue(bgColor) / 255f
+        val isLightBg = (0.299f * r + 0.587f * g + 0.114f * b) > 0.52f
+        return if (isLightBg) Color.parseColor("#0B1215") else Color.WHITE
+    }
+
+    /** Единый круглый маркер транспорта (иконка + номер линии) для экранов деталей и навигации. */
+    fun createVehicleCircleBitmap(
+        label: String,
+        isTram: Boolean,
+        isRail: Boolean = false,
+        colorHex: String,
+        density: Float = 2.5f
+    ): Bitmap {
+        val scale = (density / 2.5f).coerceIn(0.75f, 1.45f)
+        val size = (88f * scale).toInt().coerceAtLeast(66)
+        val cx = size / 2f
+        val cy = size / 2f
+        val radius = size / 2f - 5f * scale
+
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val parsedBg = Color.parseColor(colorHex)
+        val fgInt = contrastColorForBackground(parsedBg)
+
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = parsedBg
+            style = Paint.Style.FILL
+        }
+        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = fgInt
+            style = Paint.Style.STROKE
+            strokeWidth = 5f * scale
+        }
+        canvas.drawCircle(cx, cy, radius, bgPaint)
+        canvas.drawCircle(cx, cy, radius, borderPaint)
+
+        val iconSize = 31f * scale
+        drawTransitVectorIconOnCanvas(
+            canvas = canvas,
+            isTram = isTram,
+            isRail = isRail,
+            left = cx - iconSize / 2f,
+            top = 13f * scale,
+            sizePx = iconSize,
+            tintColor = fgInt
+        )
+
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = fgInt
+            textSize = (if (label.length >= 3) 22f else 25f) * scale
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(label, cx, size - 14.5f * scale, textPaint)
+        return bitmap
+    }
+
+    /** Направленный треугольный указатель движения по контуру маркера транспорта (0° = север). */
+    fun createVehicleDirectionPointerBitmap(
+        colorHex: String,
+        badgeDiameterBasePx: Float = 88f,
+        density: Float = 2.5f
+    ): Bitmap {
+        val scale = (density / 2.5f).coerceIn(0.75f, 1.45f)
+        val badgeRadius = (badgeDiameterBasePx * scale) / 2f - 5f * scale
+        val arrowHeight = 19f * scale
+        val arrowHalfWidth = 12.5f * scale
+        val canvasSize = ((badgeRadius + arrowHeight + 6f * scale) * 2f).toInt().coerceAtLeast(96)
+        val cx = canvasSize / 2f
+        val cy = canvasSize / 2f
+
+        val bitmap = Bitmap.createBitmap(canvasSize, canvasSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+
+        val parsedBg = Color.parseColor(colorHex)
+        val strokeInt = contrastColorForBackground(parsedBg)
+
+        val tipY = cy - badgeRadius - arrowHeight + 3f * scale
+        val baseY = cy - badgeRadius + 4f * scale
+        val path = Path().apply {
+            moveTo(cx, tipY)
+            lineTo(cx + arrowHalfWidth, baseY)
+            lineTo(cx - arrowHalfWidth, baseY)
+            close()
+        }
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = parsedBg
+            style = Paint.Style.FILL
+        }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = strokeInt
+            style = Paint.Style.STROKE
+            strokeWidth = 3.5f * scale
+            strokeJoin = Paint.Join.ROUND
+        }
+        canvas.drawPath(path, fillPaint)
+        canvas.drawPath(path, strokePaint)
+        return bitmap
+    }
 }

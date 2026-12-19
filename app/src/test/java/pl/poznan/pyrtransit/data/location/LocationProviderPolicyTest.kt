@@ -1,6 +1,5 @@
 package pl.poznan.pyrtransit.data.location
 
-import com.google.android.gms.location.Priority
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -8,26 +7,38 @@ import org.junit.Test
 class LocationProviderPolicyTest {
 
     @Test
+    fun providersRespectPermissionPowerAndAvailability() {
+        val all = setOf("gps", "network", "fused", "passive")
+        assertEquals(listOf("network"), LocationProvider.selectProviders(false, true, all, false))
+        assertEquals(listOf("gps", "network"), LocationProvider.selectProviders(true, true, all, false))
+        assertEquals(listOf("network", "gps"), LocationProvider.selectProviders(true, false, all, false))
+        assertEquals(listOf("gps", "fused", "network"), LocationProvider.selectProviders(true, true, all, true))
+        assertEquals(listOf("fused", "network"), LocationProvider.selectProviders(false, false, all, true))
+        assertEquals(listOf("gps"), LocationProvider.selectProviders(true, false, setOf("gps"), true))
+        assertTrue(LocationProvider.selectProviders(false, true, setOf("gps"), true).isEmpty())
+    }
+
+    @Test
     fun offlineModeAlwaysForcesHighAccuracyPriority() {
         assertEquals(
-            Priority.PRIORITY_HIGH_ACCURACY,
-            LocationProvider.resolvePriority(preferHighAccuracy = false, isOnline = false)
+            true,
+            LocationProvider.useHighAccuracy(preferHighAccuracy = false, isOnline = false)
         )
         assertEquals(
-            Priority.PRIORITY_HIGH_ACCURACY,
-            LocationProvider.resolvePriority(preferHighAccuracy = true, isOnline = false)
+            true,
+            LocationProvider.useHighAccuracy(preferHighAccuracy = true, isOnline = false)
         )
     }
 
     @Test
     fun onlineModeRespectsUserAccuracyPreference() {
         assertEquals(
-            Priority.PRIORITY_HIGH_ACCURACY,
-            LocationProvider.resolvePriority(preferHighAccuracy = true, isOnline = true)
+            true,
+            LocationProvider.useHighAccuracy(preferHighAccuracy = true, isOnline = true)
         )
         assertEquals(
-            Priority.PRIORITY_BALANCED_POWER_ACCURACY,
-            LocationProvider.resolvePriority(preferHighAccuracy = false, isOnline = true)
+            false,
+            LocationProvider.useHighAccuracy(preferHighAccuracy = false, isOnline = true)
         )
     }
 

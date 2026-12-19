@@ -33,7 +33,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * UI Kit Component #4a: Единый тумблер `PyrSwitch` с фирменным акцентом и тактильным откликом.
+ * Единый тумблер `PyrSwitch` с фирменным акцентом и тактильным откликом.
  */
 @Composable
 fun PyrSwitch(
@@ -116,7 +116,7 @@ data class PyrSegmentOption<T>(
 )
 
 /**
- * UI Kit Component #4b: Горизонтальный сегментированный ряд `PyrSegmentedRow`.
+ * Горизонтальный сегментированный ряд `PyrSegmentedRow`.
  *
  * Используется для фильтров (`Wszystkie / Tramwaje / Autobusy`), лимитов ходьбы (`5 / 10 / 15 min`),
  * выбора тарифной льготы (`Normalny / Ulgowy`) и вкладок категорий (*Tramwaje / Autobusy / Pociągi*).

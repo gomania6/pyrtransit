@@ -87,19 +87,20 @@ import pl.poznan.pyrtransit.domain.model.AddressResult
 import pl.poznan.pyrtransit.domain.model.StopGroup
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import java.io.File
 import java.util.Locale
 
-private const val SOURCE_PICKER_STOPS = "offdojade-picker-stops-source"
-private const val LAYER_PICKER_STOPS = "offdojade-picker-stops-layer"
+private const val SOURCE_PICKER_STOPS = "pyrtransit-picker-stops-source"
+private const val LAYER_PICKER_STOPS = "pyrtransit-picker-stops-layer"
 
-private const val SOURCE_TIMETABLE_LINE = "offdojade-timetable-line-source"
-private const val LAYER_TIMETABLE_LINE = "offdojade-timetable-line-layer"
-private const val SOURCE_TIMETABLE_STOPS = "offdojade-timetable-stops-source"
-private const val LAYER_TIMETABLE_STOPS = "offdojade-timetable-stops-layer"
+private const val SOURCE_TIMETABLE_LINE = "pyrtransit-timetable-line-source"
+private const val LAYER_TIMETABLE_LINE = "pyrtransit-timetable-line-layer"
+private const val SOURCE_TIMETABLE_STOPS = "pyrtransit-timetable-stops-source"
+private const val LAYER_TIMETABLE_STOPS = "pyrtransit-timetable-stops-layer"
 
 /**
  * Полноэкранный диалог выбора остановки или произвольной точки на оффлайн-карте.
@@ -188,65 +189,7 @@ fun MapLocationPickerDialog(
             MapLibrePowerHelper.enableOnDemandRendering(this)
         }
     }
-    val lifecycleState = remember(mapView) {
-        object {
-            var started = false
-            var resumed = false
-            var destroyed = false
-        }
-    }
-    DisposableEffect(mapView) {
-        onDispose {
-            if (!lifecycleState.destroyed) {
-                lifecycleState.destroyed = true
-                if (lifecycleState.resumed) {
-                    lifecycleState.resumed = false
-                    mapView.onPause()
-                }
-                if (lifecycleState.started) {
-                    lifecycleState.started = false
-                    mapView.onStop()
-                }
-                mapView.onDestroy()
-            }
-        }
-    }
-    DisposableEffect(lifecycleOwner, mapView) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (lifecycleState.destroyed) return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_START -> if (!lifecycleState.started) {
-                    lifecycleState.started = true
-                    mapView.onStart()
-                }
-                Lifecycle.Event.ON_RESUME -> if (!lifecycleState.resumed) {
-                    if (!lifecycleState.started) {
-                        lifecycleState.started = true
-                        mapView.onStart()
-                    }
-                    lifecycleState.resumed = true
-                    mapView.onResume()
-                }
-                Lifecycle.Event.ON_PAUSE -> if (lifecycleState.resumed) {
-                    lifecycleState.resumed = false
-                    mapView.onPause()
-                }
-                Lifecycle.Event.ON_STOP -> if (lifecycleState.started) {
-                    if (lifecycleState.resumed) {
-                        lifecycleState.resumed = false
-                        mapView.onPause()
-                    }
-                    lifecycleState.started = false
-                    mapView.onStop()
-                }
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
+    BindMapViewLifecycle(mapView = mapView, lifecycleOwner = lifecycleOwner)
 
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current
@@ -280,6 +223,7 @@ fun MapLocationPickerDialog(
                         val leftPx = (8 * context.resources.displayMetrics.density).toInt()
                         val topPx = (76 * context.resources.displayMetrics.density).toInt()
                         OfflineMapStyleHelper.configureMapAttribution(
+                            mapView = mv,
                             map = map,
                             gravity = android.view.Gravity.TOP or android.view.Gravity.START,
                             leftPx = leftPx,
@@ -704,65 +648,7 @@ fun TimetableStopsMapView(
             MapLibrePowerHelper.enableOnDemandRendering(this)
         }
     }
-    val lifecycleState = remember(mapView) {
-        object {
-            var started = false
-            var resumed = false
-            var destroyed = false
-        }
-    }
-    DisposableEffect(mapView) {
-        onDispose {
-            if (!lifecycleState.destroyed) {
-                lifecycleState.destroyed = true
-                if (lifecycleState.resumed) {
-                    lifecycleState.resumed = false
-                    mapView.onPause()
-                }
-                if (lifecycleState.started) {
-                    lifecycleState.started = false
-                    mapView.onStop()
-                }
-                mapView.onDestroy()
-            }
-        }
-    }
-    DisposableEffect(lifecycleOwner, mapView) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (lifecycleState.destroyed) return@LifecycleEventObserver
-            when (event) {
-                Lifecycle.Event.ON_START -> if (!lifecycleState.started) {
-                    lifecycleState.started = true
-                    mapView.onStart()
-                }
-                Lifecycle.Event.ON_RESUME -> if (!lifecycleState.resumed) {
-                    if (!lifecycleState.started) {
-                        lifecycleState.started = true
-                        mapView.onStart()
-                    }
-                    lifecycleState.resumed = true
-                    mapView.onResume()
-                }
-                Lifecycle.Event.ON_PAUSE -> if (lifecycleState.resumed) {
-                    lifecycleState.resumed = false
-                    mapView.onPause()
-                }
-                Lifecycle.Event.ON_STOP -> if (lifecycleState.started) {
-                    if (lifecycleState.resumed) {
-                        lifecycleState.resumed = false
-                        mapView.onPause()
-                    }
-                    lifecycleState.started = false
-                    mapView.onStop()
-                }
-                else -> Unit
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
+    BindMapViewLifecycle(mapView = mapView, lifecycleOwner = lifecycleOwner)
 
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current
@@ -793,6 +679,7 @@ fun TimetableStopsMapView(
                         val leftPx = (8 * context.resources.displayMetrics.density).toInt()
                         val topPx = (12 * context.resources.displayMetrics.density).toInt()
                         OfflineMapStyleHelper.configureMapAttribution(
+                            mapView = mv,
                             map = map,
                             gravity = android.view.Gravity.TOP or android.view.Gravity.START,
                             leftPx = leftPx,

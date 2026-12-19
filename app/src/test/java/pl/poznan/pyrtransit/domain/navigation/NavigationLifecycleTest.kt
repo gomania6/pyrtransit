@@ -11,7 +11,7 @@ import pl.poznan.pyrtransit.domain.model.LegStop
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 
-class Stage2NavigationLifecycleTest {
+class NavigationLifecycleTest {
 
     private fun sec(h: Int, m: Int, s: Int = 0): Int = h * 3600 + m * 60 + s
 

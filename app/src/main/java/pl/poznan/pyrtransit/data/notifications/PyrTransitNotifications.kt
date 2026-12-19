@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.data.notifications
 
 import android.Manifest
 import android.app.ActivityManager
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -11,22 +12,15 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
-/**
- * Централизованное управление каналами и уведомлениями OffDojade:
- * 1. Фоновое обновление расписания (показывается, когда приложение не на переднем плане).
- * 2. Динамическое отслеживание поездки (текущая остановка, пересадка, выход).
- */
-object OffDojadeNotifications {
+/** Управление каналом фоновой синхронизации и отправкой уведомлений приложения. */
+object PyrTransitNotifications {
+    // Персистентный ID канала сохраняем без изменений для обратной совместимости настроек Android.
     const val CHANNEL_BG_SYNC = "offdojade_bg_sync"
-    const val CHANNEL_TRIP_TRACKING = "offdojade_trip_tracking"
-
     const val NOTIFICATION_ID_BG_SYNC = 4101
-    const val NOTIFICATION_ID_TRIP_TRACKING = 4201
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
         val syncChannel = NotificationChannel(
             CHANNEL_BG_SYNC,
             "Фоновое обновление расписания",
@@ -35,20 +29,7 @@ object OffDojadeNotifications {
             description = "Показывает статус автоматического обновления расписания ZTM Poznań в фоне"
             setShowBadge(false)
         }
-
-        val tripChannel = NotificationChannel(
-            CHANNEL_TRIP_TRACKING,
-            "Отслеживание поездки",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = "Динамическое уведомление о текущем положении транспорта, пересадках и выходе"
-            setSound(null, null)
-            enableVibration(false)
-            setShowBadge(false)
-        }
-
         manager.createNotificationChannel(syncChannel)
-        manager.createNotificationChannel(tripChannel)
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -59,20 +40,21 @@ object OffDojadeNotifications {
         ) == PackageManager.PERMISSION_GRANTED
     }
 
-    internal fun post(context: Context, id: Int, notification: android.app.Notification) {
+    internal fun post(context: Context, id: Int, notification: Notification) {
         try {
             NotificationManagerCompat.from(context).notify(id, notification)
         } catch (_: SecurityException) {
-            // Permission may have been revoked since canPostNotifications().
+            // Разрешение могло быть отозвано после проверки canPostNotifications().
         }
     }
 
     fun isAppInForeground(context: Context): Boolean {
-        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return false
-        val appProcesses = am.runningAppProcesses ?: return false
-        val pkg = context.packageName
+        val activityManager = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            ?: return false
+        val appProcesses = activityManager.runningAppProcesses ?: return false
+        val packageName = context.packageName
         return appProcesses.any {
-            it.processName == pkg &&
+            it.processName == packageName &&
                 it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
         }
     }

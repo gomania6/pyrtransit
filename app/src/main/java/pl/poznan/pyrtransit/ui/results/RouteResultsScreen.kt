@@ -1,12 +1,10 @@
 package pl.poznan.pyrtransit.ui.results
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -145,8 +143,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import org.koin.androidx.compose.koinViewModel
-import org.koin.compose.koinInject
+import pl.poznan.pyrtransit.di.appViewModel
+import pl.poznan.pyrtransit.di.appContainer
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.GpsReadiness
@@ -205,7 +203,7 @@ fun RouteResultsScreen(
     onBack: () -> Unit,
     onOpenDetails: () -> Unit,
     onOpenSettings: () -> Unit,
-    viewModel: RouteResultsViewModel = koinViewModel()
+    viewModel: RouteResultsViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
@@ -225,10 +223,13 @@ fun RouteResultsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val gpsResolutionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
+    val gpsSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        // ON_RESUME already retries disabled location and missing permissions.
+        if (state.error == RouteSearchError.GPS_UNAVAILABLE &&
+            viewModel.checkGpsReadiness() == GpsReadiness.Ready
+        ) {
             viewModel.searchActiveRequest(forceRefresh = true)
         }
     }
@@ -256,7 +257,7 @@ fun RouteResultsScreen(
                 val err = state.error
                 val needsRetry = err == RouteSearchError.GPS_DISABLED ||
                     err == RouteSearchError.GPS_PERMISSION_REQUIRED
-                if (needsRetry && viewModel.hasLocationPermission() && viewModel.isLocationEnabled()) {
+                if (needsRetry && viewModel.checkGpsReadiness() == GpsReadiness.Ready) {
                     viewModel.searchActiveRequest(forceRefresh = true)
                 }
             }
@@ -299,7 +300,7 @@ fun RouteResultsScreen(
     val isGlass = isLiquidGlassTheme
     val isZtm = isZtmPoznanTheme
     val isDarkMap = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val mapDownloader: MapDownloader = koinInject()
+    val mapDownloader: MapDownloader = LocalContext.current.appContainer.mapDownloader
     val ambientMapFile = remember(isGlass) {
         if (isGlass) mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L } else null
     }
@@ -748,7 +749,7 @@ fun RouteResultsScreen(
                                 Button(
                                     onClick = {
                                         scope.launch {
-                                            when (val readiness = viewModel.checkGpsReadiness()) {
+                                            when (viewModel.checkGpsReadiness()) {
                                                 GpsReadiness.Ready -> viewModel.searchActiveRequest(forceRefresh = true)
                                                 GpsReadiness.PermissionMissing -> gpsPermissionLauncher.launch(
                                                     arrayOf(
@@ -756,20 +757,9 @@ fun RouteResultsScreen(
                                                         Manifest.permission.ACCESS_COARSE_LOCATION
                                                     )
                                                 )
-                                                is GpsReadiness.SettingsResolvable -> {
-                                                    runCatching {
-                                                        gpsResolutionLauncher.launch(
-                                                            IntentSenderRequest.Builder(readiness.exception.resolution).build()
-                                                        )
-                                                    }.onFailure {
-                                                        runCatching {
-                                                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                                                        }
-                                                    }
-                                                }
                                                 GpsReadiness.Disabled -> {
                                                     runCatching {
-                                                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                                        gpsSettingsLauncher.launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                                                     }
                                                 }
                                             }

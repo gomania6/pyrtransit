@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.ui.results
 
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.time.TransitTime
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -86,7 +88,7 @@ data class RouteResultsUiState(
     val isNowMode: Boolean = true,
     val noMoreEarlier: Boolean = false,
     val noMoreLater: Boolean = false,
-    val referenceNowSec: Int = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay(),
+    val referenceNowSec: Int = LocalTime.now(TransitTime.WARSAW_ZONE).toSecondOfDay(),
     val journeys: List<TransitJourney> = emptyList(),
     val searchDurationMs: Long = 0L,
     val error: RouteSearchError? = null,
@@ -243,11 +245,11 @@ class RouteResultsViewModel(
         val request = activeRequest ?: return
         val currentState = _uiState.value
         if (currentState.isLoading || currentState.journeys.isEmpty()) return
-        val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+        val today = LocalDate.now(TransitTime.WARSAW_ZONE)
         if (request.plannedTime.resolveDate(today) != today) return
 
         val graph = activeDayGraph ?: transitGraphRepository.graph.value
-        val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+        val nowSec = LocalTime.now(TransitTime.WARSAW_ZONE).toSecondOfDay()
         val revalidated = currentState.journeys.mapNotNull { j ->
             if (j.isFutureDay) {
                 j
@@ -284,7 +286,7 @@ class RouteResultsViewModel(
         val walkAheadPruned = GeneralizedCostRanker.pruneWalkAheadSameTrip(journeys.distinctBy { it.id }, droppedOut)
         val temporalClean = GeneralizedCostRanker.pruneStrictTemporalDominance(walkAheadPruned, droppedOut)
         val perTripLimited = GeneralizedCostRanker.limitVariantsPerFirstTrip(temporalClean, currentTripSettings, droppedOut = droppedOut)
-        val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+        val today = LocalDate.now(TransitTime.WARSAW_ZONE)
         return GeneralizedCostRanker.sortChronologically(
             journeys = perTripLimited,
             settings = currentTripSettings,
@@ -388,9 +390,7 @@ class RouteResultsViewModel(
 
     fun hasLocationPermission(): Boolean = locationProvider.hasLocationPermission()
 
-    fun isLocationEnabled(): Boolean = locationProvider.isLocationEnabled()
-
-    suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
+    fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
 
     /**
      * Быстрый реверс маршрута («Откуда» ↔ «Куда») прямо на экране результатов.
@@ -452,7 +452,7 @@ class RouteResultsViewModel(
                     }
                 }
             }
-            val nearbyStops = runCatching { transitGraphRepository.getAllStopGroups() }.getOrDefault(emptyList())
+            val nearbyStops = suspendRunCatching { transitGraphRepository.getAllStopGroups() }.getOrDefault(emptyList())
             val resolvedOrigin = reverseGeocoder.reverseGeocode(
                 lat = originLat,
                 lon = originLon,
@@ -492,7 +492,7 @@ class RouteResultsViewModel(
         RouteTimeline.latest.set(timeline)
         val generation = searchGeneration
         searchJob = viewModelScope.launch {
-            val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+            val nowSec = LocalTime.now(TransitTime.WARSAW_ZONE).toSecondOfDay()
             val settings = preferencesRepository.getAppSettings().tripSettings
             currentTripSettings = settings
             val querySummary = "${request.from?.displayName ?: "GPS"} → ${request.to.displayName}"
@@ -503,7 +503,7 @@ class RouteResultsViewModel(
             )
             val tPrepStartNs = System.nanoTime()
 
-            val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+            val today = LocalDate.now(TransitTime.WARSAW_ZONE)
             val planned = request.plannedTime
             val targetDate = planned.resolveDate(today)
             val initialDayOffset = ChronoUnit.DAYS.between(today, targetDate).toInt().coerceAtLeast(0)
@@ -644,7 +644,7 @@ class RouteResultsViewModel(
                             if (realtimeBgRefreshJob?.isActive != true) {
                                 realtimeBgRefreshJob = viewModelScope.launch {
                                     val tRt0 = System.nanoTime()
-                                    runCatching { realtimeRepository.refreshOnce() }
+                                    suspendRunCatching { realtimeRepository.refreshOnce() }
                                     timeline.recordGtfsRtDurationMs((System.nanoTime() - tRt0) / 1_000_000L)
                                     timeline.mark(RouteStage.GTFS_RT_REFRESH_FINISHED)
                                     val updatedSnap = timeline.publishToHistory()
@@ -768,7 +768,7 @@ class RouteResultsViewModel(
                         val usedLat = cachedOriginLat
                         val usedLon = cachedOriginLon
                         viewModelScope.launch {
-                            val fresh = (runCatching { locationProvider.getStrictCurrentLocation() }.getOrNull()
+                            val fresh = (suspendRunCatching { locationProvider.getStrictCurrentLocation() }.getOrNull()
                                 as? StrictLocationResult.Success)?.location ?: return@launch
                             val movedM = GeoUtils.haversineMeters(usedLat, usedLon, fresh.latitude, fresh.longitude)
                             if (movedM > GPS_REFINE_RESEARCH_METERS && generation == searchGeneration) {
@@ -855,7 +855,7 @@ class RouteResultsViewModel(
                 if (realtimeBgRefreshJob?.isActive != true) {
                     realtimeBgRefreshJob = viewModelScope.launch {
                         val tRt0 = System.nanoTime()
-                        runCatching { realtimeRepository.refreshOnce() }
+                        suspendRunCatching { realtimeRepository.refreshOnce() }
                         timeline.recordGtfsRtDurationMs((System.nanoTime() - tRt0) / 1_000_000L)
                         timeline.mark(RouteStage.GTFS_RT_REFRESH_FINISHED)
                         val updatedSnap = timeline.publishToHistory()
@@ -1485,7 +1485,7 @@ class RouteResultsViewModel(
 
         earlierJob?.cancel()
         earlierJob = viewModelScope.launch {
-            val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+            val today = LocalDate.now(TransitTime.WARSAW_ZONE)
             val earliestJourney = current.journeys.minWithOrNull(
                 compareBy<TransitJourney>({ it.resolveDepartureDate(today) }, { it.departureTimeSec })
             )
@@ -1682,7 +1682,7 @@ class RouteResultsViewModel(
 
         laterJob?.cancel()
         laterJob = viewModelScope.launch {
-            val warsawZone = ZoneId.of("Europe/Warsaw")
+            val warsawZone = TransitTime.WARSAW_ZONE
             val today = LocalDate.now(warsawZone)
             val anchor = computeLastShownAnchor(
                 journeys = current.journeys,
@@ -2103,7 +2103,7 @@ class RouteResultsViewModel(
         )
         transitGraphRepository.cachedRouteResults = entry
         if (graphHash != 0L) {
-            val today = LocalDate.now(ZoneId.of("Europe/Warsaw"))
+            val today = LocalDate.now(TransitTime.WARSAW_ZONE)
             val targetDate = lastSearchTargetDate ?: request.plannedTime.resolveDate(today)
             val cacheKey = RouteCacheKey.from(
                 request = request,
@@ -2215,7 +2215,7 @@ class RouteResultsViewModel(
             todayDate: LocalDate,
             fallbackTimeSec: Int,
             fallbackDayOffset: Int = 0,
-            zoneId: ZoneId = ZoneId.of("Europe/Warsaw")
+            zoneId: ZoneId = TransitTime.WARSAW_ZONE
         ): LastShownDepartureAnchor {
             val lastCard = journeys.lastOrNull()
             val latest = lastCard ?: journeys.maxWithOrNull(

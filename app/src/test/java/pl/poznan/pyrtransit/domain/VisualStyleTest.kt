@@ -105,7 +105,7 @@ class VisualStyleTest {
         val dialectPl = stringsFor(AppLanguage.PL, visualStyle = AppVisualStyle.BIMBA_BUS)
         val systemPlDialect = stringsFor(
             language = AppLanguage.SYSTEM,
-            systemLocale = Locale("pl", "PL"),
+            systemLocale = Locale.forLanguageTag("pl-PL"),
             visualStyle = AppVisualStyle.BIMBA_BUS
         )
 

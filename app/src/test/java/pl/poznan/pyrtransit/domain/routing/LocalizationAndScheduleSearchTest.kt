@@ -25,7 +25,7 @@ import pl.poznan.pyrtransit.ui.localization.stringsFor
  * 3. Единая локализация стандартных плиток быстрого доступа (`PL / EN / RU / UK`) с сохранением
  *    пользовательских и переименованных названий без изменений.
  */
-class Stage4LocalizationAndScheduleSearchTest {
+class LocalizationAndScheduleSearchTest {
 
     @Test
     fun normalizePolishQuery_replacesAllPolishDiacritics_withoutMutatingOriginalDisplayName() {

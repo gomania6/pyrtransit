@@ -21,7 +21,7 @@ import pl.poznan.pyrtransit.ui.localization.navWalkPaceSwitchAction
 import pl.poznan.pyrtransit.ui.localization.stringsFor
 import java.util.Locale
 
-class Stage4SmartBannerAndCorridorTest {
+class SmartBannerAndCorridorTest {
 
     private fun sec(h: Int, m: Int, s: Int = 0): Int = h * 3600 + m * 60 + s
 

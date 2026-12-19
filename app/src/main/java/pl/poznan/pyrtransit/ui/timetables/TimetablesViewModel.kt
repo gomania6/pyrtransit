@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.timetables
 
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -195,7 +196,7 @@ class TimetablesViewModel(
             _uiState.update { it.copy(isLoadingRoutes = true) }
             val (routes, searchStops) = withContext(Dispatchers.Default) {
                 val allRoutes = transitGraphRepository.getAllRoutesSorted()
-                val platforms = runCatching { transitGraphRepository.getAllStopPlatforms() }.getOrDefault(emptyList())
+                val platforms = suspendRunCatching { transitGraphRepository.getAllStopPlatforms() }.getOrDefault(emptyList())
                 val dedupedStops = TimetablesSearchEngine.deduplicateStops(platforms)
                 allRoutes to dedupedStops
             }
@@ -212,7 +213,7 @@ class TimetablesViewModel(
     fun refreshAlerts(force: Boolean = true) {
         viewModelScope.launch {
             _uiState.update { it.copy(isRefreshingAlerts = true) }
-            runCatching { ztmAlertsRepository.refreshIfStale(force = force) }
+            suspendRunCatching { ztmAlertsRepository.refreshIfStale(force = force) }
             _uiState.update { it.copy(isRefreshingAlerts = false) }
         }
     }
@@ -300,7 +301,7 @@ class TimetablesViewModel(
             )
         }
         virtualBoardJob = viewModelScope.launch {
-            val board = runCatching {
+            val board = suspendRunCatching {
                 transitGraphRepository.loadStopVirtualBoard(
                     stopId = stopItem.primaryStopId,
                     includeAllSiblingPlatforms = true,
@@ -344,7 +345,7 @@ class TimetablesViewModel(
             _uiState.update { it.copy(isLoadingVirtualStopBoard = true) }
         }
         virtualBoardJob = viewModelScope.launch {
-            val board = runCatching {
+            val board = suspendRunCatching {
                 transitGraphRepository.loadStopVirtualBoard(
                     stopId = stopItem.primaryStopId,
                     includeAllSiblingPlatforms = true,
@@ -380,9 +381,9 @@ class TimetablesViewModel(
         virtualBoardJob?.cancel()
         _uiState.update { it.copy(isRefreshingVirtualStopBoard = true) }
         virtualBoardJob = viewModelScope.launch {
-            runCatching { realtimeRepository.refreshOnce() }
+            suspendRunCatching { realtimeRepository.refreshOnce() }
             val lineFilter = _uiState.value.selectedVirtualStopLineFilter
-            val board = runCatching {
+            val board = suspendRunCatching {
                 transitGraphRepository.loadStopVirtualBoard(
                     stopId = stopItem.primaryStopId,
                     includeAllSiblingPlatforms = true,
@@ -429,7 +430,7 @@ class TimetablesViewModel(
                 val cur = _uiState.value.selectedVirtualStopItem
                 if (cur?.primaryStopId != stopItem.primaryStopId) break
                 if (realtimeRepository.isUiForeground || realtimeRepository.isAppInForeground) {
-                    runCatching { realtimeRepository.refreshOnce() }
+                    suspendRunCatching { realtimeRepository.refreshOnce() }
                 }
                 refreshVirtualStopBoard(silent = true)
             }
@@ -491,7 +492,7 @@ class TimetablesViewModel(
         for (i in 0 until stopCoords.lastIndex) {
             val from = stopCoords[i]
             val to = stopCoords[i + 1]
-            val segment = runCatching {
+            val segment = suspendRunCatching {
                 pedestrianRouter.findPath(
                     fromLat = from.first,
                     fromLon = from.second,

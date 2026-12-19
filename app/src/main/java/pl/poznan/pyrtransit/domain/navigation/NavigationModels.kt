@@ -56,7 +56,7 @@ enum class PowerTrackingMode(val key: String) {
  * Источник текущей отображаемой позиции пассажира.
  */
 enum class PositionSource {
-    /** Собственный GPS телефона (FusedLocationProviderClient). */
+    /** Собственный GPS телефона (LocationManager). */
     DEVICE_GPS,
 
     /** Привязка к GPS-трекеру транспорта из vehicle_positions.pb + интерполяция по shape_id. */
@@ -245,7 +245,7 @@ data class NavigationState(
     val countdownMinutes: Int = 0,
     /** Общий прогресс маршрута 0..100%. */
     val progressPct: Int = 0,
-    /** Нужно ли держать FusedLocationProviderClient включённым. */
+    /** Нужно ли держать LocationManager включённым. */
     val gpsRequired: Boolean = true,
     /** Нужно ли использовать PRIORITY_HIGH_ACCURACY. */
     val gpsHighAccuracy: Boolean = true,

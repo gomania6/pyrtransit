@@ -18,7 +18,7 @@ import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 
 /**
- * UI Kit Component #2: Базовая карточка `PyrCard`.
+ * Базовая карточка `PyrCard`.
  *
  * Единый контейнер для карточек маршрутов в ленте, блока *Bejmy*, плиток быстрого доступа
  * (`Dom / Praca / Centrum`), карточек настроек и всплывающих карточек:

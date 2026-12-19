@@ -3,6 +3,7 @@ package pl.poznan.pyrtransit.domain.traffic
 import androidx.compose.runtime.Immutable
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.core.time.TransitTime
 import pl.poznan.pyrtransit.data.realtime.TripRealtimeUpdate
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
@@ -384,6 +385,8 @@ object RushHourTrafficProfile {
         )
     }
 
+    private val SUBURBAN_ZONES = setOf("B", "C", "D")
+
     private fun detectCongestedCorridor(leg: JourneyLeg.TransitLeg): String? {
         val normalizedNames = leg.stops.map { RaptorData.normalizeStopName(it.stopName) }
         for (corridor in CONGESTED_CORRIDORS) {
@@ -391,8 +394,7 @@ object RushHourTrafficProfile {
                 return corridor.name
             }
         }
-        // Любой пригородный автобус (зоны B/C/D или линия >= 300), въезжающий/выезжающий в час пик
-        val hasSuburbanZone = leg.stops.any { it.zoneId.uppercase() in setOf("B", "C", "D") }
+        val hasSuburbanZone = leg.stops.any { it.zoneId.uppercase() in SUBURBAN_ZONES }
         val lineNum = leg.routeShortName.trim().toIntOrNull()
         val isSuburbanBusLine = lineNum != null && lineNum >= 300
         if (hasSuburbanZone || isSuburbanBusLine) {
@@ -402,15 +404,11 @@ object RushHourTrafficProfile {
     }
 }
 
-/**
- * Единая точка оценки пробок для сегмента и всей поездки:
- * 1. Приоритет — живая пробка по попутным автобусам из `GTFS-RT TripUpdate` (`CorridorTrafficAnalyzer`).
- * 2. Запасной/заблаговременный слой — офлайн-профиль часов пик (`RushHourTrafficProfile`), если включён в настройках.
- */
+/** Единая точка оценки пробок по статическому профилю часов пик (`TrafficPredictor` + `RushHourTrafficProfile`). */
 object JourneyTrafficEvaluator {
 
     const val TIGHT_TRAFFIC_TRANSFER_THRESHOLD_MIN = 6
-    val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+    val WARSAW_ZONE: ZoneId = TransitTime.WARSAW_ZONE
 
     fun resolveWarsawDate(epochSec: Long): LocalDate =
         Instant.ofEpochSecond(epochSec).atZone(WARSAW_ZONE).toLocalDate()

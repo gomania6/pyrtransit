@@ -102,7 +102,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
 import pl.poznan.pyrtransit.data.realtime.AlertTextSegment
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
@@ -152,7 +152,7 @@ fun TimetablesScreen(
     onBack: () -> Unit,
     onOpenSync: () -> Unit,
     showBackButton: Boolean = true,
-    viewModel: TimetablesViewModel = koinViewModel()
+    viewModel: TimetablesViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ztmAlerts by viewModel.ztmAlerts.collectAsStateWithLifecycle()

@@ -44,7 +44,7 @@ enum class PyrButtonVariant {
 }
 
 /**
- * UI Kit Component #1: Стандартизированная кнопка `PyrButton` (`12.dp` скругление + тактильный отклик).
+ * Стандартизированная кнопка `PyrButton` (`12.dp` скругление + тактильный отклик).
  * Варианты: [PyrButtonVariant.Primary] (CTA `Jadę`, поиск), [PyrButtonVariant.Secondary] (контурная),
  * [PyrButtonVariant.Ghost] (текстовая) и [PyrButtonVariant.Danger] (деструктивные действия).
  */

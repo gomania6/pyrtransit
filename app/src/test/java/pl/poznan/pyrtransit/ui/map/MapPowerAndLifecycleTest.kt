@@ -23,7 +23,7 @@ import pl.poznan.pyrtransit.data.location.UserLocation
  * Этап 2: Оптимизация энергопотребления MapLibre, дедупликация GeoJSON,
  * безопасный VisibleRegion culling (+18% буфер при zoom >= 13.5) и строгий контроль lifecycle.
  */
-class Stage2MapPowerAndLifecycleTest {
+class MapPowerAndLifecycleTest {
 
     private fun vehicle(
         id: String,

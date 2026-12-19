@@ -1,19 +1,16 @@
 package pl.poznan.pyrtransit.data.location
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import org.json.JSONObject
-import java.io.IOException
+import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.data.common.awaitResponse
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
 
 data class WalkingRouteResult(
     val points: List<Pair<Double, Double>>,
@@ -72,33 +69,20 @@ class WalkingRouteProvider(
 
         val url = String.format(
             Locale.US,
-            "${pl.poznan.pyrtransit.config.AppConfig.OSRM_FOOT_BASE_URL}/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+            "${AppConfig.OSRM_FOOT_BASE_URL}/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
             fromLon, fromLat, toLon, toLat
         )
 
-        val req = Request.Builder()
+        val request = Request.Builder()
             .url(url)
-            .header("User-Agent", pl.poznan.pyrtransit.config.AppConfig.APP_USER_AGENT)
+            .header("User-Agent", AppConfig.APP_USER_AGENT)
             .build()
 
-        val body = suspendCancellableCoroutine<String?> { cont ->
-            val call = client.newCall(req)
-            cont.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) cont.resume(null)
-                }
-
-                override fun onResponse(call: Call, response: Response) {
-                    val text = runCatching {
-                        response.use { resp ->
-                            if (!resp.isSuccessful) null else resp.body?.string()
-                        }
-                    }.getOrNull()
-                    if (cont.isActive) cont.resume(text)
-                }
-            })
-        }
+        val body = suspendRunCatching {
+            client.newCall(request).awaitResponse().use { response ->
+                if (!response.isSuccessful) null else response.body?.string()
+            }
+        }.getOrNull()
 
         val routed = body?.let { jsonText ->
             runCatching {

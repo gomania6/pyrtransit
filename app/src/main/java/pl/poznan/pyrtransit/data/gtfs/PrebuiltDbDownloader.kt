@@ -10,6 +10,8 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.common.AppJson
+import pl.poznan.pyrtransit.data.common.ReadOnlySqliteHelper
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
@@ -151,14 +153,13 @@ class PrebuiltDbDownloader(
             // Гарантированно удаляем старую Room-базу (~150 МБ) и legacy-кэши, НЕ трогая активные .tmp-файлы карты
             databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true, includeTmpFiles = false)
         }
-        // Older installations have only the graph hash. sync() checked the UI file on disk.
         if (result.primaryUpdated || result.prevDownloadedOnColdStart || metadata.prebuiltUiSha256 == null) {
             preferencesRepository.updatePrebuiltDbMetadata(
                 uiSha256 = remote.uiMetaSha256.orEmpty(),
                 sha256 = remote.raptorBinSha256.orEmpty(),
                 buildDate = remote.buildDate,
                 railSourceJson = remote.railSource?.let {
-                    kotlinx.serialization.json.Json.encodeToString(RailSource.serializer(), it)
+                    AppJson.default.encodeToString(RailSource.serializer(), it)
                 },
                 feedVersion = remote.feedVersion
             )
@@ -168,16 +169,12 @@ class PrebuiltDbDownloader(
 
     private fun validateUiMetaSqlite(uiFile: File, expectedStopsCount: Int): Boolean {
         return runCatching {
-            android.database.sqlite.SQLiteDatabase.openDatabase(
-                uiFile.absolutePath,
-                null,
-                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
-            ).use { db ->
-                val cnt = db.rawQuery("SELECT COUNT(*) FROM stops_ui", null).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
+            ReadOnlySqliteHelper.openReadOnly(uiFile)?.use { db ->
+                val count = db.rawQuery("SELECT COUNT(*) FROM stops_ui", null).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getInt(0) else 0
                 }
-                cnt == expectedStopsCount && cnt > 0
-            }
+                count == expectedStopsCount && count > 0
+            } ?: false
         }.getOrDefault(false)
     }
 }

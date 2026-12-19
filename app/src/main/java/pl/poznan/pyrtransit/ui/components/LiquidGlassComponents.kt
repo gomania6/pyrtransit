@@ -85,6 +85,7 @@ import org.maplibre.android.maps.Style
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.domain.model.AppVisualStyle
+import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
 import pl.poznan.pyrtransit.ui.theme.LocalAppVisualStyle
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenDark
@@ -700,65 +701,7 @@ fun LiquidGlassAmbientMapBackdrop(
                 }
             }
 
-            val lifecycleState = remember(mapView) {
-                object {
-                    var started = false
-                    var resumed = false
-                    var destroyed = false
-                }
-            }
-            DisposableEffect(mapView) {
-                onDispose {
-                    if (!lifecycleState.destroyed) {
-                        lifecycleState.destroyed = true
-                        if (lifecycleState.resumed) {
-                            lifecycleState.resumed = false
-                            mapView.onPause()
-                        }
-                        if (lifecycleState.started) {
-                            lifecycleState.started = false
-                            mapView.onStop()
-                        }
-                        mapView.onDestroy()
-                    }
-                }
-            }
-            DisposableEffect(lifecycleOwner, mapView) {
-                val observer = LifecycleEventObserver { _, event ->
-                    if (lifecycleState.destroyed) return@LifecycleEventObserver
-                    when (event) {
-                        Lifecycle.Event.ON_START -> if (!lifecycleState.started) {
-                            lifecycleState.started = true
-                            mapView.onStart()
-                        }
-                        Lifecycle.Event.ON_RESUME -> if (!lifecycleState.resumed) {
-                            if (!lifecycleState.started) {
-                                lifecycleState.started = true
-                                mapView.onStart()
-                            }
-                            lifecycleState.resumed = true
-                            mapView.onResume()
-                        }
-                        Lifecycle.Event.ON_PAUSE -> if (lifecycleState.resumed) {
-                            lifecycleState.resumed = false
-                            mapView.onPause()
-                        }
-                        Lifecycle.Event.ON_STOP -> if (lifecycleState.started) {
-                            if (lifecycleState.resumed) {
-                                lifecycleState.resumed = false
-                                mapView.onPause()
-                            }
-                            lifecycleState.started = false
-                            mapView.onStop()
-                        }
-                        else -> Unit
-                    }
-                }
-                lifecycleOwner.lifecycle.addObserver(observer)
-                onDispose {
-                    lifecycleOwner.lifecycle.removeObserver(observer)
-                }
-            }
+            BindMapViewLifecycle(mapView = mapView, lifecycleOwner = lifecycleOwner)
 
             val latestLat by rememberUpdatedState(focusLat)
             val latestLon by rememberUpdatedState(focusLon)

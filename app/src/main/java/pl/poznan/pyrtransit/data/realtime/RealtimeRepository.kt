@@ -1,6 +1,5 @@
 package pl.poznan.pyrtransit.data.realtime
 
-import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -16,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.core.time.TransitTime
 import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
 import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
 import pl.poznan.pyrtransit.domain.routing.MmapRaptorSchedule
@@ -27,101 +27,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 
-sealed interface RealtimeStatus {
-    /** Идёт первичное подключение / синхронизация с ZTM (не показываем ложную плашку «Нет интернета»). */
-    data object Connecting : RealtimeStatus
-
-    data class Live(
-        val lastUpdatedEpochMs: Long,
-        val trackedTrips: Int,
-        val activeVehicles: Int
-    ) : RealtimeStatus
-
-    data class Offline(
-        val reason: String = "Нет связи с ZTM"
-    ) : RealtimeStatus
-}
-
-@Immutable
-data class LiveVehicle(
-    val vehicleId: String,
-    val label: String,
-    val tripId: String?,
-    val routeId: String?,
-    val latitude: Double,
-    val longitude: Double,
-    val bearing: Float?,
-    val timestampEpochSec: Long?,
-    val currentStopId: String? = null,
-    val currentStopSequence: Int? = null,
-    val directionId: Int? = null,
-    val speedMps: Float? = null,
-    /** Внутренний ключ `idx:<tripIdx>` из [RaptorBinaryStore] для строгого сопоставления с mmap-графом */
-    val resolvedTripIdxKey: String? = null,
-    /** Фактическое отставание (сек), вычисленное по GPS-позиции (`timestamp` - плановое время остановки) */
-    val inferredDelaySeconds: Int? = null,
-    /** Числовой бортовой номер ZTM (`0..9999`), извлечённый из GTFS-RT `vehicle.id`/`label` */
-    val vehicleNumber: Int? = null,
-    /** Битовая маска оснащения борта из `vehicle_dictionary.csv` (`0` = неизвестно) */
-    val equipmentMask: Short = VehicleEquipmentMask.UNKNOWN
-) {
-    val telemetry: VehicleTelemetry
-        get() = VehicleTelemetry(
-            vehicleNumber = vehicleNumber,
-            equipmentMask = equipmentMask,
-            isTram = vehicleNumber?.let { VehicleEquipmentMask.isTramFleetNumber(it) } ?: false
-        )
-}
-
-@Immutable
-data class StopTimeDelayEntry(
-    val stopId: String?,
-    val stopSequence: Int?,
-    val delaySeconds: Int
-)
-
-@Immutable
-data class TripRealtimeUpdate(
-    val tripId: String,
-    val routeId: String? = null,
-    val tripDelaySeconds: Int?,
-    val stopUpdates: List<StopTimeDelayEntry>,
-    /** Бортовой номер `0..9999`, если указан в `TripUpdate.vehicle` */
-    val vehicleNumber: Int? = null,
-    /** Битовая маска оснащения борта из `VehicleDictionaryRepository` */
-    val equipmentMask: Short = VehicleEquipmentMask.UNKNOWN
-) {
-    /**
-     * Точечный поиск задержки для конкретной остановки ([stopId] или [stopSequence]).
-     * Если точного `StopTimeUpdate` нет — использует последнее предшествующее обновление по последовательности
-     * или общую задержку рейса [tripDelaySeconds].
-     */
-    fun resolveDelayForStop(stopId: String? = null, stopSequence: Int? = null): Int? {
-        if (!stopId.isNullOrBlank()) {
-            val normalizedStopId = RealtimeRepository.stripSchedulePrefixes(stopId)
-            stopUpdates.firstOrNull {
-                it.stopId == stopId ||
-                    (it.stopId != null && RealtimeRepository.stripSchedulePrefixes(it.stopId) == normalizedStopId)
-            }?.let { return it.delaySeconds }
-        }
-        if (stopSequence != null) {
-            stopUpdates.firstOrNull { it.stopSequence == stopSequence }?.let { return it.delaySeconds }
-            // В GTFS-RT задержка распространяется вперёд от последнего известного StopTimeUpdate с меньшим stop_sequence
-            stopUpdates
-                .filter { it.stopSequence != null && it.stopSequence <= stopSequence }
-                .maxByOrNull { it.stopSequence ?: Int.MIN_VALUE }
-                ?.let { return it.delaySeconds }
-        }
-        return tripDelaySeconds ?: stopUpdates.lastOrNull()?.delaySeconds
-    }
-}
-
-/**
- * Репозиторий живых данных ZTM Poznań (GTFS-RT).
- * Хранит задержки по рейсам и точечно по остановкам (`stop_id` / `stop_sequence`),
- * сбрасывает [lastUpdatedTimestamp] при каждом успешном получении пакета
- * и обеспечивает Graceful Fallback в офлайн-режим без ошибок и крашей.
- */
+/** Репозиторий живых данных ZTM Poznań (GTFS-RT) с graceful fallback в офлайн-режим. */
 class RealtimeRepository(
     private val client: GtfsRtClient,
     private val vehicleDictionaryRepository: VehicleDictionaryRepository? = null
@@ -752,7 +658,7 @@ class RealtimeRepository(
     }
 
     companion object {
-        private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+        private val WARSAW_ZONE: ZoneId = TransitTime.WARSAW_ZONE
 
         /** Порог устаревания GTFS-RT (90 с): старше этого окна расчёт принудительно падает на статическое расписание. */
         const val REALTIME_STALE_TIMEOUT_MS: Long = 90_000L

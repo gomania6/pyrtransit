@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.ui.home
 
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.time.TransitTime
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -160,7 +162,7 @@ class HomeViewModel(
     val frequentPlaces: StateFlow<List<RecentPlace>> = preferencesRepository.recentPlaces
         .map { places ->
             val nowMs = System.currentTimeMillis()
-            val hour = LocalTime.now(ZoneId.of("Europe/Warsaw")).hour
+            val hour = LocalTime.now(TransitTime.WARSAW_ZONE).hour
             RecentPlaceRanker.rankFrequentPlaces(places, nowMs = nowMs, hourOfDay = hour, limit = 5)
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
@@ -287,7 +289,7 @@ class HomeViewModel(
             recomputeNearbyBoards()
             // Фоновое обновление GTFS-RT без блокировки стартового экрана
             viewModelScope.launch {
-                runCatching { realtimeRepository.refreshOnce() }
+                suspendRunCatching { realtimeRepository.refreshOnce() }
             }
         }
     }
@@ -435,7 +437,7 @@ class HomeViewModel(
         // При вводе >= 2 символов сразу поднимаем совпавшие популярные/частые остановки и адреса наверх
         val matchedFrequent = if (trimmed.length >= 2) {
             val nowMs = System.currentTimeMillis()
-            val hour = LocalTime.now(ZoneId.of("Europe/Warsaw")).hour
+            val hour = LocalTime.now(TransitTime.WARSAW_ZONE).hour
             RecentPlaceRanker.matchFrequentPlaces(
                 places = recentPlaces.value,
                 query = trimmed,
@@ -693,9 +695,9 @@ class HomeViewModel(
                 return@launch
             }
             val (lat, lon) = gpsPair
-            val nearbyStops = runCatching { transitGraphRepository.searchStopGroups("", limit = 100) }
+            val nearbyStops = suspendRunCatching { transitGraphRepository.searchStopGroups("", limit = 100) }
                 .getOrDefault(emptyList())
-            val resolvedAddress = runCatching {
+            val resolvedAddress = suspendRunCatching {
                 reverseGeocoder.reverseGeocode(lat, lon, nearbyStops)
             }.getOrNull() ?: AddressResult(
                 id = "gps_${lat}_${lon}",
@@ -1027,9 +1029,7 @@ class HomeViewModel(
 
     fun hasLocationPermission(): Boolean = locationProvider.hasLocationPermission()
 
-    fun isLocationEnabled(): Boolean = locationProvider.isLocationEnabled()
-
-    suspend fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
+    fun checkGpsReadiness(): GpsReadiness = locationProvider.checkGpsReadiness()
 
     /**
      * Быстрый маршрут: строит маршрут от текущего GPS-местоположения до сохранённой точки
@@ -1342,7 +1342,7 @@ class HomeViewModel(
     private suspend fun recomputeNearbyBoards() {
         val graph = transitGraphRepository.graph.value ?: return
         val loc = _uiState.value.userLocation ?: return
-        val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+        val nowSec = LocalTime.now(TransitTime.WARSAW_ZONE).toSecondOfDay()
         val boards = withContext(Dispatchers.Default) {
             raptorEngine.findNearbyStopBoards(
                 data = graph,

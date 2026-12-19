@@ -1,7 +1,5 @@
 package pl.poznan.pyrtransit.domain.routing
 
-import pl.poznan.pyrtransit.config.RoutingConfig
-import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver
 import pl.poznan.pyrtransit.data.local.RouteUiRow
 import pl.poznan.pyrtransit.data.local.entity.StopEntity

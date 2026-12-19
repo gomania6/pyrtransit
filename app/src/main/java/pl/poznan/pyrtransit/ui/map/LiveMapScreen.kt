@@ -93,7 +93,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.withContext
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -158,7 +158,7 @@ import java.io.File
 
 @Composable
 fun LiveMapScreen(
-    viewModel: LiveMapViewModel = koinViewModel()
+    viewModel: LiveMapViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
@@ -1087,6 +1087,7 @@ private fun LiveVehiclesMapView(
                     val marginPx = (8 * context.resources.displayMetrics.density).toInt()
                     val topOffsetPx = (128 * context.resources.displayMetrics.density).toInt()
                     OfflineMapStyleHelper.configureMapAttribution(
+                        mapView = mv,
                         map = map,
                         gravity = android.view.Gravity.TOP or android.view.Gravity.START,
                         leftPx = marginPx,
@@ -1825,19 +1826,19 @@ private fun createVehicleDirectionPointerBitmap(
     return bitmap
 }
 
-private const val SOURCE_ALL_STOPS = "offdojade-livemap-all-stops-source"
-private const val LAYER_ALL_STOPS = "offdojade-livemap-all-stops-layer"
-private const val LAYER_ALL_STOP_LABELS = "offdojade-livemap-all-stops-labels-layer"
-private const val SOURCE_SELECTED_ROUTE = "offdojade-livemap-route-source"
-private const val LAYER_SELECTED_ROUTE = "offdojade-livemap-route-layer"
-private const val SOURCE_SELECTED_STOPS = "offdojade-livemap-stops-source"
-private const val LAYER_SELECTED_STOPS = "offdojade-livemap-stops-layer"
-private const val SOURCE_SELECTED_STOP_PIN = "offdojade-livemap-selected-stop-pin-source"
-private const val LAYER_SELECTED_STOP_HALO = "offdojade-livemap-selected-stop-halo-layer"
-private const val LAYER_SELECTED_STOP_DOT = "offdojade-livemap-selected-stop-dot-layer"
-private const val SOURCE_USER_LOC = "offdojade-livemap-user-source"
-private const val LAYER_USER_LOC = "offdojade-livemap-user-layer"
-private const val SOURCE_ALL_VEHICLE_ARROWS = "offdojade-livemap-vehicle-arrows-source"
-private const val LAYER_ALL_VEHICLE_ARROWS = "offdojade-livemap-vehicle-arrows-layer"
-private const val SOURCE_ALL_VEHICLES = "offdojade-livemap-vehicles-source"
-private const val LAYER_ALL_VEHICLES = "offdojade-livemap-vehicles-layer"
+private const val SOURCE_ALL_STOPS = "pyrtransit-livemap-all-stops-source"
+private const val LAYER_ALL_STOPS = "pyrtransit-livemap-all-stops-layer"
+private const val LAYER_ALL_STOP_LABELS = "pyrtransit-livemap-all-stops-labels-layer"
+private const val SOURCE_SELECTED_ROUTE = "pyrtransit-livemap-route-source"
+private const val LAYER_SELECTED_ROUTE = "pyrtransit-livemap-route-layer"
+private const val SOURCE_SELECTED_STOPS = "pyrtransit-livemap-stops-source"
+private const val LAYER_SELECTED_STOPS = "pyrtransit-livemap-stops-layer"
+private const val SOURCE_SELECTED_STOP_PIN = "pyrtransit-livemap-selected-stop-pin-source"
+private const val LAYER_SELECTED_STOP_HALO = "pyrtransit-livemap-selected-stop-halo-layer"
+private const val LAYER_SELECTED_STOP_DOT = "pyrtransit-livemap-selected-stop-dot-layer"
+private const val SOURCE_USER_LOC = "pyrtransit-livemap-user-source"
+private const val LAYER_USER_LOC = "pyrtransit-livemap-user-layer"
+private const val SOURCE_ALL_VEHICLE_ARROWS = "pyrtransit-livemap-vehicle-arrows-source"
+private const val LAYER_ALL_VEHICLE_ARROWS = "pyrtransit-livemap-vehicle-arrows-layer"
+private const val SOURCE_ALL_VEHICLES = "pyrtransit-livemap-vehicles-source"
+private const val LAYER_ALL_VEHICLES = "pyrtransit-livemap-vehicles-layer"

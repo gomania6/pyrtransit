@@ -4,7 +4,9 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.sync.Mutex
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.common.AtomicFiles
 import pl.poznan.pyrtransit.data.local.dao.GtfsDao
 import java.io.File
 import java.io.IOException
@@ -372,21 +374,10 @@ class DatabaseHolder(private val context: Context) {
             }
         }
 
-        fun cleanupSqliteJournals(dbFile: File) {
-            listOf("-wal", "-shm", "-journal").forEach { suffix ->
-                val f = File("${dbFile.absolutePath}$suffix")
-                if (f.exists()) runCatching { f.delete() }
-            }
-        }
+        fun cleanupSqliteJournals(dbFile: File) = AtomicFiles.cleanupSqliteJournals(dbFile)
 
-        /** All downloaders stage in the destination directory. Never truncate the active file. */
-        fun atomicReplaceFile(tmpFile: File, targetFile: File) {
-            if (!tmpFile.isFile || tmpFile.length() == 0L) {
-                throw IOException("Временный файл ${tmpFile.name} отсутствует или пуст")
-            }
-            Files.move(tmpFile.toPath(), targetFile.toPath(),
-                StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        }
+        fun atomicReplaceFile(tmpFile: File, targetFile: File) =
+            AtomicFiles.replaceAtomically(tmpFile, targetFile)
 
         private val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {

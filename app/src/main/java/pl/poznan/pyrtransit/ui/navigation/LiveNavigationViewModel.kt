@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.ui.navigation
 
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.time.TransitTime
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -106,7 +108,7 @@ class LiveNavigationViewModel(
 
     init {
         viewModelScope.launch {
-            runCatching { realtimeRepository.refreshOnce() }
+            suspendRunCatching { realtimeRepository.refreshOnce() }
         }
         viewModelScope.launch {
             preferencesRepository.appSettings.collect { settings ->
@@ -227,7 +229,7 @@ class LiveNavigationViewModel(
                 return@launch
             }
             val nowMs = System.currentTimeMillis()
-            val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+            val nowSec = LocalTime.now(TransitTime.WARSAW_ZONE).toSecondOfDay()
             val delays = HashMap(realtimeRepository.tripDelaysSec)
             val proposal = withContext(Dispatchers.Default) {
                 liveRerouteEngine.buildRerouteProposal(
@@ -300,7 +302,7 @@ class LiveNavigationViewModel(
                             isTram = leg.isTram,
                             isRail = leg.isRail
                         )
-                        val rawShape = runCatching {
+                        val rawShape = suspendRunCatching {
                             transitGraphRepository.getShapePoints(leg.shapeId).map { it.lat to it.lon }
                         }.getOrDefault(emptyList())
                         if (rawShape.size >= 2) {
@@ -345,7 +347,7 @@ class LiveNavigationViewModel(
         val currentLeg = journey.transitLegs.getOrNull(transitLegIndex) ?: return
         viewModelScope.launch {
             val schedule = transitGraphRepository.ensureLoadedForToday() ?: return@launch
-            val nowSec = LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay()
+            val nowSec = LocalTime.now(TransitTime.WARSAW_ZONE).toSecondOfDay()
             val (polylines, names) = withContext(Dispatchers.Default) {
                 val infos = CorridorLinesFinder.findCommonCorridorLines(
                     schedule = schedule,
@@ -355,7 +357,7 @@ class LiveNavigationViewModel(
                 if (infos.isEmpty()) return@withContext emptyList<RouteShapePolyline>() to emptyList()
                 val lines = ArrayList<RouteShapePolyline>(infos.size)
                 infos.forEachIndexed { idx, info ->
-                    val rawShape = runCatching {
+                    val rawShape = suspendRunCatching {
                         transitGraphRepository.getShapePoints(info.shapeId).map { it.lat to it.lon }
                     }.getOrDefault(emptyList())
                     val sliced = if (rawShape.size >= 2 && info.sharedStopCoords.size >= 2) {

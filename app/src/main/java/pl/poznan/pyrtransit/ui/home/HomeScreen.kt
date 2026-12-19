@@ -1,13 +1,11 @@
 package pl.poznan.pyrtransit.ui.home
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -137,7 +135,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.CoordinateParser
@@ -207,7 +205,7 @@ fun HomeScreen(
     onOpenSyncSettings: () -> Unit,
     onOpenSettings: () -> Unit,
     onResumeLiveNavigation: () -> Unit = {},
-    viewModel: HomeViewModel = koinViewModel()
+    viewModel: HomeViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val activeNavState by viewModel.activeNavigationState.collectAsStateWithLifecycle()
@@ -252,26 +250,14 @@ fun HomeScreen(
             onReady()
             return
         }
-        // Мгновенный синхронный путь (0 мс): если разрешение выдано и системный GPS включён,
-        // не блокируем переход на экран результатов лишним IPC-запросом в Play Services.
-        if (viewModel.hasLocationPermission() && viewModel.isLocationEnabled()) {
+        val readiness = viewModel.checkGpsReadiness()
+        if (readiness == GpsReadiness.Ready) {
             gpsDialogReadiness = null
             pendingGpsAction = null
             onReady()
-            return
-        }
-        scope.launch {
-            when (val readiness = viewModel.checkGpsReadiness()) {
-                GpsReadiness.Ready -> {
-                    gpsDialogReadiness = null
-                    pendingGpsAction = null
-                    onReady()
-                }
-                else -> {
-                    pendingGpsAction = onReady
-                    gpsDialogReadiness = readiness
-                }
-            }
+        } else {
+            pendingGpsAction = onReady
+            gpsDialogReadiness = readiness
         }
     }
 
@@ -295,11 +281,11 @@ fun HomeScreen(
         }
     }
 
-    val gpsResolutionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
+    val gpsSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
         val action = pendingGpsAction
-        if (result.resultCode == Activity.RESULT_OK && action != null) {
+        if (action != null) {
             gpsDialogReadiness = null
             pendingGpsAction = null
             scope.launch {
@@ -311,7 +297,7 @@ fun HomeScreen(
                 if (readiness == GpsReadiness.Ready) {
                     action()
                 } else {
-                    gpsDialogReadiness = GpsReadiness.Disabled
+                    gpsDialogReadiness = readiness
                     pendingGpsAction = action
                 }
             }
@@ -331,14 +317,6 @@ fun HomeScreen(
                         gpsDialogReadiness = null
                         pendingGpsAction = null
                         action?.invoke()
-                    }
-                    is GpsReadiness.SettingsResolvable -> {
-                        gpsDialogReadiness = readiness
-                        runCatching {
-                            gpsResolutionLauncher.launch(
-                                IntentSenderRequest.Builder(readiness.exception.resolution).build()
-                            )
-                        }
                     }
                     else -> {
                         gpsDialogReadiness = readiness
@@ -1325,7 +1303,7 @@ fun HomeScreen(
                     }
                 }
 
-                // 2. Ваши маршруты (История поездок в стиле Jakdojade с зелёной/синей точкой)
+                // 2. История поездок с цветовой индикацией точек
                 if (tripHistory.isNotEmpty()) {
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1531,7 +1509,7 @@ fun HomeScreen(
     if (activeGpsDialog != null) {
         val bodyText = when (activeGpsDialog) {
             GpsReadiness.PermissionMissing -> s.gpsPermissionRequiredBody
-            is GpsReadiness.SettingsResolvable, GpsReadiness.Disabled -> s.gpsDisabledBody
+            GpsReadiness.Disabled -> s.gpsDisabledBody
             GpsReadiness.Ready -> s.gpsUnavailableBody
         }
         PyrDialog(
@@ -1575,20 +1553,9 @@ fun HomeScreen(
                             )
                         }
                     }
-                    is GpsReadiness.SettingsResolvable -> {
-                        runCatching {
-                            gpsResolutionLauncher.launch(
-                                IntentSenderRequest.Builder(activeGpsDialog.exception.resolution).build()
-                            )
-                        }.onFailure {
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                            }
-                        }
-                    }
                     GpsReadiness.Disabled -> {
                         runCatching {
-                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                            gpsSettingsLauncher.launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                         }
                         gpsDialogReadiness = null
                     }

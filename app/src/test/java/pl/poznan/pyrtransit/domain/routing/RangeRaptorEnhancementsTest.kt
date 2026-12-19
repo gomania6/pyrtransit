@@ -45,7 +45,7 @@ import java.util.zip.CRC32
  * 4. Инвалидация кэша RAPTOR при смене пешего лимита, версии GTFS и обновлении/истечении TTL GTFS-RT.
  * 5. Бенчмарк времени расчёта `< 30 мс` на полноразмерном графе Познани.
  */
-class Stage1RangeRaptorEnhancementsTest {
+class RangeRaptorEnhancementsTest {
 
     @get:Rule
     val tmpDir = TemporaryFolder()

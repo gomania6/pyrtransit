@@ -21,7 +21,7 @@ import pl.poznan.pyrtransit.domain.routing.RouteLineOffsetCalculator
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import kotlin.math.abs
 
-class Stage3TelemetryAndOffGraphTest {
+class TelemetryAndOffGraphTest {
 
     private fun sec(h: Int, m: Int, s: Int = 0): Int = h * 3600 + m * 60 + s
 

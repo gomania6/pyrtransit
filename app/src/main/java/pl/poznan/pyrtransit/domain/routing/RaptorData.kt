@@ -360,11 +360,12 @@ class RaptorData(
         const val STOP_TIME_FLAG_NO_DROP_OFF = 0x04
 
         private val ON_DEMAND_SUFFIX_REGEX = Regex("\\s*(?:\\(n/?[zż]\\)|n/[zż]|na\\s+żądanie|na\\s+zadanie)\\s*$")
+        private val WHITESPACE_REGEX = Regex("\\s+")
 
         fun normalizeStopName(name: String): String {
             val folded = TextSearchUtils.foldDiacritics(name)
             return ON_DEMAND_SUFFIX_REGEX.replace(folded, "")
-                .replace(Regex("\\s+"), " ")
+                .replace(WHITESPACE_REGEX, " ")
                 .trim()
         }
     }

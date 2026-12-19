@@ -1,21 +1,17 @@
 package pl.poznan.pyrtransit.data.realtime
 
-import kotlinx.coroutines.suspendCancellableCoroutine
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.common.ConditionalHttpCache
+import pl.poznan.pyrtransit.data.common.Sha256Utils
+import pl.poznan.pyrtransit.data.common.awaitResponse
 import pl.poznan.pyrtransit.gtfsrt.FeedMessage
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 sealed interface GtfsRtFetchResult {
     data class Updated(val feed: FeedMessage) : GtfsRtFetchResult
@@ -40,8 +36,7 @@ open class GtfsRtClient(
         .connectionPool(ConnectionPool(MAX_IDLE_CONNECTIONS, KEEP_ALIVE_DURATION_SEC, TimeUnit.SECONDS))
         .build()
 
-    private val etagByUrl = ConcurrentHashMap<String, String>()
-    private val lastModifiedByUrl = ConcurrentHashMap<String, String>()
+    private val conditionalCache = ConditionalHttpCache()
     private val bodySha256ByUrl = ConcurrentHashMap<String, ByteArray>()
 
     /**
@@ -73,11 +68,10 @@ open class GtfsRtClient(
     ): FeedMessage = fetchFeedUnconditional(url)
 
     private suspend fun fetchFeedUnconditional(url: String): FeedMessage {
-        etagByUrl.remove(url)
-        lastModifiedByUrl.remove(url)
+        conditionalCache.clear()
         bodySha256ByUrl.remove(url)
-        return when (val res = fetchFeedConditional(url)) {
-            is GtfsRtFetchResult.Updated -> res.feed
+        return when (val fetchResult = fetchFeedConditional(url)) {
+            is GtfsRtFetchResult.Updated -> fetchResult.feed
             GtfsRtFetchResult.NotModified -> throw IOException("Неожиданный ответ 304 без условных заголовков для $url")
         }
     }
@@ -88,65 +82,34 @@ open class GtfsRtClient(
             .header("User-Agent", AppConfig.APP_USER_AGENT)
             .header("Accept", "application/x-protobuf, application/octet-stream")
             .header("Accept-Encoding", "gzip")
+        conditionalCache.applyHeaders(url, reqBuilder)
 
-        etagByUrl[url]?.let { reqBuilder.header("If-None-Match", it) }
-        lastModifiedByUrl[url]?.let { reqBuilder.header("If-Modified-Since", it) }
-
-        val call = rtHttpClient.newCall(reqBuilder.build())
-        return suspendCancellableCoroutine { cont ->
-            cont.invokeOnCancellation {
-                call.cancel()
+        return rtHttpClient.newCall(reqBuilder.build()).awaitResponse().use { resp ->
+            if (resp.code == 304) {
+                return@use GtfsRtFetchResult.NotModified
             }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (cont.isActive) {
-                        cont.resumeWithException(e)
-                    }
-                }
+            if (!resp.isSuccessful) {
+                throw IOException("GTFS-RT HTTP ${resp.code} для $url")
+            }
 
-                override fun onResponse(call: Call, response: Response) {
-                    try {
-                        val result = response.use { resp ->
-                            if (resp.code == 304) {
-                                return@use GtfsRtFetchResult.NotModified
-                            }
-                            if (!resp.isSuccessful) {
-                                throw IOException("GTFS-RT HTTP ${resp.code} для $url")
-                            }
+            conditionalCache.recordHeaders(url, resp)
+            val body = resp.body ?: throw IOException("Пустой ответ GTFS-RT от $url")
+            val isGzip = resp.header("Content-Encoding").equals("gzip", ignoreCase = true)
+            val bytes = if (isGzip) {
+                GZIPInputStream(body.byteStream()).use { it.readBytes() }
+            } else {
+                body.bytes()
+            }
 
-                            resp.header("ETag")?.takeIf { it.isNotBlank() }?.let { etagByUrl[url] = it }
-                            resp.header("Last-Modified")?.takeIf { it.isNotBlank() }?.let { lastModifiedByUrl[url] = it }
+            // Пропускаем декодирование Protobuf, если байты фида не изменились
+            val digest = Sha256Utils.computeBytesSha256(bytes)
+            val prevDigest = bodySha256ByUrl[url]
+            if (prevDigest != null && prevDigest.contentEquals(digest)) {
+                return@use GtfsRtFetchResult.NotModified
+            }
+            bodySha256ByUrl[url] = digest
 
-                            val body = resp.body
-                                ?: throw IOException("Пустой ответ GTFS-RT от $url")
-                            val isGzip = resp.header("Content-Encoding").equals("gzip", ignoreCase = true)
-                            val bytes = if (isGzip) {
-                                GZIPInputStream(body.byteStream()).use { it.readBytes() }
-                            } else {
-                                body.bytes()
-                            }
-
-                            // Экономия ЦП: если байты/SHA-256 ответа идентичны предыдущему запросу,
-                            // пропускаем декодирование Protobuf и пересчёт задержек
-                            val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-                            val prevDigest = bodySha256ByUrl[url]
-                            if (prevDigest != null && prevDigest.contentEquals(digest)) {
-                                return@use GtfsRtFetchResult.NotModified
-                            }
-                            bodySha256ByUrl[url] = digest
-
-                            GtfsRtFetchResult.Updated(FeedMessage.ADAPTER.decode(bytes))
-                        }
-                        if (cont.isActive) {
-                            cont.resume(result)
-                        }
-                    } catch (t: Throwable) {
-                        if (cont.isActive) {
-                            cont.resumeWithException(t)
-                        }
-                    }
-                }
-            })
+            GtfsRtFetchResult.Updated(FeedMessage.ADAPTER.decode(bytes))
         }
     }
 

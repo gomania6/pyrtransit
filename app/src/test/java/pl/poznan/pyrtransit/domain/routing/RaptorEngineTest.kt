@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import pl.poznan.pyrtransit.testsupport.sec
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -245,7 +246,6 @@ class RaptorEngineTest {
             // Трамвай 11 только по зоне A (низкий пол)
             TripEntity("T_11", "R_TRAM_LF", "WK", "Dębiec", 0, "SH3", wheelchairAccessible = 1)
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T_BUS", 1, "S1", sec(9, 0), sec(9, 0)),
             StopTimeEntity("T_BUS", 2, "S2", sec(9, 10), sec(9, 10)),
@@ -331,7 +331,6 @@ class RaptorEngineTest {
             TripEntity("T_14", "R_14", "WK", "Os. Sobieskiego", 0, ""),
             TripEntity("T_16", "R_16", "WK", "Dębiec", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T_149", 1, "GOR", sec(10, 0), sec(10, 0)),
             StopTimeEntity("T_149", 2, "DEB", sec(10, 12), sec(10, 12)),
@@ -574,7 +573,6 @@ class RaptorEngineTest {
             TripEntity("T5", "R5", "WK", "Kaponiera", 0, ""),
             TripEntity("T168", "R168", "WK", "Kaponiera", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             // 702: 20:36 -> 21:00
             StopTimeEntity("T702", 1, "S_KOM", sec(20, 36), sec(20, 36)),
@@ -633,7 +631,6 @@ class RaptorEngineTest {
             TripEntity("T201", "R201", "WK", "Bałtyk", 0, ""),
             TripEntity("T213", "R213", "WK", "Kaponiera", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             // Ночной рейс с 2 пересадками — единственный доступный вариант поздно вечером
             StopTimeEntity("T250", 1, "S1", sec(23, 10), sec(23, 10)),
@@ -671,7 +668,6 @@ class RaptorEngineTest {
             RouteEntity("R_SLOW", "ztm", "163", "Slow Bus", 3, "1565C0", "FFFFFF"),
             RouteEntity("R_FAST", "ztm", "12", "Fast Tram", 0, "007A5E", "FFFFFF")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val trips = listOf(
             // Медленный автобус: выезд 10:00, приезд 10:25 (строго доминируется трамваем 10:05 -> 10:10!)
             TripEntity("T_SLOW", "R_SLOW", "WK", "Most Teatralny", 0, ""),
@@ -725,7 +721,6 @@ class RaptorEngineTest {
             TripEntity("T182", "R182", "WK", "Górczyn PKM", 0, ""),
             TripEntity("T704", "R704", "WK", "Komorniki", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T182", 1, "SLA", sec(22, 35), sec(22, 35)),
             StopTimeEntity("T182", 2, "UPR", sec(22, 36), sec(22, 36)),
@@ -806,7 +801,6 @@ class RaptorEngineTest {
         val trips = listOf(
             TripEntity("T182", "R182", "WK", "Uniwersytet Przyrodniczy", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T182", 1, "S_START", sec(8, 0), sec(8, 0)),
             StopTimeEntity("T182", 2, "S_PREV", sec(8, 15), sec(8, 15)),
@@ -849,7 +843,6 @@ class RaptorEngineTest {
         val trips = listOf(
             TripEntity("T163", "R163", "WK", "Garbary PKM", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T163", 1, "RKAP_W", sec(20, 32), sec(20, 32)),
             StopTimeEntity("T163", 2, "RKAP_E", sec(20, 34), sec(20, 34))
@@ -888,7 +881,6 @@ class RaptorEngineTest {
         val trips = listOf(
             TripEntity("T163", "R163", "WK", "Garbary PKM", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T163", 1, "ZWI", sec(20, 32), sec(20, 32)),
             StopTimeEntity("T163", 2, "RKAP", sec(20, 34), sec(20, 34))
@@ -926,7 +918,6 @@ class RaptorEngineTest {
         val trips = listOf(
             TripEntity("T163", "R163", "WK", "Most Teatralny", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T163", 1, "RKAP_1", sec(10, 0), sec(10, 0)),
             StopTimeEntity("T163", 2, "RKAP_2", sec(10, 2), sec(10, 2)),
@@ -969,7 +960,6 @@ class RaptorEngineTest {
             TripEntity("T_NEAR", "R2", "WK", "Dest Stop", 0, ""),
             TripEntity("T_ORIG", "R1", "WK", "Dest Stop", 0, "")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T_NEAR", 1, "S_NEAR", sec(10, 4), sec(10, 4)),
             StopTimeEntity("T_NEAR", 2, "S_DEST", sec(10, 14), sec(10, 14)),
@@ -1019,7 +1009,6 @@ class RaptorEngineTest {
             TripEntity("T_716", "R_716", "WK", "Junikowo PKM", 0, ""),
             TripEntity("rail_T_PKM2", "rail_KW_PKM2", "rail_WK", "Poznań Główny", 0, "rail_SH_PKM2")
         )
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stopTimes = listOf(
             StopTimeEntity("T_716", 1, "ZTM_PLE", sec(7, 30), sec(7, 30)),
             StopTimeEntity("T_716", 2, "ZTM_JUN", sec(7, 36), sec(7, 36)),
@@ -1102,7 +1091,6 @@ class RaptorEngineTest {
 
     @Test
     fun overnightAndEarlyMorning_preservesMonotonicTimeAndPrevents24PlusGlueBug() {
-        fun sec(h: Int, m: Int) = h * 3600 + m * 60
         val stops = listOf(
             StopEntity("S_A", "A", "Komorniki", 52.340, 16.810, "B", "1"),
             StopEntity("S_B", "B", "Górczyn", 52.382, 16.878, "A", "1"),

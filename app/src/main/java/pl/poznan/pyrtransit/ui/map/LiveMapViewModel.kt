@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.map
 
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -163,7 +164,7 @@ class LiveMapViewModel(
             if (!initialRefreshDone) {
                 initialRefreshDone = true
                 viewModelScope.launch {
-                    runCatching { realtimeRepository.refreshOnce() }
+                    suspendRunCatching { realtimeRepository.refreshOnce() }
                 }
             }
             val openClusterId = _uiState.value.selectedStopClusterId
@@ -184,10 +185,10 @@ class LiveMapViewModel(
             transitGraphRepository.graph.collect { graph ->
                 if (graph != null) {
                     val (clusters, routeMeta) = withContext(Dispatchers.Default) {
-                        val platforms = runCatching { transitGraphRepository.getAllStopPlatforms() }
+                        val platforms = suspendRunCatching { transitGraphRepository.getAllStopPlatforms() }
                             .getOrDefault(emptyList())
                         val builtClusters = StopVirtualBoardBuilder.clusterPlatformsByName(platforms)
-                        val routes = runCatching { transitGraphRepository.getAllRoutesSorted() }
+                        val routes = suspendRunCatching { transitGraphRepository.getAllRoutesSorted() }
                             .getOrDefault(emptyList())
                             .mapNotNull { r ->
                                 val short = r.shortName.trim()
@@ -229,7 +230,7 @@ class LiveMapViewModel(
         }
         viewModelScope.launch {
             if (salesPointsRepository.salesPoints.value.isEmpty()) {
-                runCatching { salesPointsRepository.syncIfStale(force = false) }
+                suspendRunCatching { salesPointsRepository.syncIfStale(force = false) }
             }
         }
         viewModelScope.launch {
@@ -377,7 +378,7 @@ class LiveMapViewModel(
         viewModelScope.launch {
             val latestMapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
             _uiState.update { it.copy(isRefreshing = true, localMapFile = latestMapFile) }
-            runCatching { realtimeRepository.refreshOnce() }
+            suspendRunCatching { realtimeRepository.refreshOnce() }
             if (_uiState.value.selectedStopBoard != null) {
                 refreshSelectedStopBoard(silent = true)
             }
@@ -501,7 +502,7 @@ class LiveMapViewModel(
             )
         }
         stopBoardJob = viewModelScope.launch {
-            val board = runCatching {
+            val board = suspendRunCatching {
                 transitGraphRepository.loadStopVirtualBoard(
                     stopId = resolvedClusterId,
                     includeAllSiblingPlatforms = true,
@@ -547,9 +548,9 @@ class LiveMapViewModel(
         stopBoardJob?.cancel()
         _uiState.update { it.copy(isRefreshingStopBoard = true) }
         stopBoardJob = viewModelScope.launch {
-            runCatching { realtimeRepository.refreshOnce() }
+            suspendRunCatching { realtimeRepository.refreshOnce() }
             val lineFilter = _uiState.value.selectedStopLineFilter
-            val board = runCatching {
+            val board = suspendRunCatching {
                 transitGraphRepository.loadStopVirtualBoard(
                     stopId = clusterId,
                     includeAllSiblingPlatforms = true,
@@ -583,7 +584,7 @@ class LiveMapViewModel(
             _uiState.update { it.copy(isLoadingStopBoard = true) }
         }
         stopBoardJob = viewModelScope.launch {
-            val board = runCatching {
+            val board = suspendRunCatching {
                 transitGraphRepository.loadStopVirtualBoard(
                     stopId = clusterId,
                     includeAllSiblingPlatforms = true,
@@ -635,7 +636,7 @@ class LiveMapViewModel(
                     }
                 }
                 if (realtimeRepository.isUiForeground || realtimeRepository.isAppInForeground) {
-                    runCatching { realtimeRepository.refreshOnce() }
+                    suspendRunCatching { realtimeRepository.refreshOnce() }
                 }
                 if (!_isScreenActive.value || _uiState.value.selectedStopClusterId != clusterId) break
                 refreshSelectedStopBoard(silent = true)

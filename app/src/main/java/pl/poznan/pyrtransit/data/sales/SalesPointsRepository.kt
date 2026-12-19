@@ -10,7 +10,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -19,14 +18,16 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
-import pl.poznan.pyrtransit.data.local.DatabaseHolder
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.logging.AppLog
+import pl.poznan.pyrtransit.data.common.AppJson
+import pl.poznan.pyrtransit.data.common.AtomicFiles
+import pl.poznan.pyrtransit.data.common.ConditionalTextResult
+import pl.poznan.pyrtransit.data.common.HttpUtils
 import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.SalesPointType
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.zip.GZIPInputStream
 
 @Serializable
 internal data class SalesPointsCacheEnvelope(
@@ -54,10 +55,7 @@ class SalesPointsRepository(
         okHttpClient = okHttpClient
     )
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+    private val json = AppJson.withDefaults
 
     private val cacheFile: File get() = File(filesDir, AppConfig.LOCAL_SALES_POINTS_FILENAME)
     private val syncMutex = Mutex()
@@ -99,20 +97,20 @@ class SalesPointsRepository(
             }
             lastAttemptEpochMs = nowMs
 
-            // 1. Основной источник — официальный REST API ZTM Poznań
-            val primaryPoints = runCatching {
+            val primaryPoints = suspendRunCatching {
                 fetchText(AppConfig.ZTM_SALES_NETWORK_API_URL, accept = "application/json")
                     ?.let { parseSalesNetworkJson(it) }
-            }.getOrNull()
+            }.onFailure { AppLog.w(TAG, "Не удалось загрузить REST API сети продаж ZTM", it) }
+                .getOrNull()
 
             val freshPoints = if (!primaryPoints.isNullOrEmpty()) {
                 primaryPoints
             } else {
-                // 2. Резервный источник — официальная страница сети продаж ZTM (var pointsData = [...])
-                runCatching {
+                suspendRunCatching {
                     fetchText(AppConfig.ZTM_SALES_NETWORK_PAGE_FALLBACK_URL, accept = "text/html")
                         ?.let { extractAndParsePointsDataFromHtml(it) }
-                }.getOrNull()
+                }.onFailure { AppLog.w(TAG, "Не удалось загрузить резервную страницу сети продаж ZTM", it) }
+                    .getOrNull()
             }
 
             if (!freshPoints.isNullOrEmpty()) {
@@ -133,17 +131,7 @@ class SalesPointsRepository(
             updatedAtEpochMs = updatedAtEpochMs,
             points = activeOnly
         )
-        val encoded = json.encodeToString(envelope)
-        filesDir.mkdirs()
-        val tmpFile = File(filesDir, "${AppConfig.LOCAL_SALES_POINTS_FILENAME}.tmp")
-        try {
-            tmpFile.writeText(encoded, Charsets.UTF_8)
-            DatabaseHolder.atomicReplaceFile(tmpFile, cacheFile)
-        } finally {
-            if (tmpFile.exists()) {
-                runCatching { tmpFile.delete() }
-            }
-        }
+        AtomicFiles.writeTextAtomically(cacheFile, json.encodeToString(envelope))
     }
 
     fun loadFromDiskCache(): List<SalesPoint> {
@@ -162,42 +150,20 @@ class SalesPointsRepository(
         }.getOrDefault(emptyList())
     }
 
-    private fun fetchText(url: String, accept: String): String? {
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", accept)
-            .header("Accept-Encoding", "gzip")
-            .header("User-Agent", "PyrTransit-Poznan/1.0 (Android)")
-            .build()
-
-        okHttpClient.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val body = resp.body ?: return null
-            val isGzip = resp.header("Content-Encoding").equals("gzip", ignoreCase = true)
-            val stream = if (isGzip) GZIPInputStream(body.byteStream()) else body.byteStream()
-            return stream.use { readLimitedUtf8(it, MAX_RESPONSE_BYTES) }
+    private fun fetchText(url: String, accept: String): String? =
+        when (val result = HttpUtils.fetchLimitedUtf8(okHttpClient, url, accept, MAX_RESPONSE_BYTES)) {
+            is ConditionalTextResult.Content -> result.text
+            ConditionalTextResult.NotModified,
+            is ConditionalTextResult.Failure -> null
         }
-    }
-
-    private fun readLimitedUtf8(input: java.io.InputStream, maxBytes: Int): String {
-        val out = ByteArrayOutputStream(32 * 1024)
-        val buf = ByteArray(8192)
-        var total = 0
-        while (total < maxBytes) {
-            val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
-            if (read <= 0) break
-            out.write(buf, 0, read)
-            total += read
-        }
-        return out.toString("UTF-8")
-    }
 
     companion object {
+        private const val TAG = "SalesPointsRepository"
         const val SYNC_INTERVAL_MS = 7L * 24L * 60L * 60L * 1000L
         private const val MIN_RETRY_COOLDOWN_MS = 10L * 60L * 1000L
         private const val MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 
-        private val parserJson = Json { ignoreUnknownKeys = true; isLenient = true }
+        private val parserJson = AppJson.lenient
         private val POINTS_DATA_REGEX = Regex(
             """var\s+pointsData\s*=\s*(\[.*?]);""",
             setOf(RegexOption.DOT_MATCHES_ALL)

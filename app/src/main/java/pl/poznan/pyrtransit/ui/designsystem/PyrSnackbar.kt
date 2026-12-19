@@ -52,7 +52,7 @@ data class PyrToastMessage(
 )
 
 /**
- * UI Kit Component #10a: Единый плавающий тост-баннер `PyrToastBanner` внизу экрана
+ * Единый плавающий тост-баннер `PyrToastBanner` внизу экрана
  * с отступом над Bottom Sheet / плавающей навигацией для подтверждения действий
  * (*«Skopiowano linię»*, *«Zaktualizowano rozkład»*, ошибки сети).
  */
@@ -89,7 +89,7 @@ fun PyrToastBanner(
 }
 
 /**
- * UI Kit Component #10b: Обёртка `PyrSnackbarHost` для стандартного Material3 [SnackbarHostState]
+ * Обёртка `PyrSnackbarHost` для стандартного Material3 [SnackbarHostState]
  * в едином стиле PyrTransit.
  */
 @Composable

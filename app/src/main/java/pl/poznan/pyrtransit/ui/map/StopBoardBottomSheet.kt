@@ -73,6 +73,7 @@ import pl.poznan.pyrtransit.ui.designsystem.PyrLoadingIndicator
 import pl.poznan.pyrtransit.ui.designsystem.PyrOnDemandBadge
 import pl.poznan.pyrtransit.ui.designsystem.PyrStopRow
 import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
+import pl.poznan.pyrtransit.ui.designsystem.PyrStopZoneBadge
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.localization.stopBoardAllLinesChip
 import pl.poznan.pyrtransit.ui.localization.stopBoardLocateVehicleHint
@@ -288,23 +289,7 @@ fun StopBoardBottomSheet(
 
 @Composable
 private fun ZoneCircleBadge(zone: String) {
-    val cleanZone = zone.trim().uppercase().ifEmpty { "A" }
-    val bgColor = if (cleanZone == "A") ZoneAGrayCircle else ZoneOtherGreenCircle
-    Box(
-        modifier = Modifier
-            .size(24.dp)
-            .clip(CircleShape)
-            .background(bgColor),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = cleanZone,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.ExtraBold,
-            color = Color.White,
-            maxLines = 1
-        )
-    }
+    PyrStopZoneBadge(zoneId = zone)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

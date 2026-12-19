@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import pl.poznan.pyrtransit.core.geo.PolylineGeometry
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import kotlin.math.abs
 import kotlin.math.cos
@@ -331,59 +332,21 @@ object ShapeSlicer {
         return best
     }
 
-    private fun buildCumulativeDistances(pts: List<Pair<Double, Double>>): DoubleArray {
-        val cum = DoubleArray(pts.size)
-        var acc = 0.0
-        for (i in 1 until pts.size) {
-            acc += GeoUtils.haversineMeters(
-                pts[i - 1].first, pts[i - 1].second,
-                pts[i].first, pts[i].second
-            )
-            cum[i] = acc
-        }
-        return cum
-    }
+    private fun buildCumulativeDistances(pts: List<Pair<Double, Double>>): DoubleArray =
+        PolylineGeometry.buildCumulativeDistances(pts)
 
-    /**
-     * Проецирует точку [target] на отрезок [a] -> [b] в локальной метрической плоскости.
-     */
     private fun projectOntoSegment(
         a: Pair<Double, Double>,
         b: Pair<Double, Double>,
         segStartS: Double,
         target: Pair<Double, Double>
     ): ProjectedPos {
-        val refLatRad = Math.toRadians((a.first + b.first) * 0.5)
-        val metersPerDegLat = 111_132.92
-        val metersPerDegLon = 111_412.84 * cos(refLatRad)
-
-        val ax = 0.0
-        val ay = 0.0
-        val bx = (b.second - a.second) * metersPerDegLon
-        val by = (b.first - a.first) * metersPerDegLat
-        val px = (target.second - a.second) * metersPerDegLon
-        val py = (target.first - a.first) * metersPerDegLat
-
-        val dx = bx - ax
-        val dy = by - ay
-        val segLenSq = dx * dx + dy * dy
-        val segLen = hypot(dx, dy)
-
-        val t = if (segLenSq <= 1e-9) {
-            0.0
-        } else {
-            ((px * dx + py * dy) / segLenSq).coerceIn(0.0, 1.0)
-        }
-
-        val projLat = a.first + (b.first - a.first) * t
-        val projLon = a.second + (b.second - a.second) * t
-        val distMeters = GeoUtils.haversineMeters(projLat, projLon, target.first, target.second)
-
+        val projection = PolylineGeometry.projectOntoSegment(a, b, segStartS, target.first, target.second)
         return ProjectedPos(
-            sMeters = segStartS + segLen * t,
-            distMeters = distMeters,
-            lat = projLat,
-            lon = projLon
+            sMeters = projection.distanceAlongPolylineMeters,
+            distMeters = projection.lateralDistanceMeters,
+            lat = projection.lat,
+            lon = projection.lon
         )
     }
 
@@ -421,25 +384,6 @@ object ShapeSlicer {
         pts: List<Pair<Double, Double>>,
         cumDist: DoubleArray,
         targetS: Double
-    ): Pair<Double, Double> {
-        val clampedS = targetS.coerceIn(0.0, cumDist.last())
-        // Если позиция совпадает с существующей вершиной (в пределах 1 м), возвращаем саму вершину без дрейфа
-        for (i in pts.indices) {
-            if (abs(cumDist[i] - clampedS) <= VERTEX_SNAP_EPSILON_METERS) {
-                return pts[i]
-            }
-        }
-        var lo = 0
-        var hi = cumDist.lastIndex
-        while (lo + 1 < hi) {
-            val mid = (lo + hi) ushr 1
-            if (cumDist[mid] <= clampedS) lo = mid else hi = mid
-        }
-        val segLen = cumDist[hi] - cumDist[lo]
-        if (segLen <= 1e-6) return pts[lo]
-        val t = ((clampedS - cumDist[lo]) / segLen).coerceIn(0.0, 1.0)
-        val lat = pts[lo].first + (pts[hi].first - pts[lo].first) * t
-        val lon = pts[lo].second + (pts[hi].second - pts[lo].second) * t
-        return lat to lon
-    }
+    ): Pair<Double, Double> =
+        PolylineGeometry.interpolateAtDistance(pts, cumDist, targetS, VERTEX_SNAP_EPSILON_METERS)
 }

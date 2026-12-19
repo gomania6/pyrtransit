@@ -5,14 +5,17 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.common.AppJson
+import pl.poznan.pyrtransit.data.common.Sha256Utils
+import pl.poznan.pyrtransit.data.common.toLowerHexString
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import java.io.BufferedInputStream
@@ -59,8 +62,8 @@ class MapDownloader(
     private val okHttpClient: OkHttpClient,
     private val preferencesRepository: PreferencesRepository
 ) {
-    private val updateMutex = kotlinx.coroutines.sync.Mutex()
-    private val json = Json { ignoreUnknownKeys = true }
+    private val updateMutex = Mutex()
+    private val json = AppJson.default
 
     fun getLocalMapFile(): File = File(context.filesDir, AppConfig.LOCAL_MAP_FILENAME)
 
@@ -376,7 +379,7 @@ class MapDownloader(
                     }
                 }
 
-                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                val actualSha = digest.digest().toLowerHexString()
                 val expectedSha = remoteMeta?.sha256?.takeIf { it.isNotBlank() }
                 if (expectedSha != null && !actualSha.equals(expectedSha, ignoreCase = true)) {
                     tmpFile.delete()
@@ -412,18 +415,7 @@ class MapDownloader(
         }
     }
 
-    private fun computeSha256Hex(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val read = input.read(buf)
-                if (read == -1) break
-                digest.update(buf, 0, read)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    private fun computeSha256Hex(file: File): String = Sha256Utils.computeFileSha256Hex(file)
 
     companion object {
         private const val BYTES_PER_MB = 1024.0 * 1024.0

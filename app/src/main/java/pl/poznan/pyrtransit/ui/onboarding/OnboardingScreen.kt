@@ -49,7 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
@@ -75,7 +75,7 @@ fun OnboardingScreen(
     onFinished: () -> Unit,
     showBackButton: Boolean = false,
     onBack: () -> Unit = {},
-    viewModel: OnboardingViewModel = koinViewModel()
+    viewModel: OnboardingViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val s = LocalStrings.current

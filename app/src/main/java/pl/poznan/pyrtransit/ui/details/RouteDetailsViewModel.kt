@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.details
 
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -169,7 +170,7 @@ class RouteDetailsViewModel(
         realtimeRefreshJob = viewModelScope.launch {
             if (!silent) _isRefreshingRealtime.value = true
             try {
-                runCatching { realtimeRepository.refreshOnce() }
+                suspendRunCatching { realtimeRepository.refreshOnce() }
                 applyLiveDelaysToCurrentJourney()
             } finally {
                 if (!silent) _isRefreshingRealtime.value = false
@@ -182,7 +183,7 @@ class RouteDetailsViewModel(
         // Сразу при входе в детали поездки обновляем живые опоздания GTFS-RT,
         // а затем автоматически подтягиваем свежие задержки на каждый цикл опроса
         viewModelScope.launch {
-            runCatching { realtimeRepository.refreshOnce() }
+            suspendRunCatching { realtimeRepository.refreshOnce() }
         }
         viewModelScope.launch {
             realtimeRepository.lastUpdatedTimestamp.collect {
@@ -191,7 +192,7 @@ class RouteDetailsViewModel(
         }
         viewModelScope.launch {
             if (salesPointsRepository.salesPoints.value.isEmpty()) {
-                runCatching { salesPointsRepository.syncIfStale(force = false) }
+                suspendRunCatching { salesPointsRepository.syncIfStale(force = false) }
             }
         }
         viewModelScope.launch {
@@ -226,10 +227,10 @@ class RouteDetailsViewModel(
             )
         }
         salesPointWalkJob = viewModelScope.launch {
-            val walkSpeed = runCatching {
+            val walkSpeed = suspendRunCatching {
                 preferencesRepository.getAppSettings().tripSettings.walkingPace.speedMps
             }.getOrDefault(PedestrianRouter.DEFAULT_WALKING_SPEED_MPS)
-            val routed = runCatching {
+            val routed = suspendRunCatching {
                 pedestrianRouter.findPath(
                     fromLat = hint.stopLat,
                     fromLon = hint.stopLon,
@@ -475,7 +476,7 @@ class RouteDetailsViewModel(
             // для каждого пешего подхода и каждой пересадки >= 15 м (если полилиния отсутствует
             // или была двухточечной прямой). Откат на прямую — только если < 15 м или путь не найден.
             val currentJourney = _uiState.value.journey
-            val walkSpeed = runCatching {
+            val walkSpeed = suspendRunCatching {
                 preferencesRepository.getAppSettings().tripSettings.walkingPace.speedMps
             }.getOrDefault(PedestrianRouter.DEFAULT_WALKING_SPEED_MPS)
             if (currentJourney != null) {

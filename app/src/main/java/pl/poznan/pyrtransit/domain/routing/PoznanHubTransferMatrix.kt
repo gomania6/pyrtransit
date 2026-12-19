@@ -207,18 +207,17 @@ object PoznanHubTransferMatrix {
         return fromGorczyn && toGorczyn
     }
 
+    private val MEDIUM_HUBS = setOf(
+        "rondo srodka",
+        "glogowska/hetmanska",
+        "glogowska / hetmanska",
+        "hetmanska/glogowska",
+        "most teatralny",
+        "ogrody"
+    )
+
     private fun isMediumHubMatch(fromNorm: String, toNorm: String): Boolean {
-        val hubs = listOf(
-            "rondo srodka",
-            "glogowska/hetmanska",
-            "glogowska / hetmanska",
-            "hetmanska/glogowska",
-            "most teatralny",
-            "ogrody"
-        )
-        for (h in hubs) {
-            if (fromNorm == h && toNorm == h) return true
-        }
+        if (fromNorm == toNorm && fromNorm in MEDIUM_HUBS) return true
         val fromGh = fromNorm.contains("glogowska") && fromNorm.contains("hetmanska")
         val toGh = toNorm.contains("glogowska") && toNorm.contains("hetmanska")
         return fromGh && toGh

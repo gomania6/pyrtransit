@@ -97,7 +97,7 @@ import pl.poznan.pyrtransit.ui.map.GeoJsonSourceTracker
 import pl.poznan.pyrtransit.ui.map.MapGeoJsonDeduplicator
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -117,7 +117,7 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.notifications.BatteryOptimizationHelper
-import pl.poznan.pyrtransit.data.notifications.OffDojadeNotifications
+import pl.poznan.pyrtransit.data.notifications.PyrTransitNotifications
 import pl.poznan.pyrtransit.data.notifications.TripTrackingService
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
@@ -231,7 +231,7 @@ private const val IMG_NAV_RIDER_CONE = "pyr-nav-rider-cone-img"
 @Composable
 fun LiveNavigationScreen(
     onBack: () -> Unit,
-    viewModel: LiveNavigationViewModel = koinViewModel()
+    viewModel: LiveNavigationViewModel = appViewModel()
 ) {
     val navState by viewModel.navigationState.collectAsStateWithLifecycle()
     val mapData by viewModel.mapData.collectAsStateWithLifecycle()
@@ -264,7 +264,7 @@ fun LiveNavigationScreen(
     LaunchedEffect(Unit) {
         viewModel.ensureTripStarted()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !OffDojadeNotifications.canPostNotifications(context)
+            !PyrTransitNotifications.canPostNotifications(context)
         ) {
             notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
@@ -1500,6 +1500,7 @@ private fun LiveNavigationMapView(
                     val leftPx = (8 * context.resources.displayMetrics.density).toInt()
                     val topPx = (84 * context.resources.displayMetrics.density).toInt()
                     OfflineMapStyleHelper.configureMapAttribution(
+                        mapView = mv,
                         map = map,
                         gravity = android.view.Gravity.TOP or android.view.Gravity.START,
                         leftPx = leftPx,
@@ -2219,55 +2220,10 @@ private fun createNavVehicleBadgeBitmap(
     isRail: Boolean = false,
     colorHex: String,
     density: Float = 2.5f
-): Bitmap {
-    val scale = (density / 2.5f).coerceIn(0.75f, 1.45f)
-    val size = (88f * scale).toInt().coerceAtLeast(66)
-    val cx = size / 2f
-    val cy = size / 2f
-    val radius = size / 2f - 5f * scale
-
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-
-    val parsedBg = android.graphics.Color.parseColor(colorHex)
-    val r = android.graphics.Color.red(parsedBg) / 255f
-    val g = android.graphics.Color.green(parsedBg) / 255f
-    val b = android.graphics.Color.blue(parsedBg) / 255f
-    val isLightBg = (0.299f * r + 0.587f * g + 0.114f * b) > 0.52f
-    val fgInt = if (isLightBg) android.graphics.Color.parseColor("#0B1215") else android.graphics.Color.WHITE
-
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = parsedBg
-        style = Paint.Style.FILL
-    }
-    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = fgInt
-        style = Paint.Style.STROKE
-        strokeWidth = 5f * scale
-    }
-    canvas.drawCircle(cx, cy, radius, bgPaint)
-    canvas.drawCircle(cx, cy, radius, borderPaint)
-
-    val iconSize = 31f * scale
-    val iconLeft = cx - iconSize / 2f
-    val iconTop = 13f * scale
-    drawTransitVectorIconOnCanvas(
-        canvas = canvas,
-        isTram = isTram,
-        isRail = isRail,
-        left = iconLeft,
-        top = iconTop,
-        sizePx = iconSize,
-        tintColor = fgInt
-    )
-
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = fgInt
-        textSize = (if (label.length >= 3) 22f else 25f) * scale
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
-    }
-    canvas.drawText(label, cx, size - 14.5f * scale, textPaint)
-
-    return bitmap
-}
+): Bitmap = PyrMapMarkerHelper.createVehicleCircleBitmap(
+    label = label,
+    isTram = isTram,
+    isRail = isRail,
+    colorHex = colorHex,
+    density = density
+)

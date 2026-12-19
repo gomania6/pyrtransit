@@ -1,7 +1,6 @@
 package pl.poznan.pyrtransit.data.local
 
 import android.content.Context
-import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -14,10 +13,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import pl.poznan.pyrtransit.config.RoutingConfig
+import pl.poznan.pyrtransit.core.time.TransitTime
+import pl.poznan.pyrtransit.data.common.AppJson
 import pl.poznan.pyrtransit.domain.model.AppLanguage
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.AppVisualStyle
@@ -30,127 +29,43 @@ import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.model.WalkingPace
 import pl.poznan.pyrtransit.domain.navigation.PowerTrackingMode
 import java.time.LocalTime
-import java.time.ZoneId
 
+// Персистентное имя DataStore сохраняем без изменений для миграции настроек пользователей.
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "offdojade_prefs")
-
-enum class QuickDestinationSlot {
-    HOME,
-    CENTER,
-    WORK
-}
-
-@Immutable
-@Serializable
-data class SavedPlace(
-    val title: String,
-    val subtitle: String = "",
-    val latitude: Double = 0.0,
-    val longitude: Double = 0.0,
-    val stopId: String? = null,
-    /** Необязательное пользовательское имя плитки (если пользователь вручную переименовал стандартный слот). */
-    val customLabel: String? = null
-) {
-    val isAddress: Boolean
-        get() = stopId.isNullOrBlank() && (latitude != 0.0 || longitude != 0.0)
-}
-
-@Immutable
-data class QuickDestination(
-    val slot: QuickDestinationSlot,
-    val title: String = "",
-    val stopId: String?,
-    val stopName: String?,
-    val savedPlace: SavedPlace? = null,
-    val customLabel: String? = savedPlace?.customLabel
-) {
-    val displaySubtitle: String?
-        get() = savedPlace?.title?.takeIf { it.isNotBlank() } ?: stopName
-}
-
-data class SyncMetadata(
-    val etag: String?,
-    val lastModified: String?,
-    val archiveName: String?,
-    val lastSyncEpochMs: Long,
-    val prebuiltUiSha256: String? = null,
-    val prebuiltDbSha256: String? = null,
-    val railSourceJson: String? = null,
-    val prebuiltBuildDate: String? = null,
-    val feedVersion: String? = null,
-    val mapVersion: String? = null,
-    val mapSha256: String? = null,
-    val mapUpdatedDate: String? = null,
-    val pedestrianGraphSha256: String? = null,
-    val addressesDbSha256: String? = null
-)
-
-@Immutable
-@Serializable
-data class TripHistoryEntry(
-    val id: String,
-    /** null = GPS */
-    val fromStopId: String? = null,
-    val fromName: String? = null,
-    val fromLat: Double? = null,
-    val fromLon: Double? = null,
-    val viaStopId: String? = null,
-    val viaName: String? = null,
-    val viaLat: Double? = null,
-    val viaLon: Double? = null,
-    val toStopId: String? = null,
-    val toName: String,
-    val toLat: Double = 0.0,
-    val toLon: Double = 0.0,
-    val timestampMs: Long = 0L
-)
-
-@Serializable
-enum class RecentPlaceType {
-    STOP,
-    ADDRESS
-}
-
-@Immutable
-@Serializable
-data class RecentPlace(
-    val id: String,
-    val type: RecentPlaceType,
-    val title: String,
-    val subtitle: String = "",
-    val latitude: Double = 0.0,
-    val longitude: Double = 0.0,
-    val stopId: String? = null,
-    val zones: List<String> = listOf("A"),
-    val platformCount: Int = 1,
-    val isPoi: Boolean = false,
-    val lastUsedTimestamp: Long = 0L,
-    val useCount: Int = 1,
-    val morningCount: Int = 0,
-    val eveningCount: Int = 0
-)
-
-@Immutable
-@Serializable
-data class RecentStopEntry(
-    val stopId: String,
-    val displayName: String,
-    val zones: List<String> = listOf("A"),
-    val platformCount: Int = 1,
-    val latitude: Double = 0.0,
-    val longitude: Double = 0.0
-)
-
-@Immutable
-@Serializable
-data class RecentTimetableLine(
-    val routeId: String,
-    val shortName: String
-)
 
 class PreferencesRepository(private val context: Context) {
 
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = AppJson.default
+
+    private inline fun <reified T> Preferences.decodeJsonList(key: Preferences.Key<String>): List<T> {
+        val raw = this[key] ?: return emptyList()
+        return runCatching { json.decodeFromString<List<T>>(raw) }.getOrDefault(emptyList())
+    }
+
+    private fun Preferences.decodeRecentPlacesWithLegacyFallback(
+        nowMs: Long = System.currentTimeMillis(),
+        legacyIndexOffset: Int = 0
+    ): List<RecentPlace> {
+        val rawPlaces = this[Keys.RECENT_PLACES_JSON]
+        if (!rawPlaces.isNullOrBlank()) {
+            return runCatching { json.decodeFromString<List<RecentPlace>>(rawPlaces) }.getOrDefault(emptyList())
+        }
+        return decodeJsonList<RecentStopEntry>(Keys.RECENT_STOPS_JSON).mapIndexed { index, stop ->
+            RecentPlace(
+                id = "stop_${stop.stopId}",
+                type = RecentPlaceType.STOP,
+                title = stop.displayName,
+                subtitle = stop.zones.joinToString("/").ifEmpty { "A" },
+                latitude = stop.latitude,
+                longitude = stop.longitude,
+                stopId = stop.stopId,
+                zones = stop.zones,
+                platformCount = stop.platformCount,
+                lastUsedTimestamp = nowMs - (index + legacyIndexOffset) * 60_000L,
+                useCount = 1
+            )
+        }
+    }
 
     private object Keys {
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
@@ -306,60 +221,27 @@ class PreferencesRepository(private val context: Context) {
     }
 
     val tripHistory: Flow<List<TripHistoryEntry>> = context.dataStore.data.map { prefs ->
-        val raw = prefs[Keys.TRIP_HISTORY_JSON] ?: return@map emptyList()
-        runCatching { json.decodeFromString<List<TripHistoryEntry>>(raw) }.getOrDefault(emptyList())
+        prefs.decodeJsonList(Keys.TRIP_HISTORY_JSON)
     }
 
     val recentStops: Flow<List<RecentStopEntry>> = context.dataStore.data.map { prefs ->
-        val raw = prefs[Keys.RECENT_STOPS_JSON] ?: return@map emptyList()
-        runCatching { json.decodeFromString<List<RecentStopEntry>>(raw) }.getOrDefault(emptyList())
+        prefs.decodeJsonList(Keys.RECENT_STOPS_JSON)
     }
 
     val recentTimetableLines: Flow<List<RecentTimetableLine>> = context.dataStore.data.map { prefs ->
-        val raw = prefs[Keys.RECENT_TIMETABLE_LINES_JSON] ?: return@map emptyList()
-        runCatching { json.decodeFromString<List<RecentTimetableLine>>(raw) }
-            .getOrDefault(emptyList())
+        prefs.decodeJsonList<RecentTimetableLine>(Keys.RECENT_TIMETABLE_LINES_JSON)
             .take(MAX_RECENT_TIMETABLE_LINES)
     }
 
-    /**
-     * Единый поток недавних мест (остановки + точные адреса) с автоматическим подхватом
-     * старого списка `recent_stops_json` для обратной совместимости.
-     */
+    /** Единый поток недавних мест с обратной совместимостью по старому `recent_stops_json`. */
     val recentPlaces: Flow<List<RecentPlace>> = context.dataStore.data.map { prefs ->
-        val rawPlaces = prefs[Keys.RECENT_PLACES_JSON]
-        if (!rawPlaces.isNullOrBlank()) {
-            runCatching { json.decodeFromString<List<RecentPlace>>(rawPlaces) }
-                .getOrDefault(emptyList())
-                .sortedByDescending { it.lastUsedTimestamp }
-        } else {
-            val legacy = prefs[Keys.RECENT_STOPS_JSON]
-                ?.let { runCatching { json.decodeFromString<List<RecentStopEntry>>(it) }.getOrNull() }
-                .orEmpty()
-            val now = System.currentTimeMillis()
-            legacy.mapIndexed { idx, s ->
-                RecentPlace(
-                    id = "stop_${s.stopId}",
-                    type = RecentPlaceType.STOP,
-                    title = s.displayName,
-                    subtitle = s.zones.joinToString("/").ifEmpty { "A" },
-                    latitude = s.latitude,
-                    longitude = s.longitude,
-                    stopId = s.stopId,
-                    zones = s.zones,
-                    platformCount = s.platformCount,
-                    lastUsedTimestamp = now - idx * 60_000L,
-                    useCount = 1
-                )
-            }
-        }
+        prefs.decodeRecentPlacesWithLegacyFallback()
+            .sortedByDescending { it.lastUsedTimestamp }
     }
 
     suspend fun addTripHistory(entry: TripHistoryEntry) {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.TRIP_HISTORY_JSON]
-                ?.let { runCatching { json.decodeFromString<List<TripHistoryEntry>>(it) }.getOrNull() }
-                .orEmpty()
+            val current = prefs.decodeJsonList<TripHistoryEntry>(Keys.TRIP_HISTORY_JSON)
             val updated = (listOf(entry) + current.filterNot { it.id == entry.id }).take(10)
             prefs[Keys.TRIP_HISTORY_JSON] = json.encodeToString(updated)
         }
@@ -367,9 +249,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun removeTripHistory(id: String) {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.TRIP_HISTORY_JSON]
-                ?.let { runCatching { json.decodeFromString<List<TripHistoryEntry>>(it) }.getOrNull() }
-                .orEmpty()
+            val current = prefs.decodeJsonList<TripHistoryEntry>(Keys.TRIP_HISTORY_JSON)
             val updated = current.filterNot { it.id == id }
             prefs[Keys.TRIP_HISTORY_JSON] = json.encodeToString(updated)
         }
@@ -381,9 +261,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun addRecentStop(entry: RecentStopEntry) {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.RECENT_STOPS_JSON]
-                ?.let { runCatching { json.decodeFromString<List<RecentStopEntry>>(it) }.getOrNull() }
-                .orEmpty()
+            val current = prefs.decodeJsonList<RecentStopEntry>(Keys.RECENT_STOPS_JSON)
             val updated = (listOf(entry) + current.filterNot {
                 it.displayName.equals(entry.displayName, ignoreCase = true)
             }).take(10)
@@ -401,31 +279,12 @@ class PreferencesRepository(private val context: Context) {
     suspend fun recordRecentPlace(
         place: RecentPlace,
         nowMs: Long = System.currentTimeMillis(),
-        hourOfDay: Int = LocalTime.now(ZoneId.of("Europe/Warsaw")).hour
+        hourOfDay: Int = LocalTime.now(TransitTime.WARSAW_ZONE).hour
     ) {
         val isMorning = hourOfDay in 6..10
         val isEvening = hourOfDay in 15..21
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.RECENT_PLACES_JSON]
-                ?.let { runCatching { json.decodeFromString<List<RecentPlace>>(it) }.getOrNull() }
-                ?: prefs[Keys.RECENT_STOPS_JSON]
-                    ?.let { runCatching { json.decodeFromString<List<RecentStopEntry>>(it) }.getOrNull() }
-                    ?.mapIndexed { idx, s ->
-                        RecentPlace(
-                            id = "stop_${s.stopId}",
-                            type = RecentPlaceType.STOP,
-                            title = s.displayName,
-                            subtitle = s.zones.joinToString("/").ifEmpty { "A" },
-                            latitude = s.latitude,
-                            longitude = s.longitude,
-                            stopId = s.stopId,
-                            zones = s.zones,
-                            platformCount = s.platformCount,
-                            lastUsedTimestamp = nowMs - (idx + 1) * 60_000L,
-                            useCount = 1
-                        )
-                    }
-                    .orEmpty()
+            val current = prefs.decodeRecentPlacesWithLegacyFallback(nowMs = nowMs, legacyIndexOffset = 1)
 
             val existing = current.firstOrNull { sameRecentPlace(it, place) }
             val merged = if (existing != null) {
@@ -461,29 +320,7 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun removeRecentPlace(id: String) {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.RECENT_PLACES_JSON]
-                ?.let { runCatching { json.decodeFromString<List<RecentPlace>>(it) }.getOrNull() }
-                ?: run {
-                    val legacy = prefs[Keys.RECENT_STOPS_JSON]
-                        ?.let { runCatching { json.decodeFromString<List<RecentStopEntry>>(it) }.getOrNull() }
-                        .orEmpty()
-                    val now = System.currentTimeMillis()
-                    legacy.mapIndexed { idx, s ->
-                        RecentPlace(
-                            id = "stop_${s.stopId}",
-                            type = RecentPlaceType.STOP,
-                            title = s.displayName,
-                            subtitle = s.zones.joinToString("/").ifEmpty { "A" },
-                            latitude = s.latitude,
-                            longitude = s.longitude,
-                            stopId = s.stopId,
-                            zones = s.zones,
-                            platformCount = s.platformCount,
-                            lastUsedTimestamp = now - idx * 60_000L,
-                            useCount = 1
-                        )
-                    }
-                }
+            val current = prefs.decodeRecentPlacesWithLegacyFallback()
             val updated = current.filterNot { it.id == id }
             prefs[Keys.RECENT_PLACES_JSON] = json.encodeToString(updated)
         }
@@ -846,7 +683,7 @@ class PreferencesRepository(private val context: Context) {
             }
             if (prefs[Keys.LAST_PREBUILT_BUILD_DATE].isNullOrBlank() && dbLastModifiedMs > 0L) {
                 val dateStr = java.time.Instant.ofEpochMilli(dbLastModifiedMs)
-                    .atZone(ZoneId.of("Europe/Warsaw"))
+                    .atZone(TransitTime.WARSAW_ZONE)
                     .toLocalDate()
                     .toString()
                 prefs[Keys.LAST_PREBUILT_BUILD_DATE] = dateStr

@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.domain.routing
 
+import pl.poznan.pyrtransit.core.time.TransitTime
 import java.io.Closeable
 import java.io.File
 import java.io.IOException
@@ -453,7 +454,7 @@ class RaptorBinaryStore private constructor(
         const val VALIDITY_WINDOW_DAYS = 60L
         /** Верхняя граница ночного окна (`00:00–04:00`), в котором требуются вчерашние `prev_`-рейсы. */
         const val NIGHT_WINDOW_END_SEC = 4 * 3600
-        private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+        private val WARSAW_ZONE: ZoneId = TransitTime.WARSAW_ZONE
 
         fun isNightWindowSec(timeOfDaySec: Int): Boolean =
             timeOfDaySec in 0 until NIGHT_WINDOW_END_SEC
@@ -564,21 +565,20 @@ class RaptorBinaryStore private constructor(
             return try {
                 RandomAccessFile(file, "r").use { raf ->
                     val len = raf.length()
-                    val hdr = ByteArray(HEADER_SIZE_BYTES)
-                    raf.readFully(hdr)
-                    val hb = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN)
-                    val magic = hb.getInt(0)
-                    val version = hb.getInt(4)
-                    val baseEpochDay = hb.getInt(8)
-                    val numStops = hb.getInt(16)
-                    val numPatterns = hb.getInt(20)
-                    val numTrips = hb.getInt(24)
-                    val offStops = hb.getInt(36).toLong() and 0xFFFFFFFFL
-                    val offPatterns = hb.getInt(40).toLong() and 0xFFFFFFFFL
-                    val offTrips = hb.getInt(44).toLong() and 0xFFFFFFFFL
-                    val totalSize = hb.getInt(60).toLong() and 0xFFFFFFFFL
+                    val headerBytes = ByteArray(HEADER_SIZE_BYTES)
+                    raf.readFully(headerBytes)
+                    val header = PyrtBinaryHeader.parse(headerBytes)
+                    val baseEpochDay = header.baseEpochDay
+                    val numStops = header.numStops
+                    val numPatterns = header.numPatterns
+                    val numTrips = header.numTrips
+                    val offStops = header.offStopsUnsigned
+                    val offPatterns = header.offPatternsUnsigned
+                    val offTrips = header.offTripsUnsigned
 
-                    if (magic != MAGIC_PYRT || version != FORMAT_VERSION || totalSize != len || numTrips <= 0 || numStops <= 0 || numPatterns <= 0) {
+                    if (header.magic != MAGIC_PYRT || header.version != FORMAT_VERSION ||
+                        header.totalSize != len || numTrips <= 0 || numStops <= 0 || numPatterns <= 0
+                    ) {
                         return DateCoverageSummary(isValid = false)
                     }
                     val startsInFuture = todayEpochDay < baseEpochDay.toLong()
@@ -702,23 +702,20 @@ class RaptorBinaryStore private constructor(
             return try {
                 RandomAccessFile(file, "r").use { raf ->
                     val len = raf.length()
-                    val hdr = ByteArray(HEADER_SIZE_BYTES)
-                    raf.readFully(hdr)
-                    val hb = ByteBuffer.wrap(hdr).order(ByteOrder.LITTLE_ENDIAN)
-                    val magic = hb.getInt(0)
-                    val version = hb.getInt(4)
-                    val baseEpochDay = hb.getInt(8)
-                    val expectedCrc = hb.getInt(12).toLong() and 0xFFFFFFFFL
-                    val numStops = hb.getInt(16)
-                    val numPatterns = hb.getInt(20)
-                    val numTrips = hb.getInt(24)
-                    val totalSize = hb.getInt(60).toLong() and 0xFFFFFFFFL
+                    val headerBytes = ByteArray(HEADER_SIZE_BYTES)
+                    raf.readFully(headerBytes)
+                    val header = PyrtBinaryHeader.parse(headerBytes)
+                    val baseEpochDay = header.baseEpochDay
+                    val expectedCrc = header.expectedCrc
+                    val numStops = header.numStops
+                    val numPatterns = header.numPatterns
+                    val numTrips = header.numTrips
 
-                    if (magic != MAGIC_PYRT || version != FORMAT_VERSION) {
-                        return ValidationResult(false, error = "Bad magic/version: $magic/$version")
+                    if (header.magic != MAGIC_PYRT || header.version != FORMAT_VERSION) {
+                        return ValidationResult(false, error = "Bad magic/version: ${header.magic}/${header.version}")
                     }
-                    if (totalSize != len) {
-                        return ValidationResult(false, error = "Size mismatch: header=$totalSize, actual=$len")
+                    if (header.totalSize != len) {
+                        return ValidationResult(false, error = "Size mismatch: header=${header.totalSize}, actual=$len")
                     }
                     val startsInFuture = todayEpochDay < baseEpochDay.toLong()
                     if (startsInFuture && !allowFutureStart) {
@@ -775,25 +772,24 @@ class RaptorBinaryStore private constructor(
                 val mapped = raf.channel.map(FileChannel.MapMode.READ_ONLY, 0L, len)
                 mapped.order(ByteOrder.LITTLE_ENDIAN)
 
-                val magic = mapped.getInt(0)
-                val version = mapped.getInt(4)
-                if (magic != MAGIC_PYRT || version != FORMAT_VERSION) {
-                    throw IOException("Unsupported PYRT magic=$magic version=$version")
+                val header = PyrtBinaryHeader.parse(mapped)
+                if (header.magic != MAGIC_PYRT || header.version != FORMAT_VERSION) {
+                    throw IOException("Unsupported PYRT magic=${header.magic} version=${header.version}")
                 }
-                val baseEpochDay = mapped.getInt(8)
-                val expectedCrc = mapped.getInt(12).toLong() and 0xFFFFFFFFL
-                val numStops = mapped.getInt(16)
-                val numPatterns = mapped.getInt(20)
-                val numTrips = mapped.getInt(24)
-                val numStopTimes = mapped.getInt(28)
-                val numTransfers = mapped.getInt(32)
-                val offStops = mapped.getInt(36)
-                val offPatterns = mapped.getInt(40)
-                val offTrips = mapped.getInt(44)
-                val offStopTimes = mapped.getInt(48)
-                val offTransfers = mapped.getInt(52)
-                val offRtLookup = mapped.getInt(56)
-                val totalSize = mapped.getInt(60).toLong() and 0xFFFFFFFFL
+                val baseEpochDay = header.baseEpochDay
+                val expectedCrc = header.expectedCrc
+                val numStops = header.numStops
+                val numPatterns = header.numPatterns
+                val numTrips = header.numTrips
+                val numStopTimes = header.numStopTimes
+                val numTransfers = header.numTransfers
+                val offStops = header.offStops
+                val offPatterns = header.offPatterns
+                val offTrips = header.offTrips
+                val offStopTimes = header.offStopTimes
+                val offTransfers = header.offTransfers
+                val offRtLookup = header.offRtLookup
+                val totalSize = header.totalSize
 
                 if (totalSize != len) {
                     throw IOException("PYRT size mismatch: header=$totalSize actual=$len")
@@ -848,7 +844,7 @@ class RaptorBinaryStore private constructor(
                 val tail = (offRtLookup.toLong() + 12L * numTrips + 7L) and -8L
                 val rulesOffset = if (tail == len) 0 else {
                     val countAt = tail + 4L + numTrips + numStopTimes + 8L * numTransfers
-                    if (tail < 0 || countAt + 4 > len || mapped.getInt(tail.toInt()) != 0x314c4652) {
+                    if (tail < 0 || countAt + 4 > len || mapped.getInt(tail.toInt()) != PyrtBinaryHeader.MAGIC_RFL1) {
                         throw IOException("Invalid RFL1 schedule extension")
                     }
                     val count = mapped.getInt(countAt.toInt())

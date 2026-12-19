@@ -22,8 +22,8 @@ android {
         applicationId = "com.gomania.pyrtransit"
         minSdk = 26
         targetSdk = 36
-        versionCode = 54
-        versionName = "1.0.53.191226"
+        versionCode = 61
+        versionName = "1.0.60.191226"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("ru", "uk", "pl", "en", "de")
@@ -120,7 +120,6 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.ui)
     implementation(libs.androidx.ui.graphics)
-    implementation(libs.androidx.ui.tooling.preview)
     implementation(libs.androidx.material3)
     implementation(libs.androidx.material.icons.extended)
     implementation(libs.androidx.navigation.compose)
@@ -133,17 +132,11 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime.ktx)
 
-    implementation(libs.koin.android)
-    implementation(libs.koin.androidx.compose)
-    implementation(libs.koin.androidx.workmanager)
-
     implementation(libs.okhttp)
     implementation(libs.wire.runtime)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.coroutines.play.services)
 
-    implementation(libs.play.services.location)
     implementation(libs.maplibre.android.sdk)
 
     testImplementation(libs.junit)

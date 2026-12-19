@@ -145,9 +145,9 @@ class VehicleDictionaryTest {
 
     @Test
     fun onboardTicketMachineHint_localizedProperly() {
-        val pl = stringsFor(AppLanguage.PL, Locale("pl"))
-        val ru = stringsFor(AppLanguage.RU, Locale("ru"))
-        val en = stringsFor(AppLanguage.EN, Locale("en"))
+        val pl = stringsFor(AppLanguage.PL, Locale.forLanguageTag("pl"))
+        val ru = stringsFor(AppLanguage.RU, Locale.forLanguageTag("ru"))
+        val en = stringsFor(AppLanguage.EN, Locale.forLanguageTag("en"))
 
         assertEquals("Biletomat w pojeździe (nr taborowy 1423)", pl.onboardTicketMachineHint(1423))
         assertEquals("Билетомат в салоне (борт №1423)", ru.onboardTicketMachineHint(1423))

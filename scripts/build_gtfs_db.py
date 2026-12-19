@@ -36,6 +36,16 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from common import (  # noqa: E402
+    get_warsaw_today as _common_get_warsaw_today,
+    haversine_meters as _common_haversine_meters,
+    sha256_file as _common_sha256_file,
+)
+
 try:
     from zoneinfo import ZoneInfo
 except ImportError:  # pragma: no cover
@@ -98,19 +108,7 @@ def parse_gtfs_time_sec(raw: str | None) -> int | None:
 
 
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    d_lat = math.radians(lat2 - lat1)
-    d_lon = math.radians(lon2 - lon1)
-    r_lat1 = math.radians(lat1)
-    r_lat2 = math.radians(lat2)
-    a = min(
-        1.0,
-        max(
-            0.0,
-            math.sin(d_lat / 2.0) ** 2
-            + math.cos(r_lat1) * math.cos(r_lat2) * math.sin(d_lon / 2.0) ** 2,
-        ),
-    )
-    return EARTH_RADIUS_METERS * 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+    return _common_haversine_meters(lat1, lon1, lat2, lon2)
 
 
 def simplify_shape_dp(
@@ -540,12 +538,7 @@ def _infer_ska_zone(stop_name: str, lat: float, lon: float) -> str:
 
 
 def get_warsaw_today() -> dt.date:
-    if ZoneInfo is not None:
-        try:
-            return dt.datetime.now(ZoneInfo("Europe/Warsaw")).date()
-        except Exception:
-            pass
-    return (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)).date()
+    return _common_get_warsaw_today()
 
 
 def stop_time_flags(r):
@@ -1787,11 +1780,7 @@ def extract_gtfs_attributions(
 
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(128 * 1024):
-            h.update(chunk)
-    return h.hexdigest()
+    return _common_sha256_file(path)
 
 
 def extract_feed_version(zip_path: Path) -> str:

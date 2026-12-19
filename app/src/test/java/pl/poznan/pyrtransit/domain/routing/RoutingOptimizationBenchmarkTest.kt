@@ -35,7 +35,7 @@ import java.util.Random
 import java.util.zip.CRC32
 import kotlin.math.roundToInt
 
-class Stage1RoutingOptimizationTest {
+class RoutingOptimizationBenchmarkTest {
 
     @get:Rule
     val tmpDir = TemporaryFolder()

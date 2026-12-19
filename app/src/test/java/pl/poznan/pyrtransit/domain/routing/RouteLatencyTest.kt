@@ -32,7 +32,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * RaptorEngine -> OfflineFirstRouteSearchPipeline.reconcileWalkLegs(allowOnlineFallback = false),
  * а также `RaptorRouteCache` (LRU 10, TTL, версия GTFS, single-flight) и `RouteTimeline`.
  */
-class Stage5RouteLatencyTest {
+class RouteLatencyTest {
 
     private fun sec(h: Int, m: Int, s: Int = 0) = h * 3600 + m * 60 + s
     private val date: LocalDate = LocalDate.of(2026, 12, 12)

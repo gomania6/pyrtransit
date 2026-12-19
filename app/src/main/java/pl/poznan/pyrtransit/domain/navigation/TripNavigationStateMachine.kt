@@ -44,18 +44,24 @@ class TripNavigationStateMachine(
         return result
     }
 
+    private fun resetTrackingState(clearAlerts: Boolean = false) {
+        virtualRiderTracker.reset()
+        offGraphWalker.reset()
+        if (clearAlerts) {
+            alertedLegIndices.clear()
+        }
+        destinationEnteredAtMs = null
+        earlyExitDivergenceStartMs = null
+        lastVehicleShapeS = 0.0
+        ghostTripConfirmedManually = false
+    }
+
     fun startTrip(
         journey: TransitJourney,
         powerMode: PowerTrackingMode = PowerTrackingMode.BALANCED,
         nowMillis: Long = System.currentTimeMillis()
     ) {
-        virtualRiderTracker.reset()
-        offGraphWalker.reset()
-        alertedLegIndices.clear()
-        destinationEnteredAtMs = null
-        earlyExitDivergenceStartMs = null
-        lastVehicleShapeS = 0.0
-        ghostTripConfirmedManually = false
+        resetTrackingState(clearAlerts = true)
         lastCompletedWalkApproach = null
 
         val firstWalk = journey.legs.firstOrNull() as? JourneyLeg.WalkLeg
@@ -93,13 +99,7 @@ class TripNavigationStateMachine(
     }
 
     fun stopTrip() {
-        virtualRiderTracker.reset()
-        offGraphWalker.reset()
-        alertedLegIndices.clear()
-        destinationEnteredAtMs = null
-        earlyExitDivergenceStartMs = null
-        lastVehicleShapeS = 0.0
-        ghostTripConfirmedManually = false
+        resetTrackingState(clearAlerts = true)
         clearWalkApproachTracking()
         _state.value = NavigationState(
             isActive = false,
@@ -1223,12 +1223,12 @@ class TripNavigationStateMachine(
         return lastLeg is JourneyLeg.WalkLeg && lastLeg.distanceMeters >= 15
     }
 
-    private fun findTransferWalkLeg(journey: TransitJourney, beforeTransitLegIndex: Int): JourneyLeg.WalkLeg? {
+    private fun findTransferWalkLeg(journey: TransitJourney, afterTransitLegIndex: Int): JourneyLeg.WalkLeg? {
         var seenTransit = 0
         for (i in journey.legs.indices) {
             val leg = journey.legs[i]
             if (leg is JourneyLeg.TransitLeg) {
-                if (seenTransit == beforeTransitLegIndex) {
+                if (seenTransit == afterTransitLegIndex) {
                     return journey.legs.getOrNull(i + 1) as? JourneyLeg.WalkLeg
                 }
                 seenTransit++

@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`, отображаемое имя — **PyrTransit**, `versionCode = 54`, `versionName = "1.0.53.191226"`)
+- **Package / Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`, отображаемое имя — **PyrTransit**, `versionCode = 61`, `versionName = "1.0.60.191226"`)
 - **Changelog:** история изменений по версиям и датам ведётся в [changelog.md](changelog.md) — при каждом значимом изменении или обновлении версии ИИ обязан добавлять туда запись и обновлять `versionCode`/`versionName`.
 - **SDK:** `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`
 - **Сборка и среда (ВАЖНО):**
@@ -18,14 +18,20 @@
     ```
   - Android SDK: `C:\Users\goman\AppData\Local\Android\Sdk` (в `local.properties`).
   - **Релизная подпись:** настроен постоянный PKCS12 keystore `pyrtransit-release.jks` + `keystore.properties` (оба в `.gitignore`, также поддерживаются env-переменные `KEYSTORE_PATH` / `KEYSTORE_PASSWORD` / `KEY_ALIAS` / `KEY_PASSWORD` для CI).
-  - **Оптимизация релизного APK:** R8 (`isMinifyEnabled = true`, `isShrinkResources = true`), 5 локалей (`ru, uk, pl, en, de`), ABI `arm64-v8a` + `armeabi-v7a` (~24.86 МБ).
-  - **Стек:** Kotlin 2.0.21, KSP 2.0.21-1.0.28, Compose BOM 2024.10.01 (Material 3, Navigation Compose 2.8.4), Koin 4.0.0, DataStore Preferences 1.1.1, OkHttp 4.12.0, Square Wire 5.1.0 (`gtfs-realtime.proto`), MapLibre Native Android 11.13.5 (`pmtiles://file://...`), WorkManager 2.10.0, Play Services Location 21.3.0, Room 2.6.1 (fallback).
+  - **Оптимизация релизного APK:** R8 (`isMinifyEnabled = true`, `isShrinkResources = true`), 5 локалей (`ru, uk, pl, en, de`), ABI `arm64-v8a` + `armeabi-v7a` (~26,13 МБ).
+  - **Стек:** Kotlin 2.0.21, KSP 2.0.21-1.0.28, Compose BOM 2024.10.01 (Material 3, Navigation Compose 2.8.4), AppContainer + AndroidX ViewModel Factory, DataStore Preferences 1.1.1, OkHttp 4.12.0, Square Wire 5.1.0 (`gtfs-realtime.proto`), MapLibre Native Android 11.13.5 (`pmtiles://file://...`), WorkManager 2.10.0, Android LocationManager + AndroidX Core, Room 2.6.1 (fallback).
 
 ---
 
 ## 2. Реализованная архитектура
 
-### A. Конфигурация и тарифы (`config/`, `domain/tariff/`)
+### A. Ядро, конфигурация, DI и тарифы (`core/`, `config/`, `di/`, `domain/tariff/`)
+- **`core/` (общие кросс-слойные утилиты):**
+  - `core/time/TransitTime.kt` (`WARSAW_ZONE`, `SECONDS_PER_DAY`, нормализация и форматирование времени).
+  - `core/geo/GeoMath.kt` и `core/geo/PolylineGeometry.kt` (Haversine, быстрое плоское расстояние, азимуты, проекция и интерполяция полилиний).
+  - `core/coroutines/SuspendCatching.kt` (`suspendRunCatching` с обязательным пробросом `CancellationException`).
+  - `core/logging/AppLog.kt` (безопасная для JVM-тестов обёртка над `android.util.Log`).
+- **`di/AppContainer.kt` + `PyrTransitApp.kt`:** единый контейнер зависимостей, AndroidX `ViewModelProvider.Factory` и `OkHttpClient` с общим `User-Agent`-перехватчиком.
 - `AppConfig.kt`:
   - Прямой GTFS ZTM Poznań + GTFS-RT (`trip_updates.pb`, `vehicle_positions.pb`, `feeds.pb`) + `Komunikaty` (`rss` / `html`).
   - GitHub Releases (`gomania6/pyrtransit`):
@@ -48,7 +54,9 @@
     2. `ui_meta.db.gz` (лёгкая SQLite-база только для UI: `stops_ui`, `stops_fts` (FTS5 с безопасным fallback на `LIKE`), `routes_ui` и `shapes_ui` с упрощением Дугласа–Пекера 4.0 м и Google Polyline).
   - Объединяет ZTM Poznań, открытый фид **Swarzędz SKA** (серия `400–499`, префикс `ska_`, дедупликация с ZTM) и региональные поезда **Koleje Wielkopolskie / Polregio** (`KW` / `PR` в радиусе 40 км от Познани, префикс `rail_`).
   - `PrebuiltDbDownloader.kt` скачивает `version.json`, `raptor_engine.bin.gz` и `ui_meta.db.gz` во временные `.tmp`-файлы, проверяет SHA-256, заголовок `PYRT` + `CRC32` и целостность `ui_meta.db`, закрывает старый `MappedByteBuffer` (`TransitGraphRepository.closeBinaryStoreForAtomicReplace`), атомарно подменяет файлы и удаляет устаревшую Room-базу / legacy-кэши (`DatabaseHolder.cleanupTemporaryAndJunkFiles`).
-  - `TransitGraphRepository.kt` открывает `raptor_engine.bin` через `mmap` (**< 5 мс**) и поднимает `MmapRaptorSchedule` поверх `UiMetaCache`. `OffDojadeApp.onCreate` при старте очищает старые `.tmp`/мусор и прогревает граф на сегодня и завтра.
+  - `TransitGraphRepository.kt` открывает `raptor_engine.bin` через `mmap` (**< 5 мс**) и поднимает `MmapRaptorSchedule` поверх `UiMetaCache` (модели вынесены в `TransitScheduleModels.kt`, парсер заголовка — в `PyrtBinaryHeader.kt`). `PyrTransitApp.onCreate` при старте очищает старые `.tmp`/мусор и прогревает граф на сегодня и завтра.
+- **Общие утилиты слоя данных (`data/common/`):** `AppJson`, `AtomicFiles`, `Sha256Utils`, `NetworkUtils`, `HttpUtils`, `StreamingFileDownloader`, `ReadOnlySqliteHelper`. Модели настроек вынесены в `PreferencesModels.kt`, примитивные коллекции графа — в `PrimitiveCollections.kt`, модели RT — в `RealtimeModels.kt`.
+- **Общий модуль Python (`scripts/common.py`):** общие stdlib-хелперы (`haversine_meters`, `sha256_file`, детерминированный `gzip_file`, `get_warsaw_today`) для `build_gtfs_db.py` и `build_osm_offline_data.py`.
 - **Резервный путь (Fallback):** Room v4 (`GtfsDatabase.kt`, `MIGRATION_1_2`, `MIGRATION_2_3`, `MIGRATION_3_4`) + `GtfsImporter.kt` (прямой ZTM GTFS ZIP) + `RaptorDataCache.kt` (`ODRC` v1 / `ODRB` v1) используются только при отсутствии `raptor_engine.bin`, без затирания актуального гибридного графа при временном сбое сети.
 - **Расписание CI/CD:**
   - `.github/workflows/update-ztm-schedule.yml`: запускается **3 раза в сутки (UTC)**: `0 2 * * *`, `30 9 * * *` и `30 13 * * *` (плюс `workflow_dispatch`) с `concurrency`-локом; подтягивает `pedestrian_graph.bin.gz` из `map-v1`, запускает `scripts/build_gtfs_db.py`, публикует `raptor_engine.bin.gz`, `ui_meta.db.gz` и `version.json` в `schedule-latest`, коммитит `version.json` в репозиторий и делает keepalive-коммит каждые 50 дней неактивности.
@@ -64,10 +72,10 @@
   - `SalesPointsRepository.kt` + `SalesPointFinder.kt`: офлайн-база активных билетоматов и пунктов продаж ZTM Poznań (`ztm_sales_points.json`, атомарная подмена, синхронизация раз в 7 дней, парсер часов работы, приоритетный поиск `Biletomat 24h -> POK/BOK -> PS`, контекстная строка в «Bejmy • Rekomendacja biletu», кликабельный значок билета у остановок по маршруту и MapLibre-слой `sales-points-layer` с `minZoom = 15.5f`).
   - `VehicleDictionaryRepository.kt` + `VehicleEquipmentMask.kt`: офлайн-словарь бортов ZTM Poznań (`vehicle_dictionary.csv`, синхронизация раз в 5 дней, Zero-Allocation `ShortArray(10_000)` O(1) битовая маска оснащения, привязка к GTFS-RT `vehicle_positions.pb` / `trip_updates.pb`, компактные значки в деталях/навигации, подсказка билетомата в салоне в *Bejmy* и чипы удобств в карточке борта на карте).
 - **Уведомления и сопровождение (`data/notifications/`):**
-  - `OffDojadeNotifications.kt`, `TripNotificationManager.kt` + `TripTrackingService.kt` (Foreground-сервис `location|dataSync`, каналы `IMPORTANCE_LOW` + `IMPORTANCE_HIGH` Heads-Up с двойной вибрацией, совместимость со смарт-часами `CATEGORY_NAVIGATION` / `VISIBILITY_PUBLIC`, адаптивный GPS и иконка `ic_stat_pyrtransit.xml`).
+  - `PyrTransitNotifications.kt`, `TripNotificationManager.kt` + `TripTrackingService.kt` (Foreground-сервис `location|dataSync`, каналы `IMPORTANCE_LOW` + `IMPORTANCE_HIGH` Heads-Up с двойной вибрацией, совместимость со смарт-часами `CATEGORY_NAVIGATION` / `VISIBILITY_PUBLIC`, адаптивный GPS и иконка `ic_stat_pyrtransit.xml`).
 
 ### D. Движок маршрутизации RAPTOR (`domain/routing/` и `domain/traffic/`)
-- Единый интерфейс `RaptorSchedule` (`MmapRaptorSchedule` в продакшене, `RaptorData` в тестах/fallback), `RaptorEngine.kt` + `FlatLabelArena` без лишних аллокаций, 3-критериальная Парето-оптимальность `(время прибытия + пересадки + суммарное время пешком)`, 45-минутное окно Range-RAPTOR, ночные рейсы `24:00+` вчерашних суток (`prev_`).
+- Единый интерфейс `RaptorSchedule` (`MmapRaptorSchedule` в продакшене, `RaptorData` в тестах/fallback), `RaptorEngine.kt` + вынесенный zero-allocation буфер `RaptorScratch.kt` (`FlatLabelArena`, `RaptorScratch`), 3-критериальная Парето-оптимальность `(время прибытия + пересадки + суммарное время пешком)`, 45-минутное окно Range-RAPTOR, ночные рейсы `24:00+` вчерашних суток (`prev_`).
 - **Stop Cluster & `PoznanHubTransferMatrix`:** кластеры 350 м / 700 м для ж/д станций, поиск от адреса/карты до 800 м по `PedestrianGraph`, буферы узлов Познани (`Rondo Kaponiera`, `Poznań Główny` / `Dworzec Zachodni`, `Rondo Rataje`, `Rondo Śródka`, `Górczyn PKM`, `Głogowska/Hetmańska`, `Most Teatralny`, `Ogrody`).
 - **Обобщённая стоимость и очистка выдачи (`GeneralizedCostRanker`):** режимы `BEST` / `CONVENIENT` / `FASTEST`, защита прямых рейсов, отсечение ушедших рейсов старше `-5 мин`, подавление микро-подскоков (`< 5 мин`) и лишних пересадок, анти-объезд, дедупликация цепочек, выдача по умолчанию **8 маршрутов**.
 - **Прогнозирование пробок (`TrafficAnalyzer.kt`):** `CorridorTrafficAnalyzer` (медианная задержка попутных автобусов из GTFS-RT `>= 4 мин`) + `RushHourTrafficProfile` (утренние/вечерние часы пик Пн–Пт для пригородных/магистральных автобусных коридоров) + `JourneyTrafficEvaluator` (предупреждения на карточках и в деталях).
@@ -85,8 +93,25 @@
 
 ---
 
-## 3. Текущий статус (проверено 2026-12-18)
-- **Юнит-тесты:** **287/287 passed** (`.\gradlew.bat :app:testDebugUnitTest`, 45 тестовых классов; 0 failures, 0 errors, 0 skipped).
-- **Android Lint:** 0 ошибок, 71 предупреждение (lintDebug).
-- **Python-сборщики:** `python -m py_compile scripts/build_gtfs_db.py scripts/build_osm_offline_data.py` + `python scripts/build_gtfs_db.py --self-test` и `python scripts/build_osm_offline_data.py --self-test` прошли.
-- **Релизная сборка:** для версии 1.0.53.191226 собран `app/build/outputs/apk/release/app-release.apk` (`lintVitalRelease` + R8, подпись проверена). AAB для этой версии не пересобирался.
+## 3. Текущий статус (проверено 2026-12-19)
+- **Юнит-тесты:** **288/288 passed** (`.\gradlew.bat :app:testDebugUnitTest`, 45 тестовых классов; 0 failures, 0 errors, 0 skipped).
+- **Android Lint:** 0 ошибок (`lintDebug`).
+- **Python-сборщики:** `python -m py_compile scripts/*.py` + `python scripts/build_gtfs_db.py --self-test` + `python scripts/build_osm_offline_data.py --self-test` + `python -m unittest discover -s scripts -p "test_*.py"` прошли.
+- **Релизная сборка:** для версии `1.0.60.191226` (`versionCode = 61`) собраны `app/build/outputs/apk/release/app-release.apk` и `app/build/outputs/bundle/release/app-release.aab` (`lintVitalRelease` + R8 + `verifyThirdPartyLicenses`, подпись v2 проверена).
+
+---
+
+## 4. Обязательные правила кода и стандарты разработки
+
+1. **Переиспользование утилит (без дублей):**
+   - Для времени, геометрии, корутин и логирования использовать `core/`: `TransitTime`, `GeoMath`, `PolylineGeometry`, `SuspendCatching` (`suspendRunCatching`), `AppLog`.
+   - Для JSON, файлов, хэшей, сети, HTTP и read-only SQLite использовать `data/common/`: `AppJson`, `AtomicFiles`, `Sha256Utils`, `NetworkUtils`, `HttpUtils`, `StreamingFileDownloader`, `ReadOnlySqliteHelper`.
+   - В Python-скриптах общие утилиты (Haversine, SHA-256, gzip, дата Варшавы) брать из `scripts/common.py`.
+2. **Корутины и обработка ошибок:**
+   - Внутри `suspend`-функций и корутин использовать **только** `suspendRunCatching` (запрещено оборачивать suspend-вызовы в голый `runCatching`, который проглатывает `CancellationException`).
+3. **Стиль, форматирование и комментарии:**
+   - Соблюдать `.editorconfig` (UTF-8, `LF`, 4 пробела, `kotlin.code.style=official`, мягкий лимит строки 120 символов).
+   - Комментарии и KDoc писать на **русском языке** с сохранением польских доменных терминов (`Strefa A`, `pętla`, `Komunikaty`). Не добавлять очевидные комментарии-пересказы кода — пояснять только неочевидные инварианты (*почему* сделано так).
+4. **Именование и персистентные идентификаторы:**
+   - Не использовать легаси-имена `OffDojade*` и `Jakdojade*` в новых классах, функциях, ID слоёв карты и комментариях.
+   - **Не менять** персистентные идентификаторы, от которых зависит обратная совместимость данных и форматов: имя DataStore `offdojade_prefs`, ID канала уведомлений `offdojade_bg_sync`, сигнатуры кэша `ODRC`/`ODRB` и бинарные заголовки `PYRT`/`RFL1`/`PTWG`.

@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * UI Kit Component #9a: Единый компактный спиннер `PyrLoadingIndicator`.
+ * Единый компактный спиннер `PyrLoadingIndicator`.
  */
 @Composable
 fun PyrLoadingIndicator(
@@ -106,7 +106,7 @@ fun PyrLinearProgress(
 }
 
 /**
- * UI Kit Component #9b: Мягкий шиммер-плейсхолдер `PyrSkeleton` для карточек маршрутов и списков.
+ * Мягкий шиммер-плейсхолдер `PyrSkeleton` для карточек маршрутов и списков.
  */
 @Composable
 fun PyrSkeleton(

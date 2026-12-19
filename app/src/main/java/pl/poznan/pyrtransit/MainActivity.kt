@@ -27,7 +27,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.res.painterResource
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,9 +75,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.time.TransitTime
+import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import kotlinx.coroutines.launch
-import org.koin.android.ext.android.inject
+import pl.poznan.pyrtransit.di.appContainer
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.gtfs.GtfsImporter
 import pl.poznan.pyrtransit.data.gtfs.PrebuiltDbDownloader
@@ -112,25 +115,25 @@ import pl.poznan.pyrtransit.ui.navigation.LiveNavigationScreen
 import pl.poznan.pyrtransit.ui.onboarding.OnboardingScreen
 import pl.poznan.pyrtransit.ui.results.RouteResultsScreen
 import pl.poznan.pyrtransit.ui.settings.SettingsScreen
-import pl.poznan.pyrtransit.ui.theme.OffDojadeTheme
+import pl.poznan.pyrtransit.ui.theme.PyrTransitTheme
 import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 import pl.poznan.pyrtransit.ui.theme.isZtmPoznanTheme
 import pl.poznan.pyrtransit.ui.timetables.TimetablesScreen
 
 class MainActivity : ComponentActivity() {
 
-    private val realtimeRepository: RealtimeRepository by inject()
-    private val transitGraphRepository: TransitGraphRepository by inject()
-    private val preferencesRepository: PreferencesRepository by inject()
-    private val locationProvider: LocationProvider by inject()
-    private val mapDownloader: MapDownloader by inject()
-    private val pedestrianRouter: PedestrianRouter by inject()
-    private val offlineAddressDatabase: OfflineAddressDatabase by inject()
-    private val addressSearchProvider: AddressSearchProvider by inject()
-    private val prebuiltDbDownloader: PrebuiltDbDownloader by inject()
-    private val gtfsImporter: GtfsImporter by inject()
-    private val salesPointsRepository: SalesPointsRepository by inject()
-    private val vehicleDictionaryRepository: VehicleDictionaryRepository by inject()
+    private val realtimeRepository: RealtimeRepository get() = appContainer.realtimeRepository
+    private val transitGraphRepository: TransitGraphRepository get() = appContainer.transitGraphRepository
+    private val preferencesRepository: PreferencesRepository get() = appContainer.preferencesRepository
+    private val locationProvider: LocationProvider get() = appContainer.locationProvider
+    private val mapDownloader: MapDownloader get() = appContainer.mapDownloader
+    private val pedestrianRouter: PedestrianRouter get() = appContainer.pedestrianRouter
+    private val offlineAddressDatabase: OfflineAddressDatabase get() = appContainer.offlineAddressDatabase
+    private val addressSearchProvider: AddressSearchProvider get() = appContainer.addressSearchProvider
+    private val prebuiltDbDownloader: PrebuiltDbDownloader get() = appContainer.prebuiltDbDownloader
+    private val gtfsImporter: GtfsImporter get() = appContainer.gtfsImporter
+    private val salesPointsRepository: SalesPointsRepository get() = appContainer.salesPointsRepository
+    private val vehicleDictionaryRepository: VehicleDictionaryRepository get() = appContainer.vehicleDictionaryRepository
 
     @Volatile
     private var realtimeIntervalMs: Long = AppConfig.GTFS_RT_POLL_INTERVAL_MS
@@ -200,10 +203,10 @@ class MainActivity : ComponentActivity() {
                 )
             }
             if (salesPointsRepository.isCacheStale() && GtfsSyncWorker.hasInternetConnection(applicationContext)) {
-                runCatching { salesPointsRepository.syncIfStale(force = false) }
+                suspendRunCatching { salesPointsRepository.syncIfStale(force = false) }
             }
             if (vehicleDictionaryRepository.isCacheStale() && GtfsSyncWorker.hasInternetConnection(applicationContext)) {
-                runCatching { vehicleDictionaryRepository.syncIfStale(force = false) }
+                suspendRunCatching { vehicleDictionaryRepository.syncIfStale(force = false) }
             }
         }
 
@@ -283,7 +286,7 @@ class MainActivity : ComponentActivity() {
                 LocalShowMapLandmarks provides appSettings.showMapLandmarks,
                 LocalMapMaxFps provides appSettings.mapMaxFps
             ) {
-                OffDojadeTheme(
+                PyrTransitTheme(
                     darkTheme = darkTheme,
                     visualStyle = appSettings.visualStyle
                 ) {
@@ -295,7 +298,7 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(onboardingDone) {
                         if (onboardingDone == true && loadedGraph == null) {
-                            kotlinx.coroutines.delay(2_200L)
+                            delay(2_200L)
                             warmupTimedOut = true
                         }
                     }
@@ -315,32 +318,11 @@ class MainActivity : ComponentActivity() {
                             if (onboardingDone == true) Routes.HOME else Routes.ONBOARDING
                         }
                         val openNavNonce by openLiveNavigationNonce.collectAsStateWithLifecycle()
-                        OffDojadeNavGraph(
+                        PyrTransitNavGraph(
                             startDestination = initialDestination,
                             openLiveNavigationNonce = openNavNonce,
                             onConsumedOpenLiveNavigation = { openLiveNavigationNonce.value = 0L }
                         )
-                        // Also credit the non-interactive, blurred map backgrounds.
-                        var showMapCredit by androidx.compose.runtime.saveable.rememberSaveable {
-                            mutableStateOf(true)
-                        }
-                        if (showMapCredit) {
-                            LaunchedEffect(Unit) {
-                                kotlinx.coroutines.delay(6_000)
-                                showMapCredit = false
-                            }
-                            Box(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 84.dp),
-                                contentAlignment = Alignment.BottomCenter) {
-                                Text(
-                                    text = "© OpenStreetMap contributors (ODbL) · Protomaps",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.inverseOnSurface,
-                                    modifier = Modifier.background(
-                                        MaterialTheme.colorScheme.inverseSurface, MaterialTheme.shapes.small
-                                    ).padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        }
                     } else {
                         Box(
                             modifier = Modifier
@@ -389,17 +371,17 @@ class MainActivity : ComponentActivity() {
      */
     private fun checkAndAutoUpdateScheduleInBackground(forceEmergencyFallback: Boolean = false) {
         lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
+            suspendRunCatching {
                 val hasData = transitGraphRepository.hasDatabaseData()
                 val localMeta = preferencesRepository.getSyncMetadata()
-                val todayEpochDay = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Warsaw")).toEpochDay()
+                val todayEpochDay = TransitTime.nowWarsawDate().toEpochDay()
 
                 if (AppConfig.isPrebuiltScheduleConfigured()) {
                     val remote = prebuiltDbDownloader.fetchRemoteVersion()
                     val remoteUsable = remote != null &&
                         remote.formatVersion >= 2 &&
                         (remote.baseEpochDay <= 0 ||
-                            todayEpochDay <= remote.baseEpochDay.toLong() + pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
+                            todayEpochDay <= remote.baseEpochDay.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
                     if (remote != null && remoteUsable) {
                         val hasRail = transitGraphRepository.hasRailData()
                         val needsRailRepair = remote.railTripsCount > 0 && !hasRail
@@ -413,21 +395,20 @@ class MainActivity : ComponentActivity() {
                             !remote.uiMetaSha256.isNullOrBlank() &&
                             localMeta.prebuiltUiSha256.equals(remote.uiMetaSha256, ignoreCase = true)
                         if (!isSame) {
-                            val synced = runCatching {
+                            val synced = suspendRunCatching {
                                 prebuiltDbDownloader.syncFromGitHubReleases(
                                     forceDownload = needsRailRepair || forceEmergencyFallback
                                 ).collect()
                                 val reloaded = transitGraphRepository.reloadForToday(preferDiskCache = false)
                                 reloaded != null && reloaded.stopCount > 0
                             }.getOrDefault(false)
-                            if (synced) return@runCatching
+                            if (synced) return@suspendRunCatching
                         } else {
-                            return@runCatching
+                            return@suspendRunCatching
                         }
                     }
-                    // Если настроен предсобранный релиз GitHub (с электричками KW/Polregio) и валидная база уже есть,
-                    // НЕ перезаписываем её в фоне через ZTM-only GtfsImporter при временной ошибке сети!
-                    if (hasData && !forceEmergencyFallback) return@runCatching
+                    // Не перезаписываем предсобранную гибридную базу через ZTM-only GtfsImporter при временном сбое сети
+                    if (hasData && !forceEmergencyFallback) return@suspendRunCatching
                 }
 
                 // Аварийный потоковый импорт актуального архива ZTM на сегодняшнюю дату
@@ -475,7 +456,7 @@ private object Routes {
 }
 
 @Composable
-private fun OffDojadeNavGraph(
+private fun PyrTransitNavGraph(
     startDestination: String,
     openLiveNavigationNonce: Long = 0L,
     onConsumedOpenLiveNavigation: () -> Unit = {}
@@ -530,7 +511,7 @@ private fun OffDojadeNavGraph(
                 LocalFloatingNavBarBottomPadding provides if (showBottomBar) 96.dp else 0.dp,
                 LocalContentColor provides MaterialTheme.colorScheme.onBackground
             ) {
-                OffDojadeNavHost(
+                PyrTransitNavHost(
                     navController = navController,
                     startDestination = startDestination,
                     tabRoutes = tabRoutes
@@ -658,7 +639,7 @@ private fun OffDojadeNavGraph(
                 .padding(bottom = bottomInset)
                 .consumeWindowInsets(PaddingValues(bottom = bottomInset))
         ) {
-            OffDojadeNavHost(
+            PyrTransitNavHost(
                 navController = navController,
                 startDestination = startDestination,
                 tabRoutes = tabRoutes
@@ -668,7 +649,7 @@ private fun OffDojadeNavGraph(
 }
 
 @Composable
-private fun OffDojadeNavHost(
+private fun PyrTransitNavHost(
     navController: androidx.navigation.NavHostController,
     startDestination: String,
     tabRoutes: Set<String>

@@ -344,6 +344,7 @@ fun MapPinPickerDialog(
                             val leftPx = (8 * context.resources.displayMetrics.density).toInt()
                             val topPx = (76 * context.resources.displayMetrics.density).toInt()
                             OfflineMapStyleHelper.configureMapAttribution(
+                                mapView = mv,
                                 map = map,
                                 gravity = android.view.Gravity.TOP or android.view.Gravity.START,
                                 leftPx = leftPx,

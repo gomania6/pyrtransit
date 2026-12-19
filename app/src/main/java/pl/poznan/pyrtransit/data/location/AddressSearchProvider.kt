@@ -9,13 +9,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.Call
-import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import org.json.JSONObject
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.data.common.awaitResponse
 import pl.poznan.pyrtransit.data.local.navigation.GeocodedAddressDao
 import pl.poznan.pyrtransit.data.local.navigation.GeocodedAddressEntity
 import pl.poznan.pyrtransit.domain.model.AddressResult
@@ -171,24 +170,11 @@ class AddressSearchProvider internal constructor(
                 .build()
 
         private suspend fun executeHttpGetBody(httpClient: OkHttpClient, request: Request): String? =
-            suspendCancellableCoroutine { cont ->
-                val call = httpClient.newCall(request)
-                cont.invokeOnCancellation { call.cancel() }
-                call.enqueue(object : Callback {
-                    override fun onFailure(call: Call, e: IOException) {
-                        if (cont.isActive) cont.resume(null)
-                    }
-
-                    override fun onResponse(call: Call, response: Response) {
-                        val body = runCatching {
-                            response.use { resp ->
-                                if (!resp.isSuccessful) null else resp.body?.string()
-                            }
-                        }.getOrNull()
-                        if (cont.isActive) cont.resume(body)
-                    }
-                })
-            }
+            suspendRunCatching {
+                httpClient.newCall(request).awaitResponse().use { response ->
+                    if (!response.isSuccessful) null else response.body?.string()
+                }
+            }.getOrNull()
 
         /**
          * Photon (Komoot) — опциональный автокомплит по адресам OSM с приоритетом Познани и агломерации.

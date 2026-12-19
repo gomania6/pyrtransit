@@ -327,7 +327,7 @@ val isZtmPoznanTheme: Boolean
 
 // Типографика увеличена для комфортной читаемости на современных AMOLED-экранах
 private val BaseTypography = Typography()
-private val OffDojadeTypography = Typography(
+private val PyrTransitTypography = Typography(
     headlineLarge = BaseTypography.headlineLarge.copy(fontSize = 38.sp, lineHeight = 46.sp),
     headlineMedium = BaseTypography.headlineMedium.copy(fontSize = 33.sp, lineHeight = 40.sp),
     headlineSmall = BaseTypography.headlineSmall.copy(fontSize = 29.sp, lineHeight = 36.sp),
@@ -343,7 +343,7 @@ private val OffDojadeTypography = Typography(
 )
 
 @Composable
-fun OffDojadeTheme(
+fun PyrTransitTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     visualStyle: AppVisualStyle = AppVisualStyle.ORIGINAL,
     content: @Composable () -> Unit
@@ -363,7 +363,7 @@ fun OffDojadeTheme(
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = OffDojadeTypography
+            typography = PyrTransitTypography
         ) {
             CompositionLocalProvider(
                 LocalContentColor provides colorScheme.onBackground

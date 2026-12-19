@@ -9,14 +9,17 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.logging.AppLog
+import pl.poznan.pyrtransit.data.common.AppJson
+import pl.poznan.pyrtransit.data.common.AtomicFiles
+import pl.poznan.pyrtransit.data.common.ConditionalHttpCache
+import pl.poznan.pyrtransit.data.common.ConditionalTextResult
+import pl.poznan.pyrtransit.data.common.HttpUtils
 import pl.poznan.pyrtransit.gtfsrt.FeedMessage
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.util.zip.GZIPInputStream
 
 @Immutable
 @Serializable
@@ -46,7 +49,7 @@ class ZtmAlertsRepository(
     private val okHttpClient: OkHttpClient,
     private val gtfsRtClient: GtfsRtClient
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = AppJson.default
     private val cacheFile: File get() = File(context.filesDir, CACHE_FILENAME)
 
     private val _alerts = MutableStateFlow<List<ZtmServiceAlert>>(emptyList())
@@ -55,8 +58,7 @@ class ZtmAlertsRepository(
     @Volatile
     private var lastFetchEpochMs: Long = 0L
 
-    private val cachedEtagByUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
-    private val cachedLastModifiedByUrl = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val conditionalCache = ConditionalHttpCache()
 
     @Volatile
     private var lastGtfsFeedHadAlerts: Boolean = false
@@ -71,11 +73,10 @@ class ZtmAlertsRepository(
             return@withContext
         }
 
-        // 1. Пробуем GTFS-RT ServiceAlerts (если ZTM публикует активные Alert-сущности)
-        val gtfsAlerts = runCatching {
-            when (val res = gtfsRtClient.fetchServiceAlertsConditional()) {
+        val gtfsAlerts = suspendRunCatching {
+            when (val fetchResult = gtfsRtClient.fetchServiceAlertsConditional()) {
                 is GtfsRtFetchResult.Updated -> {
-                    val parsed = parseGtfsRtAlerts(res.feed, nowMs / 1000L)
+                    val parsed = parseGtfsRtAlerts(fetchResult.feed, nowMs / 1000L)
                     lastGtfsFeedHadAlerts = parsed.isNotEmpty()
                     parsed
                 }
@@ -83,7 +84,8 @@ class ZtmAlertsRepository(
                     if (lastGtfsFeedHadAlerts) _alerts.value else emptyList()
                 }
             }
-        }.getOrNull()
+        }.onFailure { AppLog.w(TAG, "Ошибка загрузки GTFS-RT ServiceAlerts", it) }
+            .getOrNull()
 
         if (!gtfsAlerts.isNullOrEmpty()) {
             lastFetchEpochMs = nowMs
@@ -91,8 +93,8 @@ class ZtmAlertsRepository(
             return@withContext
         }
 
-        // 2. Лёгкий фоновый парсинг RSS / HTML ленты Komunikaty ZTM Poznań (ETag + лимит 256 КБ)
-        val rssAlerts = runCatching { fetchAndParseWebAlerts(AppConfig.ZTM_KOMUNIKATY_RSS_URL, isRss = true) }
+        val rssAlerts = suspendRunCatching { fetchAndParseWebAlerts(AppConfig.ZTM_KOMUNIKATY_RSS_URL, isRss = true) }
+            .onFailure { AppLog.w(TAG, "Ошибка загрузки RSS Komunikaty ZTM", it) }
             .getOrNull()
         if (!rssAlerts.isNullOrEmpty()) {
             lastFetchEpochMs = nowMs
@@ -100,13 +102,13 @@ class ZtmAlertsRepository(
             return@withContext
         }
 
-        val htmlAlerts = runCatching { fetchAndParseWebAlerts(AppConfig.ZTM_KOMUNIKATY_HTML_URL, isRss = false) }
+        val htmlAlerts = suspendRunCatching { fetchAndParseWebAlerts(AppConfig.ZTM_KOMUNIKATY_HTML_URL, isRss = false) }
+            .onFailure { AppLog.w(TAG, "Ошибка загрузки HTML Komunikaty ZTM", it) }
             .getOrNull()
         if (!htmlAlerts.isNullOrEmpty()) {
             lastFetchEpochMs = nowMs
             publishAndCache(htmlAlerts)
         } else if (gtfsAlerts != null || rssAlerts != null || htmlAlerts != null) {
-            // Запрос к сети прошёл успешно, просто объявлений сейчас нет
             lastFetchEpochMs = nowMs
         }
     }
@@ -115,8 +117,8 @@ class ZtmAlertsRepository(
         val trimmed = list.take(MAX_ALERTS)
         _alerts.value = trimmed
         runCatching {
-            cacheFile.writeText(json.encodeToString(trimmed))
-        }
+            AtomicFiles.writeTextAtomically(cacheFile, json.encodeToString(trimmed))
+        }.onFailure { AppLog.w(TAG, "Не удалось сохранить кэш объявлений ZTM", it) }
     }
 
     private fun loadFromDiskCache() {
@@ -131,44 +133,16 @@ class ZtmAlertsRepository(
     }
 
     private fun fetchAndParseWebAlerts(url: String, isRss: Boolean): List<ZtmServiceAlert> {
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .header("Accept", if (isRss) "application/rss+xml, application/xml, text/xml" else "text/html")
-            .header("Accept-Encoding", "gzip")
-            .header("User-Agent", "PyrTransit-Poznan/1.0 (Android)")
-
-        cachedEtagByUrl[url]?.let { reqBuilder.header("If-None-Match", it) }
-        cachedLastModifiedByUrl[url]?.let { reqBuilder.header("If-Modified-Since", it) }
-
-        okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
-            if (resp.code == 304) return _alerts.value
-            if (!resp.isSuccessful) return emptyList()
-
-            resp.header("ETag")?.takeIf { it.isNotBlank() }?.let { cachedEtagByUrl[url] = it }
-            resp.header("Last-Modified")?.takeIf { it.isNotBlank() }?.let { cachedLastModifiedByUrl[url] = it }
-
-            val body = resp.body ?: return emptyList()
-            val isGzip = resp.header("Content-Encoding").equals("gzip", ignoreCase = true)
-            val stream = if (isGzip) GZIPInputStream(body.byteStream()) else body.byteStream()
-            val text = stream.use { readLimitedUtf8(it, MAX_WEB_BYTES) }
-            return if (isRss) parseRssKomunikaty(text) else parseHtmlKomunikaty(text)
+        val accept = if (isRss) "application/rss+xml, application/xml, text/xml" else "text/html"
+        return when (val result = HttpUtils.fetchLimitedUtf8(okHttpClient, url, accept, MAX_WEB_BYTES, conditionalCache)) {
+            ConditionalTextResult.NotModified -> _alerts.value
+            is ConditionalTextResult.Failure -> emptyList()
+            is ConditionalTextResult.Content -> if (isRss) parseRssKomunikaty(result.text) else parseHtmlKomunikaty(result.text)
         }
-    }
-
-    private fun readLimitedUtf8(input: java.io.InputStream, maxBytes: Int): String {
-        val out = ByteArrayOutputStream(16 * 1024)
-        val buf = ByteArray(8192)
-        var total = 0
-        while (total < maxBytes) {
-            val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
-            if (read <= 0) break
-            out.write(buf, 0, read)
-            total += read
-        }
-        return out.toString("UTF-8")
     }
 
     companion object {
+        private const val TAG = "ZtmAlertsRepository"
         private const val CACHE_FILENAME = "ztm_alerts_cache.json"
         private const val MIN_REFRESH_INTERVAL_MS = 15 * 60 * 1000L
         private const val MAX_WEB_BYTES = 256 * 1024

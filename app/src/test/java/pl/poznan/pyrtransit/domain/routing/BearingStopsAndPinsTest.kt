@@ -25,7 +25,7 @@ import pl.poznan.pyrtransit.ui.localization.vehicleUpcomingStopsHeader
  *    укороченных рейсов), отсечение пройденных остановок и применение задержек `trip_updates.pb`.
  * 3. Локализация пинов `Start` / `Meta` и секции остановок.
  */
-class Stage3BearingStopsAndPinsTest {
+class BearingStopsAndPinsTest {
 
     private fun sec(h: Int, m: Int, s: Int = 0): Int = h * 3600 + m * 60 + s
 
