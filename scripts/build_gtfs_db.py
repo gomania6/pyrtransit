@@ -1189,6 +1189,8 @@ def build_hybrid_artifacts(
     transition_date: dt.date | None = None,
     today_override: dt.date | None = None,
     source_hashes: dict | None = None,
+    rail_source_url: str | None = None,
+    rail_retrieved_at: str | None = None,
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     today = today_override or get_warsaw_today()
@@ -1738,6 +1740,8 @@ def build_hybrid_artifacts(
         "ska_routes_count": ska_routes_count,
         "ska_trips_count": ska_trips_count,
         "attributions": attributions_meta,
+        "rail_source": rail_source_metadata(rail_zip_path, rail_source_url, rail_retrieved_at)
+        if rail_trips_count and rail_zip_path else None,
     }
     (output_dir / "version.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return metadata
@@ -1846,7 +1850,19 @@ def write_github_output(output_path: Path | None, values: dict[str, str]) -> Non
             f.write(f"{k}={v}\n")
 
 
-def download_rail_gtfs_with_fallback(dest: Path) -> Path | None:
+def rail_source_metadata(path: Path, url: str | None, retrieved_at: str | None) -> dict:
+    # feed_version may be an opaque identifier. Never substitute the build date.
+    with zipfile.ZipFile(path) as archive:
+        row = next(read_zip_csv(archive, "feed_info.txt"), {})
+    return {
+        "url": url,
+        "retrieved_at": retrieved_at,
+        "feed_version": (row.get("feed_version") or "").strip() or None,
+        "publisher": (row.get("feed_publisher_name") or "").strip() or None,
+    }
+
+
+def download_rail_gtfs_with_fallback(dest: Path) -> tuple[Path | None, str | None, str | None]:
     for label, url in (
         ("Polish Trains (KW + Polregio)", POLISH_TRAINS_GTFS_URL),
         ("Koleje Wielkopolskie Direct", KW_FALLBACK_GTFS_URL),
@@ -1854,10 +1870,10 @@ def download_rail_gtfs_with_fallback(dest: Path) -> Path | None:
         try:
             print(f"Downloading {label} GTFS from {url}...")
             download_gtfs_zip(url, dest)
-            return dest
+            return dest, url, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         except Exception as exc:
             print(f"WARNING: Failed to download {label} GTFS: {exc}")
-    return None
+    return None, None, None
 
 
 def download_ska_gtfs_with_fallback(dest: Path, custom_url: str | None = None) -> Path | None:
@@ -2119,9 +2135,10 @@ def main() -> None:
     )
 
     with tempfile.TemporaryDirectory() as tmp:
+        rail_source_url = rail_retrieved_at = None
         rail_zip_path = args.rail_zip
         if rail_zip_path is None and not args.no_rail:
-            rail_zip_path = download_rail_gtfs_with_fallback(Path(tmp) / "rail_gtfs.zip")
+            rail_zip_path, rail_source_url, rail_retrieved_at = download_rail_gtfs_with_fallback(Path(tmp) / "rail_gtfs.zip")
 
         ska_zip_path = args.ska_zip
         if ska_zip_path is None and not args.no_ska:
@@ -2215,6 +2232,8 @@ def main() -> None:
             zip_path=zip_path,
             output_dir=args.output_dir,
             rail_zip_path=rail_zip_path,
+            rail_source_url=rail_source_url,
+            rail_retrieved_at=rail_retrieved_at,
             ska_zip_path=ska_zip_path,
             ztm_zip_sha256=ztm_zip_sha256,
             ztm_etag=ztm_etag,

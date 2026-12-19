@@ -1,0 +1,14 @@
+PyrTransit · Poznań and surrounding area
+
+© OpenStreetMap contributors — https://www.openstreetmap.org/copyright
+The pedestrian routing graph and address/POI database are derived from
+OpenStreetMap via Geofabrik. They are distributed under ODbL 1.0.
+https://opendatacommons.org/licenses/odbl/1-0/
+
+The regional PMTiles map is extracted from the Protomaps basemap.
+https://docs.protomaps.com/basemaps/downloads
+
+The same release contains the generated databases, source URLs and build
+timestamp (map_version.json). The conversion script is available at
+https://github.com/gomania6/pyrtransit/blob/main/scripts/build_osm_offline_data.py
+The software's PolyForm terms do not restrict reuse of the ODbL databases.

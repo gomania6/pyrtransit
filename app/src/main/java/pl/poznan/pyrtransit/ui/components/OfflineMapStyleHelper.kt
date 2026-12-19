@@ -111,7 +111,7 @@ object OfflineMapStyleHelper {
                     "poznan": {
                       "type": "vector",
                       "url": "$uri",
-                      "attribution": "© OpenStreetMap contributors (ODbL) · Protomaps"
+                      "attribution": "<a href='https://www.openstreetmap.org/copyright'>© OpenStreetMap contributors (ODbL)</a> · <a href='https://protomaps.com/'>Protomaps</a>"
                     }
                   },
                   "layers": [

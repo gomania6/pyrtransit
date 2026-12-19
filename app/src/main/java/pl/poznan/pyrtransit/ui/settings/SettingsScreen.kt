@@ -2121,6 +2121,26 @@ private fun AboutSubpage(
                         )
                     }
 
+                    storage.railSource?.let { rail ->
+                        val received = when (s.localeTag) {
+                            "ru" -> "Получено"
+                            "uk" -> "Отримано"
+                            "pl" -> "Pobrano"
+                            "de" -> "Abgerufen"
+                            else -> "Retrieved"
+                        }
+                        val details = listOfNotNull(
+                            rail.publisher, rail.url, rail.feedVersion?.let { "GTFS · $it" },
+                            rail.retrievedAt?.let { "$received · $it" }
+                        )
+                        if (details.isNotEmpty()) Text(
+                            text = details.joinToString("\n"),
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    androidx.compose.material3.TextButton(onClick = {
+                        runCatching { uriHandler.openUri("https://www.openstreetmap.org/copyright") }
+                    }) { Text("© OpenStreetMap contributors · ODbL 1.0") }
                     HorizontalDivider()
 
                     Text(

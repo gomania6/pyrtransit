@@ -18,6 +18,14 @@ import java.io.File
 import java.io.IOException
 
 @Serializable
+data class RailSource(
+    val url: String? = null,
+    @SerialName("retrieved_at") val retrievedAt: String? = null,
+    @SerialName("feed_version") val feedVersion: String? = null,
+    val publisher: String? = null
+)
+
+@Serializable
 data class PrebuiltScheduleVersion(
     @SerialName("build_date") val buildDate: String,
     @SerialName("format_version") val formatVersion: Int = 1,
@@ -32,7 +40,8 @@ data class PrebuiltScheduleVersion(
     @SerialName("trips_count") val tripsCount: Int = 0,
     @SerialName("rail_stops_count") val railStopsCount: Int = 0,
     @SerialName("rail_trips_count") val railTripsCount: Int = 0,
-    @SerialName("feed_version") val feedVersion: String? = null
+    @SerialName("feed_version") val feedVersion: String? = null,
+    @SerialName("rail_source") val railSource: RailSource? = null
 )
 
 /**
@@ -148,6 +157,9 @@ class PrebuiltDbDownloader(
                 uiSha256 = remote.uiMetaSha256.orEmpty(),
                 sha256 = remote.raptorBinSha256.orEmpty(),
                 buildDate = remote.buildDate,
+                railSourceJson = remote.railSource?.let {
+                    kotlinx.serialization.json.Json.encodeToString(RailSource.serializer(), it)
+                },
                 feedVersion = remote.feedVersion
             )
         }

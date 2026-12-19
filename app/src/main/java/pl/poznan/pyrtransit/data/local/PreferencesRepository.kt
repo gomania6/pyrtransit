@@ -75,6 +75,7 @@ data class SyncMetadata(
     val lastSyncEpochMs: Long,
     val prebuiltUiSha256: String? = null,
     val prebuiltDbSha256: String? = null,
+    val railSourceJson: String? = null,
     val prebuiltBuildDate: String? = null,
     val feedVersion: String? = null,
     val mapVersion: String? = null,
@@ -159,6 +160,7 @@ class PreferencesRepository(private val context: Context) {
         val LAST_GTFS_SYNC_MS = longPreferencesKey("last_gtfs_sync_ms")
         val LAST_PREBUILT_UI_SHA256 = stringPreferencesKey("last_prebuilt_ui_sha256")
         val LAST_PREBUILT_SHA256 = stringPreferencesKey("last_prebuilt_sha256")
+        val RAIL_SOURCE = stringPreferencesKey("rail_source")
         val LAST_PREBUILT_BUILD_DATE = stringPreferencesKey("last_prebuilt_build_date")
         val LAST_FEED_VERSION = stringPreferencesKey("last_feed_version")
         val LAST_MAP_VERSION = stringPreferencesKey("last_map_version")
@@ -238,6 +240,7 @@ class PreferencesRepository(private val context: Context) {
             lastSyncEpochMs = prefs[Keys.LAST_GTFS_SYNC_MS] ?: 0L,
             prebuiltUiSha256 = prefs[Keys.LAST_PREBUILT_UI_SHA256],
             prebuiltDbSha256 = prefs[Keys.LAST_PREBUILT_SHA256],
+            railSourceJson = prefs[Keys.RAIL_SOURCE],
             prebuiltBuildDate = prefs[Keys.LAST_PREBUILT_BUILD_DATE],
             feedVersion = prefs[Keys.LAST_FEED_VERSION],
             mapVersion = prefs[Keys.LAST_MAP_VERSION],
@@ -865,6 +868,7 @@ class PreferencesRepository(private val context: Context) {
             if (clearPrebuiltHash) {
                 prefs.remove(Keys.LAST_PREBUILT_SHA256)
                 prefs.remove(Keys.LAST_PREBUILT_UI_SHA256)
+                prefs.remove(Keys.RAIL_SOURCE)
                 prefs.remove(Keys.LAST_PREBUILT_BUILD_DATE)
             }
             prefs[Keys.LAST_GTFS_SYNC_MS] = syncEpochMs
@@ -876,11 +880,14 @@ class PreferencesRepository(private val context: Context) {
         uiSha256: String,
         buildDate: String,
         feedVersion: String? = null,
+        railSourceJson: String? = null,
         syncEpochMs: Long = System.currentTimeMillis()
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LAST_PREBUILT_SHA256] = sha256
             prefs[Keys.LAST_PREBUILT_UI_SHA256] = uiSha256
+            if (railSourceJson == null) prefs.remove(Keys.RAIL_SOURCE)
+            else prefs[Keys.RAIL_SOURCE] = railSourceJson
             prefs[Keys.LAST_PREBUILT_BUILD_DATE] = buildDate
             if (!feedVersion.isNullOrBlank()) {
                 prefs[Keys.LAST_FEED_VERSION] = feedVersion
@@ -898,6 +905,7 @@ class PreferencesRepository(private val context: Context) {
             prefs.remove(Keys.LAST_PREBUILT_SHA256)
             prefs.remove(Keys.LAST_PREBUILT_UI_SHA256)
             prefs.remove(Keys.LAST_PREBUILT_BUILD_DATE)
+            prefs.remove(Keys.RAIL_SOURCE)
             prefs.remove(Keys.LAST_FEED_VERSION)
             prefs.remove(Keys.LAST_GTFS_SYNC_MS)
             prefs.remove(Keys.LAST_GTFS_ETAG)

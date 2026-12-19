@@ -27,6 +27,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -319,6 +320,27 @@ class MainActivity : ComponentActivity() {
                             openLiveNavigationNonce = openNavNonce,
                             onConsumedOpenLiveNavigation = { openLiveNavigationNonce.value = 0L }
                         )
+                        // Also credit the non-interactive, blurred map backgrounds.
+                        var showMapCredit by androidx.compose.runtime.saveable.rememberSaveable {
+                            mutableStateOf(true)
+                        }
+                        if (showMapCredit) {
+                            LaunchedEffect(Unit) {
+                                kotlinx.coroutines.delay(6_000)
+                                showMapCredit = false
+                            }
+                            Box(Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 84.dp),
+                                contentAlignment = Alignment.BottomCenter) {
+                                Text(
+                                    text = "© OpenStreetMap contributors (ODbL) · Protomaps",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.inverseOnSurface,
+                                    modifier = Modifier.background(
+                                        MaterialTheme.colorScheme.inverseSurface, MaterialTheme.shapes.small
+                                    ).padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     } else {
                         Box(
                             modifier = Modifier

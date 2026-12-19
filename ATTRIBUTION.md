@@ -44,13 +44,15 @@ This document records the primary data sources, reuse conditions, ODbL classific
 
 ---
 
+For newly generated schedules, `rail_source` records the successful download URL, acquisition time in UTC and the publisher and version reported by the feed, when present. Local archives do not establish acquisition time. The feed version is not a verified PKP production timestamp. Confirm applicable [PKP PLK reuse conditions](https://bip.plk-sa.pl/ponowne-wykorzystywanie), processing notification and permission for fallback redistribution separately. The app still lists the usual providers in its general About text. Use the per-release metadata to identify the actual archive.
+
 ## 3. OpenStreetMap & ODbL Classification of Generated Artifacts
 
 All OSM-derived map and routing artifacts are built transparently by public CI workflows in this repository (`.github/workflows/build-poznan-map.yml`, `scripts/build_osm_offline_data.py`, `scripts/build_gtfs_db.py`) and attributed to **© OpenStreetMap contributors** under the **Open Database License (ODbL 1.0)** (`https://www.openstreetmap.org/copyright`).
 
 | Generated Artifact | Source | Source License | ODbL Classification | Redistributed? | Attribution & Share-Alike Requirements | Unresolved Legal Questions |
 | :--- | :--- | :--- | :--- | :---: | :--- | :--- |
-| **`poznan.pmtiles`** | Protomaps daily build (`build.protomaps.com`), bbox `16.65,52.28,17.15,52.53`, `maxzoom=15` | ODbL 1.0 (OSM) + Protomaps basemap schema | **Derivative Database** (structured vector tiles) | Yes (GitHub Releases `map-v1`) | Visible `© OpenStreetMap contributors (ODbL)` attribution on interactive maps and About screen; public build workflow/artifact satisfies ODbL §4.4 | None blocking (ensure MapLibre attribution `(i)` remains enabled on all interactive maps) |
+| **`poznan.pmtiles`** | Protomaps daily build (`build.protomaps.com`), bbox `16.65,52.28,17.15,52.53`, `maxzoom=15` | ODbL 1.0 (OSM) + Protomaps basemap schema | [Upstream Produced Work](https://docs.protomaps.com/basemaps/downloads), regional extract status under review | Yes (GitHub Releases `map-v1`) | Startup credit, linked map attribution and About link. Distribution includes MAP-NOTICE.txt | Check the regional extract and verify map controls on devices |
 | **`pedestrian_graph.bin.gz`** | Geofabrik `wielkopolskie-latest.osm.pbf` via `scripts/build_osm_offline_data.py` | ODbL 1.0 (OSM) | **Derivative Database** (CSR `PTWG` v1 pedestrian routing graph) | Yes (GitHub Releases `map-v1`) | ODbL attribution and Share-Alike (§4.3, §4.4); both the binary and Python builder script are publicly available | None blocking |
 | **`poznan_addresses.db.gz`** | Geofabrik `wielkopolskie-latest.osm.pbf` via `scripts/build_osm_offline_data.py` | ODbL 1.0 (OSM) | **Derivative Database** (SQLite FTS5 address & POI database) | Yes (GitHub Releases `map-v1`) | ODbL attribution and Share-Alike (§4.3, §4.4); both the database and Python builder script are publicly available | None blocking |
 | **`raptor_engine.bin.gz`** | ZTM Poznań GTFS + `polish_trains.zip` (`KW`, `PR`) + **optional** scalar transfer durations (`walk_sec`) computed using `pedestrian_graph.bin.gz` | Independent GTFS provider terms (ZTM / PKP PLK / mkuran.pl); optional transfer durations derived from ODbL `pedestrian_graph.bin.gz` | **Collective Database** (independent GTFS schedule layers) + **optional OSM-derived scalar `walk_sec` transfer layer** | Yes (GitHub Releases `schedule-latest` / `schedule-prev`) | Preserve independent GTFS attributions and ZTM modification disclosure. Do **not** relicense independent GTFS schedules under ODbL. Document optional OSM-derived transfer durations separately; the input `pedestrian_graph.bin.gz` and generator script are already public | Whether scalar stop-to-stop `walk_sec` integers computed from `pedestrian_graph.bin.gz` constitute a "substantial" OSM extraction under ODbL §1.0 / EU Database Directive if distributed without the source graph (mitigated because `pedestrian_graph.bin.gz` and `build_gtfs_db.py` are publicly distributed) |
@@ -65,9 +67,14 @@ All OSM-derived map and routing artifacts are built transparently by public CI w
   ```bash
   ./gradlew :app:generateThirdPartyLicenses
   ./gradlew :app:verifyThirdPartyLicenses
-  python3 scripts/verify_licenses.py
+  ./gradlew :app:assembleRelease
+  python3 scripts/verify_licenses.py --apk app/build/outputs/apk/release/app-release.apk
   ```
-- **Unresolved verification item (pending JDK/SDK build run):** Inspect the generated `third_party_licenses.json` from the resolved `releaseRuntimeClasspath` to confirm all transitive Apache-2.0 `NOTICE` texts and any bundled native third-party notices inside `org.maplibre.gl:android-sdk:11.13.5` (`.aar`).
+- The release build verifies coordinates against Gradle, license metadata and pinned supplemental files before merging assets. Keep the following files with the software when redistributing it.
+  - MapLibre Native Android 11.13.5 — [base license](https://github.com/maplibre/maplibre-native/blob/android-v11.13.5/LICENSE.md), [Android notices](https://github.com/maplibre/maplibre-native/blob/android-v11.13.5/platform/android/LICENSE.md), [core notices](https://github.com/maplibre/maplibre-native/blob/android-v11.13.5/LICENSES.core.md).
+  - [MapLibre Gestures 0.0.4](https://github.com/maplibre/maplibre-gestures-android/blob/0.0.4/LICENSE.md).
+  - [Apache 2.0](licenses/Apache-2.0.txt) for the reduced [GTFS-RT schema](https://github.com/google/transit/blob/master/gtfs-realtime/proto/gtfs-realtime.proto), Gradle wrapper scripts, [Gson 2.10.1](https://github.com/google/gson/blob/gson-parent-2.10.1/LICENSE), [ListenableFuture 1.0](https://central.sonatype.com/artifact/com.google.guava/listenablefuture/1.0) and [JetBrains Annotations 23.0.0](https://github.com/JetBrains/java-annotations/blob/23.0.0/LICENSE.txt).
+- Recheck upstream notices when updating dependencies. Metadata validation alone cannot establish completeness of all third-party notices.
 
 ---
 

@@ -1,4 +1,5 @@
 import groovy.json.JsonOutput
+import groovy.json.JsonSlurper
 import java.io.File
 import java.util.Properties
 import java.util.zip.ZipFile
@@ -21,8 +22,8 @@ android {
         applicationId = "com.gomania.pyrtransit"
         minSdk = 26
         targetSdk = 36
-        versionCode = 53
-        versionName = "1.0.52.181226"
+        versionCode = 54
+        versionName = "1.0.53.191226"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("ru", "uk", "pl", "en", "de")
@@ -158,6 +159,20 @@ dependencies {
  *   ./gradlew :app:generateThirdPartyLicenses
  *   ./gradlew :app:verifyThirdPartyLicenses
  */
+val supplementalLicenses = mapOf(
+    "org.maplibre.gl:android-sdk:11.13.5" to listOf(
+        "maplibre-native-11.13.5.txt", "maplibre-android-11.13.5.txt", "maplibre-core-11.13.5.txt"
+    ),
+    "org.maplibre.gl:maplibre-android-gestures:0.0.4" to listOf("maplibre-gestures-0.0.4.txt"),
+    "com.google.code.gson:gson:2.10.1" to listOf("Apache-2.0.txt"),
+    "com.google.guava:listenablefuture:1.0" to listOf("Apache-2.0.txt"),
+    "org.jetbrains:annotations:23.0.0" to listOf("Apache-2.0.txt")
+)
+
+fun supplementalNotices(coord: String) = supplementalLicenses[coord].orEmpty().map { name ->
+    mapOf("path" to "licenses/$name", "text" to rootProject.file("licenses/$name").readText().trim())
+}
+
 tasks.register("generateThirdPartyLicenses") {
     group = "verification"
     description = "Generates app/src/main/assets/licenses/third_party_licenses.json from resolved releaseRuntimeClasspath."
@@ -257,13 +272,16 @@ tasks.register("generateThirdPartyLicenses") {
                 }
             }
 
+            if (pomLicenses.isEmpty() && supplementalLicenses[coord]?.contains("Apache-2.0.txt") == true) {
+                pomLicenses += mapOf("name" to "Apache-2.0", "url" to "https://www.apache.org/licenses/LICENSE-2.0.txt")
+            }
             entriesOut += mapOf(
                 "coordinate" to coord,
                 "name" to pomName,
                 "url" to pomUrl,
                 "licenses" to pomLicenses,
                 "nativeLibraries" to nativeLibs,
-                "notices" to notices
+                "notices" to notices + supplementalNotices(coord)
             )
         }
 
@@ -272,15 +290,30 @@ tasks.register("generateThirdPartyLicenses") {
     }
 }
 
-tasks.register("verifyThirdPartyLicenses") {
+val verifyThirdPartyLicenses = tasks.register("verifyThirdPartyLicenses") {
     group = "verification"
-    description = "Verifies that app/src/main/assets/licenses/third_party_licenses.json exists and is non-empty."
+    description = "Checks the release inventory and required bundled license texts."
+    mustRunAfter("generateThirdPartyLicenses")
     doLast {
-        val outFile = file("src/main/assets/licenses/third_party_licenses.json")
-        if (!outFile.isFile || outFile.length() < 16L) {
-            throw GradleException(
-                "Missing or empty ${outFile.relativeTo(rootDir)}. Run './gradlew :app:generateThirdPartyLicenses' before assembling a release APK."
-            )
+        val inventory = file("src/main/assets/licenses/third_party_licenses.json")
+        val rows = JsonSlurper().parse(inventory, "UTF-8") as List<*>
+        val expected = configurations.getByName("releaseRuntimeClasspath").incoming.artifacts.artifacts
+            .map { it.id.componentIdentifier.displayName }.toSet()
+        val actual = rows.map { row ->
+            val entry = row as Map<*, *>
+            val coord = entry["coordinate"] as String
+            check((entry["licenses"] as List<*>).isNotEmpty()) { "Missing license for $coord" }
+            val notices = entry["notices"] as List<*>
+            check(notices.containsAll(supplementalNotices(coord))) { "Missing license text for $coord" }
+            coord
         }
+        check(actual.size == expected.size && actual.toSet() == expected) {
+            "Release inventory out of date. Run :app:generateThirdPartyLicenses."
+        }
+        check(expected.containsAll(supplementalLicenses.keys)) { "Review pinned supplemental licenses after dependency changes" }
     }
+}
+
+tasks.matching { it.name == "mergeReleaseAssets" }.configureEach {
+    dependsOn(verifyThirdPartyLicenses)
 }

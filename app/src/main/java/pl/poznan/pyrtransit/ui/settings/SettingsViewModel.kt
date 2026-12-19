@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.settings
 
+import pl.poznan.pyrtransit.data.gtfs.RailSource
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,6 +37,7 @@ data class StorageStatusInfo(
     val tripsCount: Int = 0,
     val buildDate: String = "",
     val feedVersion: String = "",
+    val railSource: RailSource? = null,
     val currentSlotDateRange: String? = null,
     val prevSlotDateRange: String? = null,
     val activeSlotForToday: ScheduleSlotKind? = null,
@@ -137,6 +139,9 @@ class SettingsViewModel(
                     tripsCount = trips,
                     buildDate = buildDate,
                     feedVersion = feedVersion,
+                    railSource = meta?.railSourceJson?.let {
+                        runCatching { kotlinx.serialization.json.Json.decodeFromString(RailSource.serializer(), it) }.getOrNull()
+                    },
                     currentSlotDateRange = currentRange,
                     prevSlotDateRange = prevRange,
                     activeSlotForToday = dualSlot?.activeSlotForToday,
