@@ -26,6 +26,7 @@ import re
 import shutil
 import sqlite3
 import struct
+import sys
 import tempfile
 import urllib.error
 import urllib.request
@@ -34,6 +35,16 @@ import zlib
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from common import (  # noqa: E402
+    get_warsaw_today as _common_get_warsaw_today,
+    haversine_meters as _common_haversine_meters,
+    sha256_file as _common_sha256_file,
+)
 
 try:
     from zoneinfo import ZoneInfo
@@ -72,7 +83,7 @@ HYBRID_FORMAT_VERSION = 2
 
 FOOTPATH_MAX_METERS = 350.0
 RAIL_FOOTPATH_MAX_METERS = 700.0
-WALKING_SPEED_MPS = 1.25
+WALKING_SPEED_MPS = 1.12
 EARTH_RADIUS_METERS = 6_371_000.0
 CELL_LAT_DEG = 0.0045
 CELL_LON_DEG = 0.0075
@@ -97,19 +108,7 @@ def parse_gtfs_time_sec(raw: str | None) -> int | None:
 
 
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    d_lat = math.radians(lat2 - lat1)
-    d_lon = math.radians(lon2 - lon1)
-    r_lat1 = math.radians(lat1)
-    r_lat2 = math.radians(lat2)
-    a = min(
-        1.0,
-        max(
-            0.0,
-            math.sin(d_lat / 2.0) ** 2
-            + math.cos(r_lat1) * math.cos(r_lat2) * math.sin(d_lon / 2.0) ** 2,
-        ),
-    )
-    return EARTH_RADIUS_METERS * 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+    return _common_haversine_meters(lat1, lon1, lat2, lon2)
 
 
 def simplify_shape_dp(
@@ -492,9 +491,14 @@ def poznan_hub_min_transfer_sec(
     if fn in gorczyn_set and tn in gorczyn_set:
         if from_id == to_id:
             return None
-        if not f_rail and not t_rail and dist_m <= 90:
-            return 60 if dist_m <= 50 else 75
-        return 240 if (f_rail != t_rail or dist_m >= 120) else 180
+        if not f_rail and not t_rail:
+            if dist_m <= 90:
+                return 60 if dist_m <= 50 else 75
+            if dist_m <= 120:
+                return 120
+            if dist_m <= 180:
+                return 150
+        return 240 if (f_rail != t_rail or dist_m >= 180) else 180
 
     med_hubs = {"rondo srodka", "glogowska/hetmanska", "glogowska / hetmanska", "hetmanska/glogowska", "most teatralny", "ogrody"}
     if (fn in med_hubs and tn == fn) or ("glogowska" in fn and "hetmanska" in fn and "glogowska" in tn and "hetmanska" in tn):
@@ -539,12 +543,18 @@ def _infer_ska_zone(stop_name: str, lat: float, lon: float) -> str:
 
 
 def get_warsaw_today() -> dt.date:
-    if ZoneInfo is not None:
-        try:
-            return dt.datetime.now(ZoneInfo("Europe/Warsaw")).date()
-        except Exception:
-            pass
-    return (dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=1)).date()
+    return _common_get_warsaw_today()
+
+
+def stop_time_flags(r):
+    pickup_type = int(r.get("pickup_type") or 0)
+    drop_off_type = int(r.get("drop_off_type") or 0)
+    flags = (
+        (1 if (pickup_type == 3 or drop_off_type == 3) else 0)
+        | (2 if pickup_type == 1 else 0)
+        | (4 if drop_off_type == 1 else 0)
+    )
+    return flags
 
 
 def build_service_masks_64(
@@ -731,13 +741,7 @@ def parse_ztm_feed(
             if arr_sec is None:
                 continue
             dep_sec = dep if dep is not None else arr_sec
-            pickup_type = int(r.get("pickup_type") or 0)
-            drop_off_type = int(r.get("drop_off_type") or 0)
-            flags = (
-                (1 if (pickup_type == 3 or drop_off_type == 3) else 0)
-                | (2 if pickup_type == 1 else 0)
-                | (4 if drop_off_type == 1 else 0)
-            )
+            flags = stop_time_flags(r)
             if on_demand_stop_ids is not None and (flags & 1) != 0:
                 on_demand_stop_ids.add(sid)
             st_by_trip[tid].append((seq, sid, arr_sec, dep_sec, flags))
@@ -779,13 +783,24 @@ def parse_ztm_feed(
                 pts.sort(key=lambda x: x[0])
                 shapes[f"{id_prefix}{shid}"] = simplify_shape_dp(pts, SHAPE_SIMPLIFY_METERS)
 
-        for r in read_zip_csv(zf, "transfers.txt"):
-            f_id = r.get("from_stop_id", "")
-            t_id = r.get("to_stop_id", "")
-            if f_id in stops and t_id in stops and f_id != t_id:
-                raw_transfers.append((f_id, t_id, int(r.get("min_transfer_time") or 120)))
+        read_transfer_rules(zf, raw_transfers, lambda sid: sid if sid in stops else None)
 
     return ztm_route_short_names
+
+
+def read_transfer_rules(zf, raw_transfers, resolve):
+    for row in read_zip_csv(zf, "transfers.txt"):
+        # A trip-specific rule must never block all other services at the stop.
+        if any(row.get(k) for k in ("from_trip_id", "to_trip_id", "from_route_id", "to_route_id")):
+            continue
+        origin = resolve(row.get("from_stop_id", ""))
+        target = resolve(row.get("to_stop_id", ""))
+        if not origin or not target:
+            continue
+        if row.get("transfer_type") == "3":
+            raw_transfers.append((origin, target, -1))
+        elif origin != target:
+            raw_transfers.append((origin, target, int(row.get("min_transfer_time") or 120)))
 
 
 def parse_rail_feed(
@@ -795,6 +810,7 @@ def parse_rail_feed(
     routes: dict[str, RouteRec],
     trips: list[TripRec],
     shapes: dict[str, list[tuple[int, float, float]]],
+    raw_transfers: list[tuple[str, str, int]],
 ) -> tuple[int, int]:
     """Добавляет KW/Polregio в радиусе 40 км от Познани и в окне [today..today+60]."""
     with zipfile.ZipFile(rail_zip_path, "r") as zf:
@@ -871,7 +887,7 @@ def parse_rail_feed(
             if arr_sec is None:
                 continue
             dep_sec = dep if dep is not None else arr_sec
-            st_by_trip[tid].append((seq, sid, arr_sec, dep_sec, 0))
+            st_by_trip[tid].append((seq, sid, arr_sec, dep_sec, stop_time_flags(r)))
 
         used_stops: set[str] = set()
         used_routes: set[str] = set()
@@ -899,7 +915,7 @@ def parse_rail_feed(
                 headsign=(t.get("trip_headsign") or last_name).strip(),
                 direction_id=int(t.get("direction_id") or 0),
                 shape_id=(RAIL_ID_PREFIX + shid) if shid else "",
-                wheelchair=int(t.get("wheelchair_accessible") or 1),
+                wheelchair=int(t.get("wheelchair_accessible") or 0),
                 stop_times=pref_sts,
             ))
             added_trips += 1
@@ -954,6 +970,7 @@ def parse_rail_feed(
                 pts.sort(key=lambda x: x[0])
                 shapes[RAIL_ID_PREFIX + shid] = simplify_shape_dp(pts, SHAPE_SIMPLIFY_METERS)
 
+        read_transfer_rules(zf, raw_transfers, lambda sid: RAIL_ID_PREFIX + sid if sid in used_stops else None)
         return len(used_stops), added_trips
 
 
@@ -965,6 +982,7 @@ def parse_ska_feed(
     routes: dict[str, RouteRec],
     trips: list[TripRec],
     shapes: dict[str, list[tuple[int, float, float]]],
+    raw_transfers: list[tuple[str, str, int]],
     on_demand_stop_ids: set[str] | None = None,
 ) -> tuple[int, int, int]:
     """Добавляет SKA (400–499, дедупликация с ZTM по номеру и общим остановкам <= 25 м)."""
@@ -1026,13 +1044,7 @@ def parse_ska_feed(
             if arr_sec is None:
                 continue
             dep_sec = dep if dep is not None else arr_sec
-            pickup_type = int(r.get("pickup_type") or 0)
-            drop_off_type = int(r.get("drop_off_type") or 0)
-            flags = (
-                (1 if (pickup_type == 3 or drop_off_type == 3) else 0)
-                | (2 if pickup_type == 1 else 0)
-                | (4 if drop_off_type == 1 else 0)
-            )
+            flags = stop_time_flags(r)
             st_by_trip[tid].append((seq, sid, arr_sec, dep_sec, flags))
 
         ztm_by_folded: dict[str, list[StopRec]] = defaultdict(list)
@@ -1117,7 +1129,7 @@ def parse_ska_feed(
                 headsign=(t.get("trip_headsign") or last_name).strip(),
                 direction_id=int(t.get("direction_id") or 0),
                 shape_id=(SKA_ID_PREFIX + shid) if shid else "",
-                wheelchair=int(t.get("wheelchair_accessible") or 1),
+                wheelchair=int(t.get("wheelchair_accessible") or 0),
                 stop_times=mapped_sts,
             ))
 
@@ -1135,6 +1147,7 @@ def parse_ska_feed(
                 pts.sort(key=lambda x: x[0])
                 shapes[SKA_ID_PREFIX + shid] = simplify_shape_dp(pts, SHAPE_SIMPLIFY_METERS)
 
+        read_transfer_rules(zf, raw_transfers, stop_id_map.get)
         return new_stops, len(used_routes), len(valid_tids)
 
 
@@ -1173,6 +1186,9 @@ def build_hybrid_artifacts(
     next_ztm_zip_path: Path | None = None,
     transition_date: dt.date | None = None,
     today_override: dt.date | None = None,
+    source_hashes: dict | None = None,
+    rail_source_url: str | None = None,
+    rail_retrieved_at: str | None = None,
 ) -> dict:
     output_dir.mkdir(parents=True, exist_ok=True)
     today = today_override or get_warsaw_today()
@@ -1241,7 +1257,7 @@ def build_hybrid_artifacts(
     rail_trips_count = 0
     if rail_zip_path is not None and rail_zip_path.exists():
         print(f"Merging regional rail GTFS (KW + Polregio, <=40 km) from {rail_zip_path}...")
-        rail_stops_count, rail_trips_count = parse_rail_feed(rail_zip_path, today, stops, routes, trips, shapes)
+        rail_stops_count, rail_trips_count = parse_rail_feed(rail_zip_path, today, stops, routes, trips, shapes, raw_transfers)
         print(f"Merged rail: {rail_stops_count} stops, {rail_trips_count} trips.")
 
     ska_stops_count = 0
@@ -1250,7 +1266,7 @@ def build_hybrid_artifacts(
     if ska_zip_path is not None and ska_zip_path.exists():
         print(f"Merging Swarzędz SKA GTFS (400-499, deduplicated) from {ska_zip_path}...")
         ska_stops_count, ska_routes_count, ska_trips_count = parse_ska_feed(
-            ska_zip_path, today, ztm_short_names, stops, routes, trips, shapes,
+            ska_zip_path, today, ztm_short_names, stops, routes, trips, shapes, raw_transfers,
             on_demand_stop_ids=on_demand_stop_ids,
         )
         print(f"Merged external SKA: {ska_stops_count} stops, {ska_routes_count} routes, {ska_trips_count} trips.")
@@ -1318,7 +1334,7 @@ def build_hybrid_artifacts(
     routes_ui_rows: list[tuple[int, str, str, str, int, str | None, str | None, str, str, str | None]] = []
 
     # Группировка рейсов в паттерны: (route_ui_idx, tuple(stop_indices))
-    pattern_trips_map: dict[tuple[int, tuple[int, ...]], list[TripRec]] = defaultdict(list)
+    pattern_trips_map: dict[tuple[int, tuple[int, ...], bytes], list[TripRec]] = defaultdict(list)
     for tr in trips:
         r = routes[tr.route_id]
         canon_shape = shape_id_map.get(tr.shape_id, "")
@@ -1340,9 +1356,11 @@ def build_hybrid_artifacts(
                 canon_shape if canon_shape else None,
             ))
         stop_seq = tuple(stop_id_to_idx[sid] for _, sid, _, _, _ in tr.stop_times)
-        pattern_trips_map[(rui_idx, stop_seq)].append(tr)
+        # A vehicle that skips a drop-off cannot dominate the next one that serves it.
+        restrictions = bytes(flags & 6 for _, _, _, _, flags in tr.stop_times)
+        pattern_trips_map[(rui_idx, stop_seq, restrictions)].append(tr)
 
-    sorted_pattern_keys = sorted(pattern_trips_map.keys(), key=lambda k: (k[0], k[1]))
+    sorted_pattern_keys = sorted(pattern_trips_map)
     num_patterns = len(sorted_pattern_keys)
 
     pattern_stop_offsets = [0]
@@ -1366,11 +1384,13 @@ def build_hybrid_artifacts(
     trip_first_dep_sec: list[int] = []
     trip_stop_time_offsets = [0]
     trip_pattern_idx: list[int] = []
+    accessibility = bytearray()
+    time_flags = bytearray()
     stop_times_delta: list[int] = []
     rt_pairs: list[tuple[int, int]] = []
 
     for p_idx, p_key in enumerate(sorted_pattern_keys):
-        rui_idx, stop_seq = p_key
+        rui_idx, stop_seq, _ = p_key
         pattern_route_ui_idx.append(rui_idx)
         pattern_stops.extend(stop_seq)
         pattern_stop_offsets.append(len(pattern_stops))
@@ -1391,13 +1411,14 @@ def build_hybrid_artifacts(
             trip_service_masks.append(signed_mask)
             trip_first_dep_sec.append(first_dep)
             trip_pattern_idx.append(p_idx)
+            accessibility.append(tr.wheelchair)
             rt_pairs.append((fnv1a_64_signed(tr.trip_id), t_idx))
 
             for _, _, arr_sec, dep_sec, st_flags in tr.stop_times:
                 arr_d = max(0, min(65535, arr_sec - first_dep))
                 dep_d = max(0, min(65535, dep_sec - first_dep))
                 stop_times_delta.append(((dep_d & 0xFFFF) << 16) | (arr_d & 0xFFFF))
-                # Сохраняем биты on_demand/no_pickup/no_dropoff на остановках, если нужно
+                time_flags.append(st_flags)
             trip_stop_time_offsets.append(len(stop_times_delta))
 
         pattern_trip_offsets.append(len(trip_service_masks))
@@ -1420,18 +1441,25 @@ def build_hybrid_artifacts(
         except Exception as exc:
             print(f"WARNING: Could not load pedestrian graph {pedestrian_graph_path}: {exc}")
 
-    transfer_adj: list[dict[int, int]] = [{} for _ in range(num_stops)]
+    transfer_adj: list[dict[int, tuple[int, int, int]]] = [{} for _ in range(num_stops)]
+    blocked = set()
     for f_id, t_id, min_t in raw_transfers:
         fi = stop_id_to_idx.get(f_id)
         ti = stop_id_to_idx.get(t_id)
-        if fi is None or ti is None or fi == ti:
+        if fi is None or ti is None:
+            continue
+        if min_t < 0:
+            blocked.add((fi, ti))
+            transfer_adj[fi].pop(ti, None)
+            continue
+        if (fi, ti) in blocked:
             continue
         dist_m = round(haversine_meters(stops[f_id].lat, stops[f_id].lon, stops[t_id].lat, stops[t_id].lon))
         hub_min = poznan_hub_min_transfer_sec(f_id, stops[f_id].stop_name, t_id, stops[t_id].stop_name, dist_m)
-        w = max(min_t, hub_min) if hub_min is not None else min_t
+        w = max(min_t, hub_min or 0, math.ceil(dist_m / WALKING_SPEED_MPS))
         prev = transfer_adj[fi].get(ti)
-        if prev is None or w < prev:
-            transfer_adj[fi][ti] = w
+        if prev is None or w < prev[0]:
+            transfer_adj[fi][ti] = (w, dist_m, max(min_t, hub_min or 0))
 
     # Пространственная сетка для 350 м (город) и 700 м (ж/д) + кластеры с тем же именем
     grid: dict[tuple[int, int], list[int]] = defaultdict(list)
@@ -1451,7 +1479,7 @@ def build_hybrid_artifacts(
         for d_lat in (-2, -1, 0, 1, 2):
             for d_lon in (-2, -1, 0, 1, 2):
                 for t_idx in grid.get((c_lat + d_lat, c_lon + d_lon), ()):
-                    if t_idx == s_idx or t_idx in transfer_adj[s_idx]:
+                    if t_idx == s_idx or t_idx in transfer_adj[s_idx] or (s_idx, t_idx) in blocked:
                         continue
                     tt = stops[sorted_stop_ids[t_idx]]
                     same_group = stop_group_ids[s_idx] == stop_group_ids[t_idx]
@@ -1470,12 +1498,14 @@ def build_hybrid_artifacts(
                         hub_min = poznan_hub_min_transfer_sec(sid, st.stop_name, tt.stop_id, tt.stop_name, dist_int)
                         if hub_min is not None:
                             walk_sec = max(walk_sec, hub_min)
-                        transfer_adj[s_idx][t_idx] = walk_sec
+                        transfer_adj[s_idx][t_idx] = (walk_sec, dist_int, hub_min or 0)
 
     transfer_offsets = [0]
+    transfer_details = bytearray()
     transfer_data: list[int] = []
     for s_idx in range(num_stops):
-        for t_idx, walk_sec in sorted(transfer_adj[s_idx].items()):
+        for t_idx, (walk_sec, meters, minimum) in sorted(transfer_adj[s_idx].items()):
+            transfer_details.extend(struct.pack("<ii", meters, minimum))
             packed = ((t_idx & 0xFFFFFFFF) << 32) | (walk_sec & 0xFFFFFFFF)
             transfer_data.append(packed)
         transfer_offsets.append(len(transfer_data))
@@ -1534,6 +1564,15 @@ def build_hybrid_artifacts(
         buf.extend(struct.pack(f"<{len(rt_trip_indices)}i", *rt_trip_indices))
     _pad_to_8(buf)
 
+    # Optional CRC-covered trailer. Existing PYRT v1 readers use the original offsets.
+    buf.extend(b"RFL1")
+    buf.extend(accessibility)
+    buf.extend(time_flags)
+    buf.extend(transfer_details)
+    buf.extend(struct.pack("<I", len(blocked)))
+    for fi, ti in sorted(blocked):
+        buf.extend(struct.pack("<ii", fi, ti))
+    _pad_to_8(buf)
     total_size = len(buf)
     struct.pack_into(
         "<4sIiI12i",
@@ -1675,6 +1714,7 @@ def build_hybrid_artifacts(
         "base_epoch_day": base_epoch_day,
         "format_version": HYBRID_FORMAT_VERSION,
         "ztm_zip_sha256": resolved_zip_sha256,
+        "source_hashes": source_hashes,
         "ztm_etag": ztm_etag,
         "ztm_last_modified": ztm_last_modified,
         "feed_version": resolved_feed_version,
@@ -1698,6 +1738,8 @@ def build_hybrid_artifacts(
         "ska_routes_count": ska_routes_count,
         "ska_trips_count": ska_trips_count,
         "attributions": attributions_meta,
+        "rail_source": rail_source_metadata(rail_zip_path, rail_source_url, rail_retrieved_at)
+        if rail_trips_count and rail_zip_path else None,
     }
     (output_dir / "version.json").write_text(json.dumps(metadata, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return metadata
@@ -1743,11 +1785,7 @@ def extract_gtfs_attributions(
 
 
 def sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as f:
-        while chunk := f.read(128 * 1024):
-            h.update(chunk)
-    return h.hexdigest()
+    return _common_sha256_file(path)
 
 
 def extract_feed_version(zip_path: Path) -> str:
@@ -1806,7 +1844,19 @@ def write_github_output(output_path: Path | None, values: dict[str, str]) -> Non
             f.write(f"{k}={v}\n")
 
 
-def download_rail_gtfs_with_fallback(dest: Path) -> Path | None:
+def rail_source_metadata(path: Path, url: str | None, retrieved_at: str | None) -> dict:
+    # feed_version may be an opaque identifier. Never substitute the build date.
+    with zipfile.ZipFile(path) as archive:
+        row = next(read_zip_csv(archive, "feed_info.txt"), {})
+    return {
+        "url": url,
+        "retrieved_at": retrieved_at,
+        "feed_version": (row.get("feed_version") or "").strip() or None,
+        "publisher": (row.get("feed_publisher_name") or "").strip() or None,
+    }
+
+
+def download_rail_gtfs_with_fallback(dest: Path) -> tuple[Path | None, str | None, str | None]:
     for label, url in (
         ("Polish Trains (KW + Polregio)", POLISH_TRAINS_GTFS_URL),
         ("Koleje Wielkopolskie Direct", KW_FALLBACK_GTFS_URL),
@@ -1814,10 +1864,10 @@ def download_rail_gtfs_with_fallback(dest: Path) -> Path | None:
         try:
             print(f"Downloading {label} GTFS from {url}...")
             download_gtfs_zip(url, dest)
-            return dest
+            return dest, url, dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         except Exception as exc:
             print(f"WARNING: Failed to download {label} GTFS: {exc}")
-    return None
+    return None, None, None
 
 
 def download_ska_gtfs_with_fallback(dest: Path, custom_url: str | None = None) -> Path | None:
@@ -1869,17 +1919,17 @@ def run_self_test() -> None:
             )
             zf.writestr(
                 "trips.txt",
-                "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n"
-                "10,SVC1,T_LATE,Blazejewa,0,SH1\n"
-                "10,SVC1,T_EARLY,Blazejewa,0,SH1\n"
+                "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id,wheelchair_accessible\n"
+                "10,SVC1,T_LATE,Blazejewa,0,SH1,2\n"
+                "10,SVC1,T_EARLY,Blazejewa,0,SH1,1\n"
                 "10,SVC_OLD,T_EXPIRED,Blazejewa,0,SH1\n"
                 "401,SVC1,T_SPK,Swarzedz,0,SH1\n",
             )
             zf.writestr(
                 "stop_times.txt",
                 "trip_id,arrival_time,departure_time,stop_id,stop_sequence,pickup_type,drop_off_type\n"
-                "T_LATE,09:00:00,09:00:00,S1,1,0,0\n"
-                "T_LATE,09:04:00,09:04:00,S2,2,0,0\n"
+                "T_LATE,09:00:00,09:00:00,S1,1,1,0\n"
+                "T_LATE,09:04:00,09:04:00,S2,2,0,1\n"
                 "T_EARLY,08:00:00,08:00:00,S1,1,0,0\n"
                 "T_EARLY,08:04:00,08:04:00,S2,2,0,0\n"
                 "T_EXPIRED,10:00:00,10:00:00,S1,1,0,0\n"
@@ -1895,10 +1945,14 @@ def run_self_test() -> None:
                 "SH1,52.4117,16.9127,3\n",
             )
 
+            zf.writestr("transfers.txt",
+                        "from_stop_id,to_stop_id,transfer_type,min_transfer_time\n"
+                        "S1,S2,3,\nS2,S1,2,600\n")
+
         out_dir = tmp_path / "out"
         meta = build_hybrid_artifacts(ztm_zip, out_dir)
         assert meta["trips_count"] == 3, f"Expected 3 active trips (expired dropped), got {meta['trips_count']}"
-        assert meta["patterns_count"] == 2
+        assert meta["patterns_count"] == 3
         assert meta["stops_count"] == 2  # S3 unused in trips
         assert meta["ska_routes_count"] == 1 and meta["ska_trips_count"] == 1 and meta["ska_stops_count"] == 2
 
@@ -1919,9 +1973,18 @@ def run_self_test() -> None:
         s_flags = struct.unpack_from(f"<{n_stops}i", raw, off_s + (n_stops + 1 + total_sp) * 4)
         assert (s_flags[0] & (1 << 4)) == 0 and (s_flags[1] & (1 << 4)) != 0, f"Expected S2 on_demand bit set, got {s_flags}"
 
-        # Check trips sorted by departure within pattern 0 (T_EARLY 28800 before T_LATE 32400)
+        # Trips with different pickup/drop-off rules have separate patterns.
         first_deps = struct.unpack_from(f"<{n_trips}i", raw, off_t + n_trips * 8)
         assert first_deps[:2] == (28800, 32400), f"Expected sorted departures, got {first_deps}"
+
+        tail = (off_rt + 12 * n_trips + 7) & ~7
+        assert raw[tail:tail+4] == b"RFL1"
+        assert raw[tail+4:tail+7] == bytes([1, 2, 0])
+        assert raw[tail+7:tail+13] == bytes([0, 0, 2, 4, 0, 1])
+        assert n_tr == 1 and struct.unpack_from("<iii", raw, off_tr + 8) == (0, 0, 1)
+        meters, minimum, count, fi, ti = struct.unpack_from("<iiIii", raw, tail + 13)
+        assert 400 < meters < 600 and minimum == 600
+        assert (count, fi, ti) == (1, 0, 1)
 
         # Check RtLookup binary search
         rt_hashes = struct.unpack_from(f"<{n_trips}q", raw, off_rt)
@@ -1974,7 +2037,7 @@ def run_self_test() -> None:
             zf.writestr(
                 "trips.txt",
                 "route_id,service_id,trip_id,trip_headsign,direction_id,shape_id\n"
-                "10,SVC1,T_EARLY,Blazejewa,0,SH1\n",
+                "10,SVC1,T_EARLY,Blazejewa,0,SH1,1\n",
             )
             zf.writestr(
                 "stop_times.txt",
@@ -2038,6 +2101,7 @@ def main() -> None:
     existing_etag = None
     existing_last_modified = None
     existing_feed_version = "n/a"
+    existing_meta = {}
     existing_format_version = 0
     existing_base_epoch_day = 0
     if args.existing_version_json is not None and args.existing_version_json.exists():
@@ -2065,6 +2129,34 @@ def main() -> None:
     )
 
     with tempfile.TemporaryDirectory() as tmp:
+        rail_source_url = rail_retrieved_at = None
+        rail_zip_path = args.rail_zip
+        if rail_zip_path is None and not args.no_rail:
+            rail_zip_path, rail_source_url, rail_retrieved_at = download_rail_gtfs_with_fallback(Path(tmp) / "rail_gtfs.zip")
+
+        ska_zip_path = args.ska_zip
+        if ska_zip_path is None and not args.no_ska:
+            custom_ska = args.ska_url or os.environ.get("SKA_GTFS_URL")
+            ska_zip_path = download_ska_gtfs_with_fallback(Path(tmp) / "ska_gtfs.zip", custom_url=custom_ska)
+
+        # Check all auxiliary inputs before any ZTM header, 304 or checksum shortcut.
+        source_hashes = {
+            "routing_schema": "RFL1",
+            "rail": sha256_file(rail_zip_path) if rail_zip_path else None,
+            "ska": sha256_file(ska_zip_path) if ska_zip_path else None,
+            "pedestrian": sha256_file(args.pedestrian_graph) if args.pedestrian_graph else None,
+        }
+        previous = existing_meta.get("source_hashes") or {}
+        # A temporary download failure must not by itself trigger a reduced release.
+        comparable = dict(source_hashes)
+        if not args.no_rail and rail_zip_path is None:
+            comparable["rail"] = previous.get("rail")
+        if not args.no_ska and ska_zip_path is None:
+            comparable["ska"] = previous.get("ska")
+        if not args.pedestrian_graph:
+            comparable["pedestrian"] = previous.get("pedestrian")
+        can_skip_unchanged = can_skip_unchanged and previous == comparable
+
         zip_path = args.zip
         next_ztm_zip_path: Path | None = None
         transition_date: dt.date | None = None
@@ -2093,9 +2185,8 @@ def main() -> None:
             else:
                 if can_skip_unchanged and (existing_etag or existing_last_modified):
                     head_etag, head_last_mod = fetch_remote_headers(ZTM_GTFS_URL)
-                    if (head_etag and existing_etag and head_etag == existing_etag) or (
-                        head_last_mod and existing_last_modified and head_last_mod == existing_last_modified
-                    ):
+                    if (head_etag == existing_etag if head_etag and existing_etag else
+                            head_last_mod and head_last_mod == existing_last_modified):
                         print(f"ZTM GTFS headers unchanged (ETag={head_etag}). Skipping rebuild.")
                         write_job_summary(summary_path, check_time_utc, existing_feed_version, existing_zip_sha256 or "n/a", "Без изменений", False)
                         write_github_output(gh_output_path, {"updated": "false", "feed_version": existing_feed_version, "ztm_zip_sha256": existing_zip_sha256 or ""})
@@ -2131,25 +2222,19 @@ def main() -> None:
             write_github_output(gh_output_path, {"updated": "false", "feed_version": feed_version, "ztm_zip_sha256": ztm_zip_sha256})
             return
 
-        rail_zip_path = args.rail_zip
-        if rail_zip_path is None and not args.no_rail:
-            rail_zip_path = download_rail_gtfs_with_fallback(Path(tmp) / "rail_gtfs.zip")
-
-        ska_zip_path = args.ska_zip
-        if ska_zip_path is None and not args.no_ska:
-            custom_ska = args.ska_url or os.environ.get("SKA_GTFS_URL")
-            ska_zip_path = download_ska_gtfs_with_fallback(Path(tmp) / "ska_gtfs.zip", custom_url=custom_ska)
-
         meta = build_hybrid_artifacts(
             zip_path=zip_path,
             output_dir=args.output_dir,
             rail_zip_path=rail_zip_path,
+            rail_source_url=rail_source_url,
+            rail_retrieved_at=rail_retrieved_at,
             ska_zip_path=ska_zip_path,
             ztm_zip_sha256=ztm_zip_sha256,
             ztm_etag=ztm_etag,
             ztm_last_modified=ztm_last_modified,
             feed_version=feed_version,
             pedestrian_graph_path=args.pedestrian_graph,
+            source_hashes=source_hashes,
             next_ztm_zip_path=next_ztm_zip_path,
             transition_date=transition_date,
         )
@@ -2160,4 +2245,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # Gradle captures stdout via a pipe, which can default to CP1251 on Windows.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     main()

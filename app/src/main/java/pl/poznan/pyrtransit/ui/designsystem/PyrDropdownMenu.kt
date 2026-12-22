@@ -44,7 +44,7 @@ data class PyrDropdownOption<T>(
 )
 
 /**
- * UI Kit Component #5a: Выпадающий список `PyrDropdownMenu` в цветах `SurfaceElevated` с `1.dp` обводкой.
+ * Выпадающий список `PyrDropdownMenu` в цветах `SurfaceElevated` с `1.dp` обводкой.
  */
 @Composable
 fun <T> PyrDropdownMenu(
@@ -117,7 +117,7 @@ fun <T> PyrDropdownMenu(
 }
 
 /**
- * UI Kit Component #5b: Поле выбора с выпадающим меню `PyrDropdownSelector`
+ * Поле выбора с выпадающим меню `PyrDropdownSelector`
  * (выбор языка `PL / EN / RU / UK / DE`, темы оформления, параметров сортировки).
  */
 @Composable

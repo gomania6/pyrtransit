@@ -9,16 +9,17 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
-import pl.poznan.pyrtransit.data.local.DatabaseHolder
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.logging.AppLog
+import pl.poznan.pyrtransit.data.common.AtomicFiles
+import pl.poznan.pyrtransit.data.common.ConditionalTextResult
+import pl.poznan.pyrtransit.data.common.HttpUtils
 import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
 import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
 import java.io.BufferedReader
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.StringReader
-import java.util.zip.GZIPInputStream
 
 /**
  * Офлайн-репозиторий словаря транспортных средств ZTM Poznań (`vehicle_dictionary.csv`).
@@ -118,7 +119,9 @@ class VehicleDictionaryRepository(
             }
             lastAttemptEpochMs = nowMs
 
-            val csvText = runCatching { fetchCsvText(AppConfig.ZTM_VEHICLE_DICTIONARY_URL) }.getOrNull()
+            val csvText = suspendRunCatching { fetchCsvText(AppConfig.ZTM_VEHICLE_DICTIONARY_URL) }
+                .onFailure { AppLog.w(TAG, "Не удалось загрузить словарь бортов ZTM", it) }
+                .getOrNull()
             if (csvText.isNullOrBlank()) {
                 return@withContext loadedVehicleCount > 0
             }
@@ -150,48 +153,16 @@ class VehicleDictionaryRepository(
     }
 
     internal fun persistAtomically(csvText: String, timestampMs: Long = System.currentTimeMillis()) {
-        filesDir.mkdirs()
-        val tmpFile = File(filesDir, "${AppConfig.LOCAL_VEHICLE_DICTIONARY_FILENAME}.tmp")
-        try {
-            tmpFile.writeText(csvText, Charsets.UTF_8)
-            DatabaseHolder.atomicReplaceFile(tmpFile, cacheFile)
-            runCatching { cacheFile.setLastModified(timestampMs) }
-        } finally {
-            if (tmpFile.exists()) {
-                runCatching { tmpFile.delete() }
-            }
-        }
+        AtomicFiles.writeTextAtomically(cacheFile, csvText)
+        runCatching { cacheFile.setLastModified(timestampMs) }
     }
 
-    private fun fetchCsvText(url: String): String? {
-        val request = Request.Builder()
-            .url(url)
-            .header("Accept", "text/csv, text/plain, */*")
-            .header("Accept-Encoding", "gzip")
-            .header("User-Agent", "PyrTransit-Poznan/1.0 (Android)")
-            .build()
-
-        okHttpClient.newCall(request).execute().use { resp ->
-            if (!resp.isSuccessful) return null
-            val body = resp.body ?: return null
-            val isGzip = resp.header("Content-Encoding").equals("gzip", ignoreCase = true)
-            val stream = if (isGzip) GZIPInputStream(body.byteStream()) else body.byteStream()
-            return stream.use { readLimitedUtf8(it, MAX_CSV_BYTES) }
+    private fun fetchCsvText(url: String): String? =
+        when (val result = HttpUtils.fetchLimitedUtf8(okHttpClient, url, "text/csv, text/plain, */*", MAX_CSV_BYTES)) {
+            is ConditionalTextResult.Content -> result.text
+            ConditionalTextResult.NotModified,
+            is ConditionalTextResult.Failure -> null
         }
-    }
-
-    private fun readLimitedUtf8(input: java.io.InputStream, maxBytes: Int): String {
-        val out = ByteArrayOutputStream(24 * 1024)
-        val buf = ByteArray(8192)
-        var total = 0
-        while (total < maxBytes) {
-            val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
-            if (read <= 0) break
-            out.write(buf, 0, read)
-            total += read
-        }
-        return out.toString("UTF-8")
-    }
 
     internal data class ParsedDictionary(
         val table: ShortArray,
@@ -199,6 +170,7 @@ class VehicleDictionaryRepository(
     )
 
     companion object {
+        private const val TAG = "VehicleDictionaryRepo"
         const val TABLE_SIZE = 10_000
         /** Интервал фоновой синхронизации словаря бортов: 5 дней (в диапазоне 3–7 дней) */
         const val SYNC_INTERVAL_MS = 5L * 24L * 60L * 60L * 1000L

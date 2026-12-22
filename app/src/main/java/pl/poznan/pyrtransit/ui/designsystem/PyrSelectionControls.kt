@@ -3,13 +3,19 @@ package pl.poznan.pyrtransit.ui.designsystem
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -33,12 +39,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * UI Kit Component #4a: Единый тумблер `PyrSwitch` с фирменным акцентом и тактильным откликом.
+ * Единый тумблер `PyrSwitch` с фирменным акцентом и тактильным откликом.
  */
 @Composable
 fun PyrSwitch(
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
+    onCheckedChange: ((Boolean) -> Unit)?,
     modifier: Modifier = Modifier,
     enabled: Boolean = true
 ) {
@@ -46,16 +52,22 @@ fun PyrSwitch(
     val haptic = LocalHapticFeedback.current
     Switch(
         checked = checked,
-        onCheckedChange = { next ->
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onCheckedChange(next)
+        onCheckedChange = onCheckedChange?.let { change ->
+            { next ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                change(next)
+            }
         },
+        thumbContent = if (checked) {
+            { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+        } else null,
         enabled = enabled,
         modifier = modifier,
         colors = SwitchDefaults.colors(
             checkedThumbColor = tokens.onAccentPrimary,
             checkedTrackColor = tokens.accentPrimary,
             checkedBorderColor = tokens.accentPrimary,
+            checkedIconColor = tokens.accentPrimary,
             uncheckedThumbColor = tokens.textSecondary,
             uncheckedTrackColor = tokens.surfaceInput,
             uncheckedBorderColor = tokens.borderSubtle
@@ -77,18 +89,19 @@ fun PyrSwitchRow(
 ) {
     val tokens = PyrTokens.current
     val haptic = LocalHapticFeedback.current
+    val spaciousText = LocalDensity.current.fontScale >= 1.3f
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable {
+            .toggleable(value = checked, role = Role.Switch) { next ->
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                onCheckedChange(!checked)
+                onCheckedChange(next)
             }
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (leadingIcon != null) {
+        if (leadingIcon != null && !spaciousText) {
             leadingIcon()
         }
         Column(modifier = Modifier.weight(1f)) {
@@ -104,7 +117,7 @@ fun PyrSwitchRow(
                 color = tokens.textSecondary
             )
         }
-        PyrSwitch(checked = checked, onCheckedChange = onCheckedChange)
+        PyrSwitch(checked = checked, onCheckedChange = null)
     }
 }
 
@@ -116,7 +129,7 @@ data class PyrSegmentOption<T>(
 )
 
 /**
- * UI Kit Component #4b: Горизонтальный сегментированный ряд `PyrSegmentedRow`.
+ * Горизонтальный сегментированный ряд `PyrSegmentedRow`.
  *
  * Используется для фильтров (`Wszystkie / Tramwaje / Autobusy`), лимитов ходьбы (`5 / 10 / 15 min`),
  * выбора тарифной льготы (`Normalny / Ulgowy`) и вкладок категорий (*Tramwaje / Autobusy / Pociągi*).
@@ -134,7 +147,8 @@ fun <T> PyrSegmentedRow(
 ) {
     val tokens = PyrTokens.current
     val haptic = LocalHapticFeedback.current
-    val rowModifier = if (scrollable && !equalWidth) {
+    val useWeights = equalWidth && LocalDensity.current.fontScale < 1.15f
+    val rowModifier = if (!useWeights && (scrollable || equalWidth)) {
         modifier.horizontalScroll(rememberScrollState())
     } else {
         modifier
@@ -175,11 +189,12 @@ fun <T> PyrSegmentedRow(
                 border = BorderStroke(PyrSpacing.BorderWidth, borderColor),
                 shadowElevation = if (elevated) 3.dp else 0.dp,
                 modifier = Modifier
-                    .then(if (equalWidth) Modifier.weight(1f) else Modifier)
-                    .height(if (compact) 32.dp else 38.dp)
+                    .semantics { this.selected = isSelected }
+                    .then(if (useWeights) Modifier.weight(1f) else Modifier)
+                    .heightIn(min = if (compact) 32.dp else 38.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = if (compact) 10.dp else 12.dp),
+                    modifier = Modifier.padding(horizontal = if (compact && equalWidth) 4.dp else if (compact) 10.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
                 ) {

@@ -3,6 +3,7 @@ package pl.poznan.pyrtransit.domain.traffic
 import androidx.compose.runtime.Immutable
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.core.time.TransitTime
 import pl.poznan.pyrtransit.data.realtime.TripRealtimeUpdate
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
@@ -286,10 +287,10 @@ object CorridorTrafficAnalyzer {
  */
 object RushHourTrafficProfile {
 
-    private const val MORNING_START_SEC = 6 * 3600 + 45 * 60  // 06:45
-    private const val MORNING_END_SEC = 9 * 3600 + 15 * 60    // 09:15
-    private const val EVENING_START_SEC = 15 * 3600           // 15:00
-    private const val EVENING_END_SEC = 17 * 3600 + 45 * 60   // 17:45
+    private const val MORNING_START_SEC = 7 * 3600 + 15 * 60  // 07:15
+    private const val MORNING_END_SEC = 9 * 3600              // 09:00
+    private const val EVENING_START_SEC = 15 * 3600 + 15 * 60 // 15:15
+    private const val EVENING_END_SEC = 17 * 3600 + 30 * 60   // 17:30
 
     private const val PROFILE_MIN_DELAY_MIN = 8
     private const val PROFILE_MAX_DELAY_MIN = 12
@@ -370,8 +371,8 @@ object RushHourTrafficProfile {
         val startSec = leg.boardingStop.scheduledTimeSec
         val endSec = leg.alightingStop.scheduledTimeSec
         val midTimeSec = (startSec + endSec) / 2
-        val isMorning = isMorningRush(startSec) || isMorningRush(midTimeSec) || isMorningRush(endSec)
-        val isEvening = isEveningRush(startSec) || isEveningRush(midTimeSec) || isEveningRush(endSec)
+        val isMorning = isMorningRush(midTimeSec)
+        val isEvening = isEveningRush(midTimeSec)
         if (!isMorning && !isEvening) return null
 
         val matchedCorridor = detectCongestedCorridor(leg) ?: return null
@@ -391,26 +392,15 @@ object RushHourTrafficProfile {
                 return corridor.name
             }
         }
-        // Любой пригородный автобус (зоны B/C/D или линия >= 300), въезжающий/выезжающий в час пик
-        val hasSuburbanZone = leg.stops.any { it.zoneId.uppercase() in setOf("B", "C", "D") }
-        val lineNum = leg.routeShortName.trim().toIntOrNull()
-        val isSuburbanBusLine = lineNum != null && lineNum >= 300
-        if (hasSuburbanZone || isSuburbanBusLine) {
-            return "Linia podmiejska ${leg.routeShortName}"
-        }
         return null
     }
 }
 
-/**
- * Единая точка оценки пробок для сегмента и всей поездки:
- * 1. Приоритет — живая пробка по попутным автобусам из `GTFS-RT TripUpdate` (`CorridorTrafficAnalyzer`).
- * 2. Запасной/заблаговременный слой — офлайн-профиль часов пик (`RushHourTrafficProfile`), если включён в настройках.
- */
+/** Единая точка оценки пробок по статическому профилю часов пик (`TrafficPredictor` + `RushHourTrafficProfile`). */
 object JourneyTrafficEvaluator {
 
     const val TIGHT_TRAFFIC_TRANSFER_THRESHOLD_MIN = 6
-    val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+    val WARSAW_ZONE: ZoneId = TransitTime.WARSAW_ZONE
 
     fun resolveWarsawDate(epochSec: Long): LocalDate =
         Instant.ofEpochSecond(epochSec).atZone(WARSAW_ZONE).toLocalDate()
@@ -423,7 +413,17 @@ object JourneyTrafficEvaluator {
         rushHourEnabled: Boolean,
         liveDelaySecOverride: Int? = null
     ): TrafficDelayWarning? {
-        // Используем только статический профиль пробок в часы пик (без динамических GTFS-RT предупреждений)
+        // Для сегодняшних рейсов используем только реальные живые задержки из GTFS-RT (без статических домыслов)
+        if (!isFutureDay) {
+            return CorridorTrafficAnalyzer.analyzeLeg(
+                leg = leg,
+                snapshot = corridorSnapshot,
+                isFutureDay = false,
+                liveDelaySecOverride = liveDelaySecOverride
+            )
+        }
+
+        // Для планирования на будущие рабочие дни — офлайн-прогноз реальных часов пик (по середине сегмента)
         TrafficPredictor.predictForLeg(
             leg = leg,
             travelDate = travelDate,

@@ -102,7 +102,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
 import pl.poznan.pyrtransit.data.realtime.AlertTextSegment
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
@@ -142,7 +142,6 @@ import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.NightBusWhite
 import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
-import java.io.File
 import java.time.LocalTime
 import java.util.Locale
 
@@ -152,7 +151,7 @@ fun TimetablesScreen(
     onBack: () -> Unit,
     onOpenSync: () -> Unit,
     showBackButton: Boolean = true,
-    viewModel: TimetablesViewModel = koinViewModel()
+    viewModel: TimetablesViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val ztmAlerts by viewModel.ztmAlerts.collectAsStateWithLifecycle()
@@ -323,7 +322,6 @@ fun TimetablesScreen(
                     if (state.selectedRoute != null) {
                         RouteStopsView(
                             state = state,
-                            localMapFile = remember(state.selectedRoute?.routeId) { viewModel.getLocalMapFile() },
                             onSelectDayType = viewModel::selectDayType,
                             onSelectDirection = viewModel::selectDirection,
                             onSelectStop = viewModel::selectStop,
@@ -693,7 +691,6 @@ private fun ScheduleStopSearchCard(
 @Composable
 private fun RouteStopsView(
     state: TimetablesUiState,
-    localMapFile: File?,
     onSelectDayType: (TimetableDayType) -> Unit,
     onSelectDirection: (Int) -> Unit,
     onSelectStop: (StaticStopTimetable) -> Unit,
@@ -874,7 +871,6 @@ private fun RouteStopsView(
                 stops = currentDir.stops,
                 routePolyline = currentDir.routeShapePoints,
                 lineColorHex = lineColorHex,
-                localMapFile = localMapFile,
                 onSelectStop = onSelectStop,
                 modifier = Modifier.fillMaxSize()
             )

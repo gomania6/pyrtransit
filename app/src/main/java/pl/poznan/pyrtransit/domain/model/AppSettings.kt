@@ -69,7 +69,8 @@ enum class AppVisualStyle(val key: String) {
 enum class RoutePreference(val key: String) {
     CONVENIENT("convenient"),
     BEST("best"),
-    FASTEST("fastest");
+    FASTEST("fastest"),
+    FEWER_TRANSFERS("fewer_transfers");
 
     companion object {
         fun fromKey(key: String?): RoutePreference =
@@ -78,9 +79,9 @@ enum class RoutePreference(val key: String) {
 }
 
 enum class WalkingPace(val key: String, val speedMps: Double) {
-    SLOW("slow", 1.05),
+    SLOW("slow", 0.92),
     NORMAL("normal", RoutingConfig.WALK_SPEED_MPS),
-    FAST("fast", 1.60);
+    FAST("fast", 1.38);
 
     companion object {
         fun fromKey(key: String?): WalkingPace =
@@ -118,7 +119,10 @@ enum class TransportMode(val key: String, val gtfsRouteType: Int?) {
 
         fun matches(routeType: Int, shortName: String, enabled: Set<TransportMode>): Boolean {
             if (isNightLine(shortName) && NIGHT !in enabled) return false
-            val modeForType = when (routeType) {
+            return forRouteType(routeType) in enabled
+        }
+
+        fun forRouteType(routeType: Int): TransportMode = when (routeType) {
                 0, 900 -> TRAM
                 1, 400 -> SUBWAY
                 2, 100, 109 -> RAIL
@@ -127,8 +131,6 @@ enum class TransportMode(val key: String, val gtfsRouteType: Int?) {
                 11, 800 -> TROLLEYBUS
                 else -> BUS
             }
-            return modeForType in enabled
-        }
     }
 }
 
@@ -193,6 +195,7 @@ data class TripSettings(
     val enabledTransportModes: Set<TransportMode> = TransportMode.ALL,
     val excludeBuses: Boolean = false,
     val excludedLines: Set<String> = emptySet(),
+    val preferredTransport: TransportMode? = null,
     val preferredLines: Set<String> = emptySet(),
     val excludedZones: Set<String> = emptySet(),
     val excludedAgencies: Set<String> = emptySet(),
@@ -215,9 +218,7 @@ data class TripSettings(
 
     /**
      * Эффективный лимит времени пешего подхода/отхода (`walkDurationSeconds`) с обратной совместимостью:
-     * - пресеты `5 / 10 / 15 мин` откалиброваны по базовой скорости ~5 км/ч (`417 / 833 / 1250 м` по уличной сети),
-     *   пересчитанной в секунды модели [RoutingConfig.WALK_SPEED_MPS] (1.15 м/с включает запас на светофоры и переходы),
-     *   при сохранении влияния индивидуального темпа ходьбы [walkingPace];
+     * - время задаётся в минутах, темп определяет доступное расстояние;
      * - если legacy-клиент изменил только [maxOriginWalkMeters] (при дефолтном 10 мин), пересчитывается по темпу ходьбы.
      */
     fun effectiveAccessWalkDurationLimitSec(isNightWindow: Boolean = false): Int {
@@ -231,8 +232,7 @@ data class TripSettings(
         val daySec = if (isLegacyMetersOverride) {
             kotlin.math.ceil(maxOriginWalkMeters.coerceIn(300, 1250) / walkingPace.speedMps).toInt()
         } else {
-            val paceCalibration = RoutingConfig.ACCESS_WALK_REF_SPEED_MPS / RoutingConfig.WALK_SPEED_MPS
-            kotlin.math.ceil(clampedMin * 60.0 * paceCalibration).toInt()
+            clampedMin * 60
         }
         return if (isNightWindow) {
             maxOf(daySec, RoutingConfig.NIGHT_MAX_ACCESS_WALK_SECONDS)
@@ -307,6 +307,7 @@ data class TripSettings(
             if (excludeBuses) count++
             if (enabledTransportModes != TransportMode.ALL) count++
             if (excludedLines.isNotEmpty()) count++
+            if (preferredTransport != null) count++
             if (preferredLines.isNotEmpty()) count++
             if (excludedZones.isNotEmpty()) count++
             if (excludedAgencies.isNotEmpty()) count++

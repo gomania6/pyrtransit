@@ -1,10 +1,10 @@
 package pl.poznan.pyrtransit.domain.routing
 
-import android.util.Log
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import pl.poznan.pyrtransit.core.logging.AppLog
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
@@ -225,8 +225,8 @@ class RouteTimeline(
         return snap
     }
 
-    fun report(): String = RouteStage.values().mapNotNull { st ->
-        offsetMs(st)?.let { "%-34s +%8.1f ms".format(Locale.US, st.label, it) }
+    fun report(): String = RouteStage.entries.mapNotNull { stage ->
+        offsetMs(stage)?.let { "%-34s +%8.1f ms".format(Locale.US, stage.label, it) }
     }.joinToString("\n")
 
     companion object {
@@ -241,7 +241,7 @@ class RouteTimeline(
 
         /** Приёмник строк лога; в unit-тестах переопределяется. */
         @Volatile
-        var sink: (String) -> Unit = { line -> runCatching { Log.i(TAG, line) } }
+        var sink: (String) -> Unit = { line -> AppLog.i(TAG, line) }
 
         private fun emit(line: String) = sink(line)
 

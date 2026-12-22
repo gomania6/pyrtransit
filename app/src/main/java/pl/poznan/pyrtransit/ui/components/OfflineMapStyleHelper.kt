@@ -7,6 +7,9 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.Gravity
+import android.widget.FrameLayout
+import android.widget.TextView
+import org.maplibre.android.maps.MapView
 import androidx.compose.runtime.staticCompositionLocalOf
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
@@ -29,14 +32,12 @@ val LocalMapMaxFps = staticCompositionLocalOf { 60 }
  */
 object OfflineMapStyleHelper {
 
-    private const val SOURCE_POZNAN_POIS = "offdojade-poznan-pois-source"
-    private const val LAYER_POZNAN_POIS = "offdojade-poznan-pois-layer"
+    private const val SOURCE_POZNAN_POIS = "pyrtransit-poznan-pois-source"
+    private const val LAYER_POZNAN_POIS = "pyrtransit-poznan-pois-layer"
 
-    /**
-     * Ensures MapLibre's built-in attribution control (`i`) is enabled and positioned clear of
-     * bottom navigation bars, action cards, and bottom sheets on interactive map screens.
-     */
+    /** Размещает встроенную кнопку атрибуции MapLibre (`i`) и подпись OSM вне зон панелей и шторок. */
     fun configureMapAttribution(
+        mapView: MapView,
         map: MapLibreMap,
         gravity: Int = Gravity.TOP or Gravity.START,
         leftPx: Int = 0,
@@ -48,6 +49,26 @@ object OfflineMapStyleHelper {
             isAttributionEnabled = true
             attributionGravity = gravity
             setAttributionMargins(leftPx, topPx, rightPx, bottomPx)
+        }
+        // Keep a small credit beside the info control, within the map bounds.
+        val tag = "pyrtransit.osm.credit"
+        if (mapView.findViewWithTag<TextView>(tag) == null) {
+            val density = mapView.resources.displayMetrics.density
+            val credit = TextView(mapView.context).apply {
+                this.tag = tag
+                text = "© OpenStreetMap"
+                textSize = 11f
+                setTextColor(Color.BLACK)
+                setBackgroundColor(Color.argb(220, 255, 255, 255))
+                val pad = (4 * density).toInt()
+                setPadding(pad, pad / 2, pad, pad / 2)
+            }
+            mapView.addView(credit, FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, gravity
+            ).apply {
+                marginStart = leftPx + (32 * density).toInt()
+                topMargin = topPx + (2 * density).toInt()
+            })
         }
     }
 
@@ -111,7 +132,7 @@ object OfflineMapStyleHelper {
                     "poznan": {
                       "type": "vector",
                       "url": "$uri",
-                      "attribution": "© OpenStreetMap contributors (ODbL) · Protomaps"
+                      "attribution": "<a href='https://www.openstreetmap.org/copyright'>© OpenStreetMap contributors (ODbL)</a> · <a href='https://protomaps.com/'>Protomaps</a>"
                     }
                   },
                   "layers": [
@@ -318,7 +339,7 @@ object OfflineMapStyleHelper {
         return """
             {
               "version": 8,
-              "name": "OffDojade Fallback Style",
+              "name": "PyrTransit Fallback Style",
               "sources": {},
               "layers": [
                 {

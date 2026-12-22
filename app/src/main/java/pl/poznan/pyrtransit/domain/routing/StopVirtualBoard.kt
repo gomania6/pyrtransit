@@ -2,7 +2,6 @@ package pl.poznan.pyrtransit.domain.routing
 
 import androidx.compose.runtime.Immutable
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
-import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.PlatformLineDirection

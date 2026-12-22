@@ -1,5 +1,8 @@
 package pl.poznan.pyrtransit.ui.settings
 
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.time.TransitTime
+import pl.poznan.pyrtransit.data.gtfs.RailSource
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -36,6 +39,7 @@ data class StorageStatusInfo(
     val tripsCount: Int = 0,
     val buildDate: String = "",
     val feedVersion: String = "",
+    val railSource: RailSource? = null,
     val currentSlotDateRange: String? = null,
     val prevSlotDateRange: String? = null,
     val activeSlotForToday: ScheduleSlotKind? = null,
@@ -59,6 +63,9 @@ class SettingsViewModel(
     private val salesPointsRepository: SalesPointsRepository
 ) : ViewModel() {
 
+    val routeSearchCount = preferencesRepository.routeSearchCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
     val appSettings: StateFlow<AppSettings> = preferencesRepository.appSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
@@ -80,27 +87,27 @@ class SettingsViewModel(
 
     fun refreshStorageInfo() {
         viewModelScope.launch {
-            val status = runCatching { transitGraphRepository.verifyLocalScheduleStatus() }.getOrNull()
+            val status = suspendRunCatching { transitGraphRepository.verifyLocalScheduleStatus() }.getOrNull()
             if (status?.isReady == true) {
-                runCatching {
+                suspendRunCatching {
                     preferencesRepository.syncLocalSchedulePresenceIfNeeded(
                         dbLastModifiedMs = transitGraphRepository.getDatabaseLastModifiedMs()
                     )
                 }
             }
             val (stops, trips) = if (status?.isReady == true) {
-                runCatching { transitGraphRepository.getDatabaseCounts() }
+                suspendRunCatching { transitGraphRepository.getDatabaseCounts() }
                     .getOrDefault(0 to 0)
             } else {
                 0 to 0
             }
-            val meta = runCatching { preferencesRepository.getSyncMetadata() }.getOrNull()
+            val meta = suspendRunCatching { preferencesRepository.getSyncMetadata() }.getOrNull()
             val dbModMs = transitGraphRepository.getDatabaseLastModifiedMs()
             val buildDate = meta?.prebuiltBuildDate?.takeIf { it.isNotBlank() }?.take(10)
                 ?: meta?.lastModified?.takeIf { it.isNotBlank() }?.take(16)
                 ?: if (status?.dbFileExists == true && dbModMs > 0L) {
                     java.time.Instant.ofEpochMilli(dbModMs)
-                        .atZone(java.time.ZoneId.of("Europe/Warsaw"))
+                        .atZone(TransitTime.WARSAW_ZONE)
                         .toLocalDate()
                         .toString()
                 } else {
@@ -108,26 +115,27 @@ class SettingsViewModel(
                 }
             val feedVersion = meta?.feedVersion.orEmpty()
             val mapFile = mapDownloader.getLocalMapFile()
-            val mapMb = if (mapFile.exists() && mapFile.length() > 0L) {
+            val validMap = suspendRunCatching { mapDownloader.isMapDownloaded() }.getOrDefault(false)
+            val mapMb = if (validMap) {
                 String.format(Locale.US, "%.1f", mapFile.length() / (1024.0 * 1024.0))
             } else {
                 null
             }
-            val mapDate = meta?.mapUpdatedDate?.take(10)?.ifBlank { null }
+            val mapDate = if (!validMap) "—" else meta?.mapUpdatedDate?.take(10)?.ifBlank { null }
                 ?: if (mapFile.exists() && mapFile.length() > 0L) {
                     java.time.Instant.ofEpochMilli(mapFile.lastModified())
-                        .atZone(java.time.ZoneId.of("Europe/Warsaw"))
+                        .atZone(TransitTime.WARSAW_ZONE)
                         .toLocalDate()
                         .toString()
                 } else {
                     "—"
                 }
-            val dualSlot = runCatching { transitGraphRepository.getDualSlotStatus() }.getOrNull()
+            val dualSlot = suspendRunCatching { transitGraphRepository.getDualSlotStatus() }.getOrNull()
             val currentRange = dualSlot?.currentSlot?.let(::formatSlotDateRange)
             val prevRange = dualSlot?.prevSlot?.let(::formatSlotDateRange)
             val hasAnyHybrid = (dualSlot?.currentSlot?.isPresent == true) || (dualSlot?.prevSlot?.isPresent == true)
 
-            val breakdown = runCatching { transitGraphRepository.getStorageBreakdown() }.getOrNull()
+            val breakdown = suspendRunCatching { transitGraphRepository.getStorageBreakdown() }.getOrNull()
             val schedMb = String.format(Locale.US, "%.1f", (breakdown?.scheduleBytes ?: 0L) / (1024.0 * 1024.0))
             val cacheMb = String.format(Locale.US, "%.1f", (breakdown?.cacheBytes ?: 0L) / (1024.0 * 1024.0))
             val totalMb = String.format(Locale.US, "%.1f", (breakdown?.totalBytes ?: 0L) / (1024.0 * 1024.0))
@@ -137,6 +145,9 @@ class SettingsViewModel(
                     tripsCount = trips,
                     buildDate = buildDate,
                     feedVersion = feedVersion,
+                    railSource = meta?.railSourceJson?.let {
+                        suspendRunCatching { kotlinx.serialization.json.Json.decodeFromString(RailSource.serializer(), it) }.getOrNull()
+                    },
                     currentSlotDateRange = currentRange,
                     prevSlotDateRange = prevRange,
                     activeSlotForToday = dualSlot?.activeSlotForToday,
@@ -192,8 +203,8 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesRepository.toggleTransportMode(mode) }
     }
 
-    fun setExcludeBuses(exclude: Boolean) {
-        viewModelScope.launch { preferencesRepository.setExcludeBuses(exclude) }
+    fun setPreferredTransport(mode: TransportMode?) {
+        viewModelScope.launch { preferencesRepository.setPreferredTransport(mode) }
     }
 
     fun addExcludedLine(line: String) {
@@ -307,7 +318,7 @@ class SettingsViewModel(
     fun rebuildGraphCache() {
         viewModelScope.launch {
             _storageStatus.update { it.copy(isRebuildingCache = true, cacheRebuiltNotice = false) }
-            runCatching { transitGraphRepository.clearGraphCachesAndReload() }
+            suspendRunCatching { transitGraphRepository.clearGraphCachesAndReload() }
             refreshStorageInfo()
             _storageStatus.update { it.copy(isRebuildingCache = false, cacheRebuiltNotice = true) }
         }

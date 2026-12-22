@@ -42,7 +42,7 @@ data class PedestrianRoute(
  * - приоритет 2 (если офлайн-граф ещё не скачан и есть сеть): OSRM Foot API с защитой от крюков;
  * - приоритет 3 (полный офлайн без графа): детерминированная оценка с дорожным коэффициентом 1.25×.
  *
- * Скорость пешехода по умолчанию: ~4.14 км/ч = 69 м/мин = 1.15 м/с (масштабируется `WalkingPace`).
+ * Скорость пешехода по умолчанию: ~4.03 км/ч = 67 м/мин = 1.12 м/с (масштабируется `WalkingPace`).
  */
 class PedestrianRouter {
 
@@ -489,7 +489,7 @@ class PedestrianRouter {
     ): String = String.format(Locale.US, "%.5f,%.5f->%.5f,%.5f|%d", lat1, lon1, lat2, lon2, if (isSameStopPlatformChange) 1 else 0)
 
     companion object {
-        /** ~4.14 км/ч = 69 м/мин = 1.15 м/с ([RoutingConfig.WALK_SPEED_MPS]) */
+        /** ~4.03 км/ч = 67 м/мин = 1.12 м/с ([RoutingConfig.WALK_SPEED_MPS]) */
         const val DEFAULT_WALKING_SPEED_MPS = RoutingConfig.WALK_SPEED_MPS
         private const val SHORT_DIRECT_THRESHOLD_METERS = 15.0
         private const val OSRM_SKIP_SHORT_METERS = 15.0

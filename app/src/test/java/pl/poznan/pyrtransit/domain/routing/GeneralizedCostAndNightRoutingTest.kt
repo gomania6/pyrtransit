@@ -13,8 +13,42 @@ import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.TicketRecommendation
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TripSettings
+import pl.poznan.pyrtransit.domain.model.TransportMode
 
 class GeneralizedCostAndNightRoutingTest {
+
+    @Test
+    fun preferredTramBreaksTiesWithoutJumpingAheadOfEarlierBuses() {
+        fun bus(id: String, dep: Int) = buildTwoStopTripJourney(
+            id, id, "S", 52.403, 300, 240, dep, dep + 900, pekaPln = 4.0
+        )
+        val early = bus("early", sec(19, 59))
+        val same = bus("same", sec(20, 22))
+        val late = bus("late", sec(20, 42))
+        val tram = same.copy(id = "tram", legs = same.legs.map {
+            if (it is JourneyLeg.TransitLeg) it.copy(routeType = 0) else it
+        })
+        val settings = TripSettings(preferredTransport = TransportMode.TRAM)
+        val sorted = GeneralizedCostRanker.sortChronologically(listOf(late, same, tram, early), settings)
+        assertEquals(listOf("early", "tram", "same", "late"), sorted.map { it.id })
+        assertTrue(settings.isLineAllowed(3, "703"))
+        assertEquals(2.0, GeneralizedCostRanker.score(tram, TripSettings()) -
+            GeneralizedCostRanker.score(tram, settings), 0.001)
+    }
+
+    @Test
+    fun longerApproachCanReplaceTwoTransfers() {
+        val settings = TripSettings(maxAccessWalkMinutes = 24, routePreference = RoutePreference.FEWER_TRANSFERS)
+        assertEquals(1440, settings.effectiveAccessWalkDurationLimitSec())
+        assertEquals(1800, settings.copy(maxAccessWalkMinutes = 40).effectiveAccessWalkDurationLimitSec())
+        val direct = buildTwoStopTripJourney(
+            "direct", "D", "S", 52.41, 1600, 1440, sec(12, 24), sec(12, 36), pekaPln = 4.0
+        )
+        val transfers = buildTwoStopTripJourney(
+            "transfer", "T", "S", 52.401, 100, 120, sec(12, 2), sec(12, 31), pekaPln = 4.0
+        ).copy(transferCount = 2)
+        assertTrue(GeneralizedCostRanker.score(direct, settings) < GeneralizedCostRanker.score(transfers, settings))
+    }
 
     private fun sec(h: Int, m: Int, s: Int = 0): Int = h * 3600 + m * 60 + s
 

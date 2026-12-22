@@ -1,8 +1,6 @@
 package pl.poznan.pyrtransit.data.worker
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -10,10 +8,12 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
-import org.koin.core.component.KoinComponent
-import org.koin.core.component.inject
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.logging.AppLog
+import pl.poznan.pyrtransit.data.common.NetworkUtils
 import pl.poznan.pyrtransit.data.gtfs.GtfsImporter
 import pl.poznan.pyrtransit.data.gtfs.PrebuiltDbDownloader
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
@@ -21,9 +21,10 @@ import pl.poznan.pyrtransit.data.location.AddressSearchProvider
 import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
-import pl.poznan.pyrtransit.data.notifications.OffDojadeNotifications
+import pl.poznan.pyrtransit.data.notifications.PyrTransitNotifications
 import pl.poznan.pyrtransit.data.realtime.VehicleDictionaryRepository
 import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
+import pl.poznan.pyrtransit.di.appContainer
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import java.util.concurrent.TimeUnit
 
@@ -39,21 +40,21 @@ import java.util.concurrent.TimeUnit
 class GtfsSyncWorker(
     appContext: Context,
     params: WorkerParameters
-) : CoroutineWorker(appContext, params), KoinComponent {
+) : CoroutineWorker(appContext, params) {
 
-    private val prebuiltDbDownloader: PrebuiltDbDownloader by inject()
-    private val gtfsImporter: GtfsImporter by inject()
-    private val mapDownloader: MapDownloader by inject()
-    private val pedestrianRouter: PedestrianRouter by inject()
-    private val offlineAddressDatabase: OfflineAddressDatabase by inject()
-    private val addressSearchProvider: AddressSearchProvider by inject()
-    private val preferencesRepository: PreferencesRepository by inject()
-    private val transitGraphRepository: TransitGraphRepository by inject()
-    private val salesPointsRepository: SalesPointsRepository by inject()
-    private val vehicleDictionaryRepository: VehicleDictionaryRepository by inject()
+    private val prebuiltDbDownloader: PrebuiltDbDownloader get() = applicationContext.appContainer.prebuiltDbDownloader
+    private val gtfsImporter: GtfsImporter get() = applicationContext.appContainer.gtfsImporter
+    private val mapDownloader: MapDownloader get() = applicationContext.appContainer.mapDownloader
+    private val pedestrianRouter: PedestrianRouter get() = applicationContext.appContainer.pedestrianRouter
+    private val offlineAddressDatabase: OfflineAddressDatabase get() = applicationContext.appContainer.offlineAddressDatabase
+    private val addressSearchProvider: AddressSearchProvider get() = applicationContext.appContainer.addressSearchProvider
+    private val preferencesRepository: PreferencesRepository get() = applicationContext.appContainer.preferencesRepository
+    private val transitGraphRepository: TransitGraphRepository get() = applicationContext.appContainer.transitGraphRepository
+    private val salesPointsRepository: SalesPointsRepository get() = applicationContext.appContainer.salesPointsRepository
+    private val vehicleDictionaryRepository: VehicleDictionaryRepository get() = applicationContext.appContainer.vehicleDictionaryRepository
 
     override suspend fun doWork(): Result {
-        val settings = runCatching { preferencesRepository.getAppSettings() }.getOrNull()
+        val settings = suspendRunCatching { preferencesRepository.getAppSettings() }.getOrNull()
         if (settings != null && !settings.autoUpdateSchedule) {
             return Result.success()
         }
@@ -61,20 +62,25 @@ class GtfsSyncWorker(
             return Result.retry()
         }
 
-        OffDojadeNotifications.showBackgroundSyncNotification(applicationContext)
+        PyrTransitNotifications.showBackgroundSyncNotification(applicationContext)
         return try {
             var scheduleOk = false
 
-            // 1. Обновление базы расписаний GTFS + предсобранного бандла RAPTOR
             if (AppConfig.isPrebuiltScheduleConfigured()) {
-                scheduleOk = runCatching {
-                    prebuiltDbDownloader.syncFromGitHubReleases(forceDownload = false).collect()
-                    transitGraphRepository.reloadForToday(preferDiskCache = true)
-                }.isSuccess
+                scheduleOk = suspendRunCatching {
+                    val syncResult = prebuiltDbDownloader.syncInBackground()
+                    val graph = if (syncResult.primaryUpdated || syncResult.prevDownloadedOnColdStart) {
+                        transitGraphRepository.reloadForToday(preferDiskCache = true)
+                    } else {
+                        transitGraphRepository.ensureLoadedForToday()
+                    }
+                    graph != null && graph.stopCount > 0
+                }.onFailure { AppLog.w(TAG, "Ошибка фонового обновления гибридного расписания", it) }
+                    .getOrDefault(false)
             }
 
             if (!scheduleOk && !transitGraphRepository.hasDatabaseData()) {
-                // Fallback на прямой GTFS ZIP только если нет локальной базы ZTM+ж/д
+                // Резервный прямой GTFS ZIP только при отсутствии локальной базы
                 val localMeta = preferencesRepository.getSyncMetadata()
                 val remoteHeaders = gtfsImporter.fetchRemoteHeaders()
                 val needsUpdate = when {
@@ -92,8 +98,7 @@ class GtfsSyncWorker(
                 scheduleOk = true
             }
 
-            // 2. Автообновление офлайн-карты (PMTiles с SHA-256) + пешеходного графа + FTS5-адресов по Wi-Fi
-            runCatching {
+            suspendRunCatching {
                 mapDownloader.syncMapAndOsmPacksIfUpdated(
                     forceDownload = false,
                     onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
@@ -102,38 +107,30 @@ class GtfsSyncWorker(
                         addressSearchProvider.clearCache()
                     }
                 )
-            }
+            }.onFailure { AppLog.w(TAG, "Ошибка фонового обновления карты и OSM-паков", it) }
 
-            // 3. Обновление офлайн-базы билетоматов и пунктов продаж ZTM Poznań (раз в 7 дней)
-            runCatching {
-                salesPointsRepository.syncIfStale(force = false)
-            }
+            suspendRunCatching { salesPointsRepository.syncIfStale(force = false) }
+                .onFailure { AppLog.w(TAG, "Ошибка фонового обновления сети продаж ZTM", it) }
 
-            // 4. Обновление офлайн-словаря транспортных средств ZTM Poznań (раз в 5 дней)
-            runCatching {
-                vehicleDictionaryRepository.syncIfStale(force = false)
-            }
+            suspendRunCatching { vehicleDictionaryRepository.syncIfStale(force = false) }
+                .onFailure { AppLog.w(TAG, "Ошибка фонового обновления словаря бортов ZTM", it) }
 
             if (scheduleOk) Result.success() else Result.retry()
-        } catch (ce: kotlinx.coroutines.CancellationException) {
-            throw ce
-        } catch (_: Exception) {
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            AppLog.w(TAG, "Фоновая синхронизация завершилась с ошибкой", error)
             Result.retry()
         } finally {
-            OffDojadeNotifications.cancelBackgroundSyncNotification(applicationContext)
+            PyrTransitNotifications.cancelBackgroundSyncNotification(applicationContext)
         }
     }
 
     companion object {
+        private const val TAG = "GtfsSyncWorker"
         private const val UNIQUE_WORK_NAME = "ztm_poznan_background_gtfs_sync"
         const val SYNC_INTERVAL_HOURS = 6L
 
-        /**
-         * Планирует периодическое фоновое обновление расписаний и офлайн-карты (каждые 6 часов)
-         * с учётом настройки [wifiOnly]:
-         * - `true` -> только нелимитированный Wi-Fi (`NetworkType.UNMETERED`),
-         * - `false` -> любое подключение к интернету (`NetworkType.CONNECTED`, включая мобильные данные).
-         */
         fun scheduleBackgroundSync(context: Context, wifiOnly: Boolean = true) {
             val networkType = requiredNetworkType(wifiOnly)
             val constraints = Constraints.Builder()
@@ -155,20 +152,11 @@ class GtfsSyncWorker(
         fun requiredNetworkType(wifiOnly: Boolean): NetworkType =
             if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
 
-        fun isOnUnmeteredNetwork(context: Context): Boolean {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-            val active = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(active) ?: return false
-            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) &&
-                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        }
+        fun isOnUnmeteredNetwork(context: Context): Boolean =
+            NetworkUtils.isOnUnmeteredNetwork(context)
 
-        fun hasInternetConnection(context: Context): Boolean {
-            val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-            val active = cm.activeNetwork ?: return false
-            val caps = cm.getNetworkCapabilities(active) ?: return false
-            return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        }
+        fun hasInternetConnection(context: Context): Boolean =
+            NetworkUtils.hasInternetConnection(context)
 
         fun isAutoUpdateNetworkAllowed(
             wifiOnly: Boolean,

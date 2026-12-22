@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.ui.map
 
+import pl.poznan.pyrtransit.ui.components.MapInstallPanel
+import pl.poznan.pyrtransit.ui.components.rememberOfflineMap
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -32,6 +34,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import java.io.File
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -93,7 +98,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.withContext
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -154,12 +159,21 @@ import pl.poznan.pyrtransit.ui.theme.LiveGreen
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
-import java.io.File
 
 @Composable
 fun LiveMapScreen(
-    viewModel: LiveMapViewModel = koinViewModel()
+    viewModel: LiveMapViewModel = appViewModel()
 ) {
+    val localMapFile = rememberOfflineMap()
+    if (localMapFile == null) {
+        MapInstallPanel(
+            Modifier.fillMaxSize()
+                .statusBarsPadding()
+                .padding(bottom = LocalFloatingNavBarBottomPadding.current)
+                .verticalScroll(rememberScrollState())
+        )
+        return
+    }
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
     val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
@@ -218,9 +232,6 @@ fun LiveMapScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
-        viewModel.refreshLocalMapFile()
-    }
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isGlass = isLiquidGlassTheme
     val glassPalette = LocalLiquidGlassPalette.current
@@ -233,7 +244,7 @@ fun LiveMapScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Полноэкранная оффлайн-карта со всем живым транспортом, объединёнными остановками и полупрозрачной линией маршрута
         LiveVehiclesMapView(
-            localMapFile = state.localMapFile,
+            localMapFile = localMapFile,
             isDarkTheme = isDarkTheme,
             vehicles = mapVehicles,
             filterKey = "${state.filter.name}|${state.lineQuery.trim()}",
@@ -905,7 +916,7 @@ private fun VehicleUpcomingStopRow(
 @OptIn(FlowPreview::class)
 @Composable
 private fun LiveVehiclesMapView(
-    localMapFile: File?,
+    localMapFile: File,
     isDarkTheme: Boolean,
     vehicles: List<EnrichedMapVehicle>,
     filterKey: String,
@@ -997,7 +1008,7 @@ private fun LiveVehiclesMapView(
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current
     val latestMaxFps by rememberUpdatedState(maxMapFps)
-    val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
+    val styleJson = remember(localMapFile.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
     val styleKey = remember(styleJson, showLandmarks) { "$styleJson|$showLandmarks" }
@@ -1025,7 +1036,7 @@ private fun LiveVehiclesMapView(
         userLocation,
         currentViewport,
         isDarkTheme,
-        localMapFile?.absolutePath
+        localMapFile.absolutePath
     ) {
         val style = activeStyle ?: return@LaunchedEffect
         val map = mapInstance ?: return@LaunchedEffect
@@ -1062,7 +1073,7 @@ private fun LiveVehiclesMapView(
         val anyChanged = applyPreparedLiveMapOverlay(
             style = style,
             isDarkTheme = isDarkTheme,
-            hasGlyphs = localMapFile != null && localMapFile.exists(),
+            hasGlyphs = localMapFile.exists(),
             prepared = prepared,
             cache = overlayCache,
             salesPoints = salesPoints,
@@ -1087,6 +1098,7 @@ private fun LiveVehiclesMapView(
                     val marginPx = (8 * context.resources.displayMetrics.density).toInt()
                     val topOffsetPx = (128 * context.resources.displayMetrics.density).toInt()
                     OfflineMapStyleHelper.configureMapAttribution(
+                        mapView = mv,
                         map = map,
                         gravity = android.view.Gravity.TOP or android.view.Gravity.START,
                         leftPx = marginPx,
@@ -1825,19 +1837,19 @@ private fun createVehicleDirectionPointerBitmap(
     return bitmap
 }
 
-private const val SOURCE_ALL_STOPS = "offdojade-livemap-all-stops-source"
-private const val LAYER_ALL_STOPS = "offdojade-livemap-all-stops-layer"
-private const val LAYER_ALL_STOP_LABELS = "offdojade-livemap-all-stops-labels-layer"
-private const val SOURCE_SELECTED_ROUTE = "offdojade-livemap-route-source"
-private const val LAYER_SELECTED_ROUTE = "offdojade-livemap-route-layer"
-private const val SOURCE_SELECTED_STOPS = "offdojade-livemap-stops-source"
-private const val LAYER_SELECTED_STOPS = "offdojade-livemap-stops-layer"
-private const val SOURCE_SELECTED_STOP_PIN = "offdojade-livemap-selected-stop-pin-source"
-private const val LAYER_SELECTED_STOP_HALO = "offdojade-livemap-selected-stop-halo-layer"
-private const val LAYER_SELECTED_STOP_DOT = "offdojade-livemap-selected-stop-dot-layer"
-private const val SOURCE_USER_LOC = "offdojade-livemap-user-source"
-private const val LAYER_USER_LOC = "offdojade-livemap-user-layer"
-private const val SOURCE_ALL_VEHICLE_ARROWS = "offdojade-livemap-vehicle-arrows-source"
-private const val LAYER_ALL_VEHICLE_ARROWS = "offdojade-livemap-vehicle-arrows-layer"
-private const val SOURCE_ALL_VEHICLES = "offdojade-livemap-vehicles-source"
-private const val LAYER_ALL_VEHICLES = "offdojade-livemap-vehicles-layer"
+private const val SOURCE_ALL_STOPS = "pyrtransit-livemap-all-stops-source"
+private const val LAYER_ALL_STOPS = "pyrtransit-livemap-all-stops-layer"
+private const val LAYER_ALL_STOP_LABELS = "pyrtransit-livemap-all-stops-labels-layer"
+private const val SOURCE_SELECTED_ROUTE = "pyrtransit-livemap-route-source"
+private const val LAYER_SELECTED_ROUTE = "pyrtransit-livemap-route-layer"
+private const val SOURCE_SELECTED_STOPS = "pyrtransit-livemap-stops-source"
+private const val LAYER_SELECTED_STOPS = "pyrtransit-livemap-stops-layer"
+private const val SOURCE_SELECTED_STOP_PIN = "pyrtransit-livemap-selected-stop-pin-source"
+private const val LAYER_SELECTED_STOP_HALO = "pyrtransit-livemap-selected-stop-halo-layer"
+private const val LAYER_SELECTED_STOP_DOT = "pyrtransit-livemap-selected-stop-dot-layer"
+private const val SOURCE_USER_LOC = "pyrtransit-livemap-user-source"
+private const val LAYER_USER_LOC = "pyrtransit-livemap-user-layer"
+private const val SOURCE_ALL_VEHICLE_ARROWS = "pyrtransit-livemap-vehicle-arrows-source"
+private const val LAYER_ALL_VEHICLE_ARROWS = "pyrtransit-livemap-vehicle-arrows-layer"
+private const val SOURCE_ALL_VEHICLES = "pyrtransit-livemap-vehicles-source"
+private const val LAYER_ALL_VEHICLES = "pyrtransit-livemap-vehicles-layer"

@@ -136,7 +136,7 @@ object TripNotificationManager {
         settings: TripNotificationSettings
     ) {
         if (!settings.exitAlertsEnabled) return
-        if (!OffDojadeNotifications.canPostNotifications(context)) return
+        if (!PyrTransitNotifications.canPostNotifications(context)) return
         ensureChannels(context)
 
         val openAppIntent = createOpenAppPendingIntent(context)
@@ -168,7 +168,7 @@ object TripNotificationManager {
         }
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_EXIT_ALERT, builder.build())
+            PyrTransitNotifications.post(context, NOTIFICATION_ID_EXIT_ALERT, builder.build())
         }
     }
 

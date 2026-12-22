@@ -71,10 +71,12 @@ interface RaptorSchedule {
     fun stopPatternAt(k: Int): Int
     fun stopPatternPosAt(k: Int): Int
 
+    fun transferForbidden(from: Int, to: Int): Boolean = false
     fun footpathStart(stopIdx: Int): Int
     fun footpathEnd(stopIdx: Int): Int
     fun footpathToStopAt(k: Int): Int
     fun footpathWalkSecAt(k: Int): Int
+    fun footpathWalkSecAt(k: Int, speedMps: Double): Int = footpathWalkSecAt(k)
     fun footpathDistanceMetersAt(k: Int): Int
     fun footpathHubMinTransferSecAt(k: Int): Int
 

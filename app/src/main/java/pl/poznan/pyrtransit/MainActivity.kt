@@ -1,7 +1,13 @@
 package pl.poznan.pyrtransit
 
+import kotlinx.coroutines.flow.first
 import android.Manifest
+import android.content.Context
+import pl.poznan.pyrtransit.widget.QuickWidget
+import pl.poznan.pyrtransit.data.local.QuickDestinationSlot
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -32,7 +38,10 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Map
@@ -72,9 +81,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
+import pl.poznan.pyrtransit.core.time.TransitTime
+import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import kotlinx.coroutines.launch
-import org.koin.android.ext.android.inject
+import pl.poznan.pyrtransit.di.appContainer
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.gtfs.GtfsImporter
 import pl.poznan.pyrtransit.data.gtfs.PrebuiltDbDownloader
@@ -86,6 +99,7 @@ import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.notifications.TripNotificationManager
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
+import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.data.realtime.VehicleDictionaryRepository
 import pl.poznan.pyrtransit.data.sales.SalesPointsRepository
 import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
@@ -107,34 +121,41 @@ import pl.poznan.pyrtransit.ui.navigation.LiveNavigationScreen
 import pl.poznan.pyrtransit.ui.onboarding.OnboardingScreen
 import pl.poznan.pyrtransit.ui.results.RouteResultsScreen
 import pl.poznan.pyrtransit.ui.settings.SettingsScreen
-import pl.poznan.pyrtransit.ui.theme.OffDojadeTheme
+import pl.poznan.pyrtransit.ui.theme.PyrTransitTheme
 import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 import pl.poznan.pyrtransit.ui.theme.isZtmPoznanTheme
 import pl.poznan.pyrtransit.ui.timetables.TimetablesScreen
 
 class MainActivity : ComponentActivity() {
 
-    private val realtimeRepository: RealtimeRepository by inject()
-    private val transitGraphRepository: TransitGraphRepository by inject()
-    private val preferencesRepository: PreferencesRepository by inject()
-    private val locationProvider: LocationProvider by inject()
-    private val mapDownloader: MapDownloader by inject()
-    private val pedestrianRouter: PedestrianRouter by inject()
-    private val offlineAddressDatabase: OfflineAddressDatabase by inject()
-    private val addressSearchProvider: AddressSearchProvider by inject()
-    private val prebuiltDbDownloader: PrebuiltDbDownloader by inject()
-    private val gtfsImporter: GtfsImporter by inject()
-    private val salesPointsRepository: SalesPointsRepository by inject()
-    private val vehicleDictionaryRepository: VehicleDictionaryRepository by inject()
+    private val realtimeRepository: RealtimeRepository get() = appContainer.realtimeRepository
+    private val transitGraphRepository: TransitGraphRepository get() = appContainer.transitGraphRepository
+    private val preferencesRepository: PreferencesRepository get() = appContainer.preferencesRepository
+    private val locationProvider: LocationProvider get() = appContainer.locationProvider
+    private val mapDownloader: MapDownloader get() = appContainer.mapDownloader
+    private val pedestrianRouter: PedestrianRouter get() = appContainer.pedestrianRouter
+    private val offlineAddressDatabase: OfflineAddressDatabase get() = appContainer.offlineAddressDatabase
+    private val addressSearchProvider: AddressSearchProvider get() = appContainer.addressSearchProvider
+    private val prebuiltDbDownloader: PrebuiltDbDownloader get() = appContainer.prebuiltDbDownloader
+    private val gtfsImporter: GtfsImporter get() = appContainer.gtfsImporter
+    private val salesPointsRepository: SalesPointsRepository get() = appContainer.salesPointsRepository
+    private val vehicleDictionaryRepository: VehicleDictionaryRepository get() = appContainer.vehicleDictionaryRepository
 
     @Volatile
     private var realtimeIntervalMs: Long = AppConfig.GTFS_RT_POLL_INTERVAL_MS
+
+    private val widgetSlot = MutableStateFlow<QuickDestinationSlot?>(null)
+
+    private fun readWidgetAction(intent: Intent) {
+        widgetSlot.value = QuickWidget.slotFor(intent.action)
+    }
 
     private val openLiveNavigationNonce = MutableStateFlow(0L)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        readWidgetAction(intent)
         if (intent.getBooleanExtra(TripNotificationManager.EXTRA_OPEN_LIVE_NAVIGATION, false)) {
             openLiveNavigationNonce.value += 1L
         }
@@ -143,6 +164,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) readWidgetAction(intent)
         if (intent?.getBooleanExtra(TripNotificationManager.EXTRA_OPEN_LIVE_NAVIGATION, false) == true) {
             openLiveNavigationNonce.value += 1L
         }
@@ -163,6 +185,8 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            // До завершения первого запуска расписанием управляет OnboardingViewModel.
+            if (!preferencesRepository.onboardingCompleted.first()) return@launch
             val status = transitGraphRepository.verifyLocalScheduleStatus()
             val loaded = if (status.isReady) transitGraphRepository.ensureLoadedForToday() else null
             if (status.isReady && loaded != null && loaded.stopCount > 0) {
@@ -184,7 +208,11 @@ class MainActivity : ComponentActivity() {
         // и сети билетоматов ZTM Poznań (раз в 7 дней) с учётом настройки «Автообновление только по Wi-Fi»
         lifecycleScope.launch(Dispatchers.IO) {
             val settings = preferencesRepository.getAppSettings()
-            if (settings.autoUpdateSchedule && isAutoUpdateNetworkAllowed(settings.autoUpdateWifiOnly)) {
+            // При первом запуске MapDownloadWorker сам обновит OSM после карты.
+            // Иначе загрузка адресов займёт общий mutex раньше основной карты.
+            if (settings.autoUpdateSchedule && isAutoUpdateNetworkAllowed(settings.autoUpdateWifiOnly) &&
+                preferencesRepository.onboardingCompleted.first()
+            ) {
                 mapDownloader.syncMapAndOsmPacksIfUpdated(
                     forceDownload = false,
                     onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
@@ -195,10 +223,10 @@ class MainActivity : ComponentActivity() {
                 )
             }
             if (salesPointsRepository.isCacheStale() && GtfsSyncWorker.hasInternetConnection(applicationContext)) {
-                runCatching { salesPointsRepository.syncIfStale(force = false) }
+                suspendRunCatching { salesPointsRepository.syncIfStale(force = false) }
             }
             if (vehicleDictionaryRepository.isCacheStale() && GtfsSyncWorker.hasInternetConnection(applicationContext)) {
-                runCatching { vehicleDictionaryRepository.syncIfStale(force = false) }
+                suspendRunCatching { vehicleDictionaryRepository.syncIfStale(force = false) }
             }
         }
 
@@ -206,9 +234,35 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 realtimeRepository.isAppInForeground = true
                 realtimeRepository.isUiForeground = true
+                val cm = applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                var lastActiveNetwork: Network? = null
+                val networkCallback = object : ConnectivityManager.NetworkCallback() {
+                    override fun onAvailable(network: Network) {
+                        val prev = lastActiveNetwork
+                        lastActiveNetwork = network
+                        val switchedInterface = prev != null && prev != network
+                        val recoveringFromOffline = realtimeRepository.status.value is RealtimeStatus.Offline
+                        if (switchedInterface || recoveringFromOffline) {
+                            realtimeRepository.onNetworkAvailable(evictConnections = true)
+                        }
+                    }
+
+                    override fun onLost(network: Network) {
+                        if (lastActiveNetwork == network) {
+                            lastActiveNetwork = null
+                            realtimeRepository.onNetworkLost()
+                        }
+                    }
+                }
+                val callbackRegistered = cm != null && runCatching {
+                    cm.registerDefaultNetworkCallback(networkCallback)
+                }.isSuccess
                 try {
                     realtimeRepository.pollLoop(intervalMsProvider = { realtimeIntervalMs })
                 } finally {
+                    if (callbackRegistered) {
+                        runCatching { cm?.unregisterNetworkCallback(networkCallback) }
+                    }
                     realtimeRepository.isAppInForeground = false
                     realtimeRepository.isUiForeground = false
                     locationProvider.stopAllActiveUpdates()
@@ -252,7 +306,7 @@ class MainActivity : ComponentActivity() {
                 LocalShowMapLandmarks provides appSettings.showMapLandmarks,
                 LocalMapMaxFps provides appSettings.mapMaxFps
             ) {
-                OffDojadeTheme(
+                PyrTransitTheme(
                     darkTheme = darkTheme,
                     visualStyle = appSettings.visualStyle
                 ) {
@@ -264,12 +318,14 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(onboardingDone) {
                         if (onboardingDone == true && loadedGraph == null) {
-                            kotlinx.coroutines.delay(2_200L)
+                            delay(2_200L)
                             warmupTimedOut = true
                         }
                     }
 
-                    RequestLocationPermissionOnce()
+                    if (onboardingDone != null) {
+                        RequestStartupPermissionsOnce(firstLaunch = onboardingDone == false)
+                    }
 
                     val readyToShowApp = hasEnteredApp ||
                         onboardingDone == false ||
@@ -283,9 +339,12 @@ class MainActivity : ComponentActivity() {
                         val initialDestination = remember {
                             if (onboardingDone == true) Routes.HOME else Routes.ONBOARDING
                         }
+                        val quickSlot by widgetSlot.collectAsStateWithLifecycle()
                         val openNavNonce by openLiveNavigationNonce.collectAsStateWithLifecycle()
-                        OffDojadeNavGraph(
+                        PyrTransitNavGraph(
                             startDestination = initialDestination,
+                            widgetSlot = quickSlot,
+                            consumeWidget = { widgetSlot.value = null },
                             openLiveNavigationNonce = openNavNonce,
                             onConsumedOpenLiveNavigation = { openLiveNavigationNonce.value = 0L }
                         )
@@ -337,17 +396,17 @@ class MainActivity : ComponentActivity() {
      */
     private fun checkAndAutoUpdateScheduleInBackground(forceEmergencyFallback: Boolean = false) {
         lifecycleScope.launch(Dispatchers.IO) {
-            runCatching {
+            suspendRunCatching {
                 val hasData = transitGraphRepository.hasDatabaseData()
                 val localMeta = preferencesRepository.getSyncMetadata()
-                val todayEpochDay = java.time.LocalDate.now(java.time.ZoneId.of("Europe/Warsaw")).toEpochDay()
+                val todayEpochDay = TransitTime.nowWarsawDate().toEpochDay()
 
                 if (AppConfig.isPrebuiltScheduleConfigured()) {
                     val remote = prebuiltDbDownloader.fetchRemoteVersion()
                     val remoteUsable = remote != null &&
                         remote.formatVersion >= 2 &&
                         (remote.baseEpochDay <= 0 ||
-                            todayEpochDay <= remote.baseEpochDay.toLong() + pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
+                            todayEpochDay <= remote.baseEpochDay.toLong() + RaptorBinaryStore.VALIDITY_WINDOW_DAYS)
                     if (remote != null && remoteUsable) {
                         val hasRail = transitGraphRepository.hasRailData()
                         val needsRailRepair = remote.railTripsCount > 0 && !hasRail
@@ -357,23 +416,24 @@ class MainActivity : ComponentActivity() {
                             !transitGraphRepository.todayUncoveredByHybrid &&
                             !remoteBinSha.isNullOrBlank() &&
                             localMeta.prebuiltDbSha256 != null &&
-                            localMeta.prebuiltDbSha256.equals(remoteBinSha, ignoreCase = true)
+                            localMeta.prebuiltDbSha256.equals(remoteBinSha, ignoreCase = true) &&
+                            !remote.uiMetaSha256.isNullOrBlank() &&
+                            localMeta.prebuiltUiSha256.equals(remote.uiMetaSha256, ignoreCase = true)
                         if (!isSame) {
-                            val synced = runCatching {
+                            val synced = suspendRunCatching {
                                 prebuiltDbDownloader.syncFromGitHubReleases(
                                     forceDownload = needsRailRepair || forceEmergencyFallback
                                 ).collect()
                                 val reloaded = transitGraphRepository.reloadForToday(preferDiskCache = false)
                                 reloaded != null && reloaded.stopCount > 0
                             }.getOrDefault(false)
-                            if (synced) return@runCatching
+                            if (synced) return@suspendRunCatching
                         } else {
-                            return@runCatching
+                            return@suspendRunCatching
                         }
                     }
-                    // Если настроен предсобранный релиз GitHub (с электричками KW/Polregio) и валидная база уже есть,
-                    // НЕ перезаписываем её в фоне через ZTM-only GtfsImporter при временной ошибке сети!
-                    if (hasData && !forceEmergencyFallback) return@runCatching
+                    // Не перезаписываем предсобранную гибридную базу через ZTM-only GtfsImporter при временном сбое сети
+                    if (hasData && !forceEmergencyFallback) return@suspendRunCatching
                 }
 
                 // Аварийный потоковый импорт актуального архива ZTM на сегодняшнюю дату
@@ -393,18 +453,21 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun RequestLocationPermissionOnce() {
+private fun RequestStartupPermissionsOnce(firstLaunch: Boolean) {
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
         onResult = { }
     )
     LaunchedEffect(Unit) {
-        launcher.launch(
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            )
-        )
+        // Раздельные запросы при старте могут конфликтовать и вернуть пустой результат.
+        val permissions = buildList {
+            if (firstLaunch && android.os.Build.VERSION.SDK_INT >= 33) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        launcher.launch(permissions.toTypedArray())
     }
 }
 
@@ -421,8 +484,10 @@ private object Routes {
 }
 
 @Composable
-private fun OffDojadeNavGraph(
+private fun PyrTransitNavGraph(
     startDestination: String,
+    widgetSlot: QuickDestinationSlot?,
+    consumeWidget: () -> Unit,
     openLiveNavigationNonce: Long = 0L,
     onConsumedOpenLiveNavigation: () -> Unit = {}
 ) {
@@ -430,6 +495,15 @@ private fun OffDojadeNavGraph(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val s = LocalStrings.current
+
+    LaunchedEffect(widgetSlot) {
+        if (widgetSlot != null && currentRoute != null && currentRoute != Routes.ONBOARDING && currentRoute != Routes.HOME) {
+            navController.navigate(Routes.HOME) {
+                popUpTo(Routes.HOME)
+                launchSingleTop = true
+            }
+        }
+    }
 
     LaunchedEffect(openLiveNavigationNonce) {
         if (openLiveNavigationNonce > 0L) {
@@ -456,17 +530,27 @@ private fun OffDojadeNavGraph(
         }
     }
 
-    if (isGlass) {
-        val navItems = remember(s) {
-            listOf(
-                LiquidGlassNavItem(Routes.HOME, s.navRoute, Icons.Default.Directions),
-                LiquidGlassNavItem(Routes.LIVE_MAP, s.navMap, Icons.Default.Map),
-                LiquidGlassNavItem(Routes.TIMETABLES, s.timetables, Icons.Default.Schedule),
-                LiquidGlassNavItem(Routes.SETTINGS_TAB, s.settings, Icons.Default.Tune)
-            )
-        }
-        val selectedIndex = navItems.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val navItems = remember(s) {
+        listOf(
+            LiquidGlassNavItem(Routes.HOME, s.navRoute, Icons.Default.Directions),
+            LiquidGlassNavItem(Routes.LIVE_MAP, s.navMap, Icons.Default.Map),
+            LiquidGlassNavItem(Routes.TIMETABLES, s.timetables, Icons.Default.Schedule),
+            LiquidGlassNavItem(Routes.SETTINGS_TAB, s.settings, Icons.Default.Tune)
+        )
+    }
+    val selectedIndex = navItems.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
 
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val compactNav = remember(measurer, labelStyle, navItems, widthDp, density, isGlass) {
+        val tabWidth = (widthDp - if (isGlass) 44 else 0) / navItems.size
+        val available = with(density) { (tabWidth - 8).dp.roundToPx() }
+        navItems.any { measurer.measure(it.label, labelStyle, softWrap = false).size.width > available }
+    }
+
+    if (isGlass && !compactNav) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -476,9 +560,11 @@ private fun OffDojadeNavGraph(
                 LocalFloatingNavBarBottomPadding provides if (showBottomBar) 96.dp else 0.dp,
                 LocalContentColor provides MaterialTheme.colorScheme.onBackground
             ) {
-                OffDojadeNavHost(
+                PyrTransitNavHost(
                     navController = navController,
                     startDestination = startDestination,
+                    widgetSlot = widgetSlot,
+                    consumeWidget = consumeWidget,
                     tabRoutes = tabRoutes
                 )
             }
@@ -515,6 +601,14 @@ private fun OffDojadeNavGraph(
                     } else {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
+                    if (compactNav) {
+                        Text(
+                            text = navItems[selectedIndex].label,
+                            style = labelStyle,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        )
+                    }
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 0.dp
@@ -536,62 +630,15 @@ private fun OffDojadeNavGraph(
                                 indicatorColor = MaterialTheme.colorScheme.surfaceVariant
                             )
                         }
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.HOME,
-                            onClick = { navigateToTab(Routes.HOME) },
-                            icon = { Icon(Icons.Default.Directions, contentDescription = s.navRoute) },
-                            label = {
-                                Text(
-                                    text = s.navRoute,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.LIVE_MAP,
-                            onClick = { navigateToTab(Routes.LIVE_MAP) },
-                            icon = { Icon(Icons.Default.Map, contentDescription = s.navMap) },
-                            label = {
-                                Text(
-                                    text = s.navMap,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.TIMETABLES,
-                            onClick = { navigateToTab(Routes.TIMETABLES) },
-                            icon = { Icon(Icons.Default.Schedule, contentDescription = s.timetables) },
-                            label = {
-                                Text(
-                                    text = s.timetables,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.SETTINGS_TAB,
-                            onClick = { navigateToTab(Routes.SETTINGS_TAB) },
-                            icon = { Icon(Icons.Default.Tune, contentDescription = s.settings) },
-                            label = {
-                                Text(
-                                    text = s.settings,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors
-                        )
+                        navItems.forEach { item ->
+                            NavigationBarItem(
+                                selected = item.route == currentRoute,
+                                onClick = { navigateToTab(item.route) },
+                                icon = { Icon(item.icon, contentDescription = if (compactNav) item.label else null) },
+                                label = if (compactNav) null else { { Text(item.label) } },
+                                colors = navColors
+                            )
+                        }
                     }
                 }
             }
@@ -604,9 +651,11 @@ private fun OffDojadeNavGraph(
                 .padding(bottom = bottomInset)
                 .consumeWindowInsets(PaddingValues(bottom = bottomInset))
         ) {
-            OffDojadeNavHost(
+            PyrTransitNavHost(
                 navController = navController,
                 startDestination = startDestination,
+                widgetSlot = widgetSlot,
+                consumeWidget = consumeWidget,
                 tabRoutes = tabRoutes
             )
         }
@@ -614,9 +663,11 @@ private fun OffDojadeNavGraph(
 }
 
 @Composable
-private fun OffDojadeNavHost(
+private fun PyrTransitNavHost(
     navController: androidx.navigation.NavHostController,
     startDestination: String,
+    widgetSlot: QuickDestinationSlot?,
+    consumeWidget: () -> Unit,
     tabRoutes: Set<String>
 ) {
     NavHost(
@@ -678,6 +729,8 @@ private fun OffDojadeNavHost(
 
                 composable(Routes.HOME) {
                     HomeScreen(
+                        widgetSlot = widgetSlot,
+                        consumeWidget = consumeWidget,
                         onOpenRouteResults = {
                             navController.navigate(Routes.RESULTS)
                         },
@@ -730,7 +783,7 @@ private fun OffDojadeNavHost(
 
                 composable(Routes.SETTINGS_PUSH) {
                     SettingsScreen(
-                        showBackButton = true,
+                        openTripSettings = true,
                         onBack = { navController.popBackStack() },
                         onOpenSyncAndMap = { navController.navigate(Routes.ONBOARDING) }
                     )

@@ -1,13 +1,14 @@
 package pl.poznan.pyrtransit.ui.home
 
+import pl.poznan.pyrtransit.ui.localization.removeFavoriteRoute
+import pl.poznan.pyrtransit.ui.localization.favoriteRoutesTitle
+import androidx.compose.material.icons.filled.Favorite
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
@@ -29,7 +30,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,6 +39,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -137,7 +139,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.CoordinateParser
@@ -207,13 +209,16 @@ fun HomeScreen(
     onOpenSyncSettings: () -> Unit,
     onOpenSettings: () -> Unit,
     onResumeLiveNavigation: () -> Unit = {},
-    viewModel: HomeViewModel = koinViewModel()
+    widgetSlot: QuickDestinationSlot? = null,
+    consumeWidget: () -> Unit = {},
+    viewModel: HomeViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val activeNavState by viewModel.activeNavigationState.collectAsStateWithLifecycle()
     val quickDestinations by viewModel.quickDestinations.collectAsStateWithLifecycle()
     val customSavedPlaces by viewModel.customSavedPlaces.collectAsStateWithLifecycle()
     val favoriteIds by viewModel.favoriteStopIds.collectAsStateWithLifecycle()
+    val favoriteRoutes by viewModel.favoriteRoutes.collectAsStateWithLifecycle()
     val tripHistory by viewModel.tripHistory.collectAsStateWithLifecycle()
     val recentPlaces by viewModel.recentPlaces.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
@@ -252,26 +257,14 @@ fun HomeScreen(
             onReady()
             return
         }
-        // Мгновенный синхронный путь (0 мс): если разрешение выдано и системный GPS включён,
-        // не блокируем переход на экран результатов лишним IPC-запросом в Play Services.
-        if (viewModel.hasLocationPermission() && viewModel.isLocationEnabled()) {
+        val readiness = viewModel.checkGpsReadiness()
+        if (readiness == GpsReadiness.Ready) {
             gpsDialogReadiness = null
             pendingGpsAction = null
             onReady()
-            return
-        }
-        scope.launch {
-            when (val readiness = viewModel.checkGpsReadiness()) {
-                GpsReadiness.Ready -> {
-                    gpsDialogReadiness = null
-                    pendingGpsAction = null
-                    onReady()
-                }
-                else -> {
-                    pendingGpsAction = onReady
-                    gpsDialogReadiness = readiness
-                }
-            }
+        } else {
+            pendingGpsAction = onReady
+            gpsDialogReadiness = readiness
         }
     }
 
@@ -295,11 +288,22 @@ fun HomeScreen(
         }
     }
 
-    val gpsResolutionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
+    LaunchedEffect(widgetSlot, quickDestinations) {
+        val dest = quickDestinations.firstOrNull { it.slot == widgetSlot } ?: return@LaunchedEffect
+        consumeWidget()
+        if (dest.savedPlace == null && dest.stopId.isNullOrBlank()) {
+            viewModel.openQuickDestinationEditor(dest.slot)
+        } else {
+            viewModel.resetPlannedTimeToNow()
+            launchQuickRouteWithGps(dest)
+        }
+    }
+
+    val gpsSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
         val action = pendingGpsAction
-        if (result.resultCode == Activity.RESULT_OK && action != null) {
+        if (action != null) {
             gpsDialogReadiness = null
             pendingGpsAction = null
             scope.launch {
@@ -311,7 +315,7 @@ fun HomeScreen(
                 if (readiness == GpsReadiness.Ready) {
                     action()
                 } else {
-                    gpsDialogReadiness = GpsReadiness.Disabled
+                    gpsDialogReadiness = readiness
                     pendingGpsAction = action
                 }
             }
@@ -331,14 +335,6 @@ fun HomeScreen(
                         gpsDialogReadiness = null
                         pendingGpsAction = null
                         action?.invoke()
-                    }
-                    is GpsReadiness.SettingsResolvable -> {
-                        gpsDialogReadiness = readiness
-                        runCatching {
-                            gpsResolutionLauncher.launch(
-                                IntentSenderRequest.Builder(readiness.exception.resolution).build()
-                            )
-                        }
                     }
                     else -> {
                         gpsDialogReadiness = readiness
@@ -372,6 +368,7 @@ fun HomeScreen(
         viewModel.dismissSuggestions()
     }
 
+    val chipHeight = with(LocalDensity.current) { maxOf(34.dp, 16.sp.toDp() + 16.dp) }
     val isGlass = isLiquidGlassTheme
     val isZtm = isZtmPoznanTheme
     val glassPalette = LocalLiquidGlassPalette.current
@@ -498,16 +495,16 @@ fun HomeScreen(
                         PyrTextField(
                             value = state.fromQuery,
                             onValueChange = viewModel::onFromQueryChange,
-                            placeholder = s.fromGpsPlaceholder(),
+                            placeholder = if (state.gpsSelected) s.myLocation else s.fromGpsPlaceholder(),
                             showSearchIcon = false,
                             minHeight = 40.dp,
                             focusRequester = fromFocusRequester,
                             onFocusChange = { focused ->
                                 if (focused) viewModel.onFieldFocused(ActiveStopField.FROM)
                             },
-                            showClearButton = state.fromQuery.isNotEmpty() || state.fromEndpoint != null,
+                            showClearButton = state.gpsSelected || state.fromQuery.isNotEmpty() || state.fromEndpoint != null,
                             onClear = viewModel::resetFromToGps,
-                            clearContentDescription = s.resetToGpsTooltip,
+                            clearContentDescription = s.clear,
                             leadingContent = {
                                 Box(
                                     modifier = Modifier
@@ -673,7 +670,7 @@ fun HomeScreen(
                         onClick = { showTimePickerDialog = true },
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .height(34.dp),
+                            .height(chipHeight),
                         originalShape = RoundedCornerShape(50),
                         glassShape = RoundedCornerShape(50),
                         originalColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -717,7 +714,7 @@ fun HomeScreen(
 
                     GlassSurface(
                         onClick = onOpenSettings,
-                        modifier = Modifier.height(34.dp),
+                        modifier = Modifier.height(chipHeight),
                         originalShape = RoundedCornerShape(50),
                         glassShape = RoundedCornerShape(50),
                         originalColor = MaterialTheme.colorScheme.surfaceVariant,
@@ -780,7 +777,7 @@ fun HomeScreen(
                         },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .heightIn(min = 44.dp)
                     )
                 }
                 }
@@ -1215,54 +1212,62 @@ fun HomeScreen(
                 // 1. Быстрые маршруты (Домой / В центр / На работу + компактная карточка «+» и пользовательские метки)
                 item(key = "home_quick_routes") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Max),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            quickDestinations.forEach { dest ->
-                                val localizedTitle = QuickDestinationLabelResolver.resolveQuickTileTitle(
-                                    destination = dest,
-                                    localizedHome = s.quickHome,
-                                    localizedWork = s.quickWork,
-                                    localizedCenter = s.quickCenter
-                                )
-                                QuickDestinationCard(
-                                    destination = dest.copy(title = localizedTitle),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight(),
-                                    onClick = { launchQuickRouteWithGps(dest) },
-                                    onLongClick = { viewModel.openQuickDestinationEditor(dest.slot) }
-                                )
-                            }
-                            PyrCard(
-                                onClick = {
-                                    editingCustomPlace = null
-                                    showAddCustomPlaceDialog = true
-                                },
-                                contentPadding = PaddingValues(0.dp),
-                                modifier = Modifier
-                                    .width(42.dp)
-                                    .fillMaxHeight()
-                            ) {
-                                Box(
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Add,
-                                        contentDescription = s.addSavedPlaceTitle,
-                                        tint = PyrTokens.current.accentPrimary,
-                                        modifier = Modifier.size(22.dp)
-                                    )
+                        BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            val columns = quickPlaceColumns(maxWidth.value, LocalDensity.current.fontScale)
+                            val rows = quickDestinations.chunked(columns)
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                rows.forEachIndexed { index, items ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(IntrinsicSize.Max),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        items.forEach { dest ->
+                                            val localizedTitle = QuickDestinationLabelResolver.resolveQuickTileTitle(
+                                                destination = dest,
+                                                localizedHome = s.quickHome,
+                                                localizedWork = s.quickWork,
+                                                localizedCenter = s.quickCenter
+                                            )
+                                            QuickDestinationCard(
+                                                destination = dest.copy(title = localizedTitle),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight(),
+                                                onClick = { launchQuickRouteWithGps(dest) },
+                                                onLongClick = { viewModel.openQuickDestinationEditor(dest.slot) }
+                                            )
+                                        }
+                                        if (index == rows.lastIndex) PyrCard(
+                                            onClick = {
+                                                editingCustomPlace = null
+                                                showAddCustomPlaceDialog = true
+                                            },
+                                            contentPadding = PaddingValues(0.dp),
+                                            modifier = (if (columns == 2) Modifier.weight(1f) else Modifier.width(48.dp))
+                                                .fillMaxHeight()
+                                        ) {
+                                            Box(
+                                                modifier = Modifier.fillMaxSize(),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Add,
+                                                    contentDescription = s.addSavedPlaceTitle,
+                                                    tint = PyrTokens.current.accentPrimary,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
                         if (customSavedPlaces.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                customSavedPlaces.chunked(2).forEach { rowItems ->
+                                val placesPerRow = if (LocalDensity.current.fontScale >= 1.2f) 1 else 2
+                                customSavedPlaces.chunked(placesPerRow).forEach { rowItems ->
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1299,7 +1304,7 @@ fun HomeScreen(
                                                             style = MaterialTheme.typography.bodyMedium,
                                                             fontWeight = FontWeight.SemiBold,
                                                             color = MaterialTheme.colorScheme.onSurface,
-                                                            maxLines = 1,
+                                                            maxLines = 2,
                                                             overflow = TextOverflow.Ellipsis
                                                         )
                                                         if (place.subtitle.isNotBlank()) {
@@ -1307,7 +1312,7 @@ fun HomeScreen(
                                                                 text = place.subtitle,
                                                                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                                maxLines = 1,
+                                                                maxLines = 2,
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                         }
@@ -1315,7 +1320,7 @@ fun HomeScreen(
                                                 }
                                             }
                                         }
-                                        if (rowItems.size == 1) {
+                                        if (rowItems.size < placesPerRow) {
                                             Spacer(Modifier.weight(1f))
                                         }
                                     }
@@ -1325,8 +1330,9 @@ fun HomeScreen(
                     }
                 }
 
-                // 2. Ваши маршруты (История поездок в стиле Jakdojade с зелёной/синей точкой)
-                if (tripHistory.isNotEmpty()) {
+                for (isFavoriteList in listOf(true, false)) {
+                    val routes = if (isFavoriteList) favoriteRoutes else tripHistory
+                    if (routes.isEmpty()) continue
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -1335,12 +1341,13 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = s.tripHistoryTitle,
+                                    modifier = Modifier.weight(1f),
+                                    text = if (isFavoriteList) s.favoriteRoutesTitle else s.tripHistoryTitle,
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                TextButton(onClick = viewModel::clearTripHistory) {
+                                if (!isFavoriteList) TextButton(onClick = viewModel::clearTripHistory) {
                                     Text(s.clearHistory)
                                 }
                             }
@@ -1348,7 +1355,7 @@ fun HomeScreen(
                                 contentPadding = PaddingValues(0.dp)
                             ) {
                                 Column {
-                                    tripHistory.forEachIndexed { idx, item ->
+                                    routes.forEachIndexed { idx, item ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1415,16 +1422,20 @@ fun HomeScreen(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            IconButton(onClick = { viewModel.removeTripHistory(item.id) }) {
+                                            IconButton(onClick = {
+                                                if (isFavoriteList) viewModel.removeFavoriteRoute(item.id)
+                                                else viewModel.removeTripHistory(item.id)
+                                            }) {
                                                 Icon(
-                                                    imageVector = Icons.Default.Close,
-                                                    contentDescription = s.clear,
+                                                    imageVector = if (isFavoriteList) Icons.Default.Favorite else Icons.Default.Close,
+                                                    contentDescription = if (isFavoriteList) s.removeFavoriteRoute else s.clear,
                                                     modifier = Modifier.size(18.dp),
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    tint = if (isFavoriteList) MaterialTheme.colorScheme.error
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
                                             }
                                         }
-                                        if (idx < tripHistory.lastIndex) {
+                                        if (idx < routes.lastIndex) {
                                             HorizontalDivider(
                                                 modifier = Modifier.padding(horizontal = 14.dp),
                                                 color = MaterialTheme.colorScheme.outlineVariant
@@ -1482,7 +1493,6 @@ fun HomeScreen(
                 ActiveStopField.VIA -> s.viaLabel
                 ActiveStopField.TO -> s.pointBLabel
             },
-            localMapFile = remember { viewModel.getLocalMapFile() },
             initialLat = initLat,
             initialLon = initLon,
             stopGroups = mapPickerStops,
@@ -1531,7 +1541,7 @@ fun HomeScreen(
     if (activeGpsDialog != null) {
         val bodyText = when (activeGpsDialog) {
             GpsReadiness.PermissionMissing -> s.gpsPermissionRequiredBody
-            is GpsReadiness.SettingsResolvable, GpsReadiness.Disabled -> s.gpsDisabledBody
+            GpsReadiness.Disabled -> s.gpsDisabledBody
             GpsReadiness.Ready -> s.gpsUnavailableBody
         }
         PyrDialog(
@@ -1575,20 +1585,9 @@ fun HomeScreen(
                             )
                         }
                     }
-                    is GpsReadiness.SettingsResolvable -> {
-                        runCatching {
-                            gpsResolutionLauncher.launch(
-                                IntentSenderRequest.Builder(activeGpsDialog.exception.resolution).build()
-                            )
-                        }.onFailure {
-                            runCatching {
-                                context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                            }
-                        }
-                    }
                     GpsReadiness.Disabled -> {
                         runCatching {
-                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                            gpsSettingsLauncher.launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                         }
                         gpsDialogReadiness = null
                     }
@@ -1644,7 +1643,6 @@ fun HomeScreen(
 
         MapPinPickerDialog(
             title = s.stopForSlotTitle(slotTitle),
-            localMapFile = remember { viewModel.getLocalMapFile() },
             initialLat = initLat,
             initialLon = initLon,
             initialName = currentSlotSaved?.title?.takeIf { it.isNotBlank() }.orEmpty(),
@@ -1681,7 +1679,6 @@ fun HomeScreen(
 
         MapPinPickerDialog(
             title = if (initialPlace == null) s.addSavedPlaceTitle else s.editSavedPlaceTitle,
-            localMapFile = remember { viewModel.getLocalMapFile() },
             initialLat = initLat,
             initialLon = initLon,
             initialName = initialPlace?.title.orEmpty(),
@@ -1872,6 +1869,12 @@ private fun AddressSearchRow(
 }
 
 @OptIn(ExperimentalFoundationApi::class)
+internal fun quickPlaceColumns(widthDp: Float, fontScale: Float): Int = when {
+    (widthDp - 72) / 3 >= 20 + 66 * fontScale -> 3
+    (widthDp - 8) / 2 >= 20 + 78 * fontScale -> 2
+    else -> 1
+}
+
 @Composable
 private fun QuickDestinationCard(
     destination: QuickDestination,
@@ -1906,14 +1909,14 @@ private fun QuickDestinationCard(
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = destination.displaySubtitle ?: s.setStopPlaceholder,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
         }

@@ -1,6 +1,7 @@
 package pl.poznan.pyrtransit.domain.sales
 
 import androidx.compose.runtime.Immutable
+import pl.poznan.pyrtransit.core.time.TransitTime
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.SalesPointType
@@ -73,7 +74,8 @@ object SalesPointFinder {
     const val BOARDING_STOP_RADIUS_METERS = 300.0
     const val TRANSFER_STOP_RADIUS_METERS = 200.0
 
-    val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+    val WARSAW_ZONE: ZoneId = TransitTime.WARSAW_ZONE
+    private val WEEKEND_DAYS = setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY)
 
     private data class TimeInterval(val startMinutes: Int, val endMinutes: Int)
 
@@ -134,7 +136,7 @@ object SalesPointFinder {
         }
 
         // Особая обработка будних дней с разбивкой по дням недели ("pon.10:00-20:00; wt.-pt. 09:00-19:00")
-        if (dayOfWeek !in setOf(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY) && DAY_TOKEN_REGEX.containsMatchIn(normalized)) {
+        if (dayOfWeek !in WEEKEND_DAYS && DAY_TOKEN_REGEX.containsMatchIn(normalized)) {
             val matchedText = extractWeekdayRuleText(normalized, dayOfWeek)
                 ?: return SalesPointOpenStatus.Closed
             val matchedLower = matchedText.lowercase()

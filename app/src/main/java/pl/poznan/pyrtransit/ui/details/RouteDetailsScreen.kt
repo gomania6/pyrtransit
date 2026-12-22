@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.ui.details
 
+import pl.poznan.pyrtransit.ui.components.MapInstallPanel
+import pl.poznan.pyrtransit.ui.components.rememberOfflineMap
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -72,7 +74,10 @@ import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Map
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Train
@@ -128,7 +133,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
-import org.koin.androidx.compose.koinViewModel
+import pl.poznan.pyrtransit.di.appViewModel
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -147,18 +152,21 @@ import org.maplibre.geojson.FeatureCollection
 import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 import pl.poznan.pyrtransit.config.AppConfig
-import pl.poznan.pyrtransit.data.notifications.OffDojadeNotifications
+import pl.poznan.pyrtransit.data.notifications.PyrTransitNotifications
 import pl.poznan.pyrtransit.data.notifications.TripTrackingService
 import pl.poznan.pyrtransit.data.realtime.DepartureStatus
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
+import pl.poznan.pyrtransit.domain.model.LegStop
 import pl.poznan.pyrtransit.domain.model.SalesPoint
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.VehicleEquipmentMask
 import pl.poznan.pyrtransit.domain.model.VehicleTelemetry
+import pl.poznan.pyrtransit.core.geo.GeoMath
+import pl.poznan.pyrtransit.core.time.TransitTime
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.domain.navigation.VehicleTelemetryEngine
 import pl.poznan.pyrtransit.domain.navigation.VirtualRiderTracker
@@ -208,8 +216,10 @@ import pl.poznan.pyrtransit.ui.localization.intervalEveryMinutes
 import pl.poznan.pyrtransit.ui.localization.routePinMetaLabel
 import pl.poznan.pyrtransit.ui.localization.routePinStartLabel
 import pl.poznan.pyrtransit.ui.localization.stopsCountFull
-import pl.poznan.pyrtransit.ui.localization.transferAtStopTitle
-import pl.poznan.pyrtransit.ui.localization.transferToStopTitle
+import pl.poznan.pyrtransit.ui.localization.insufficientTime
+import pl.poznan.pyrtransit.ui.localization.timelineTransfer
+import pl.poznan.pyrtransit.ui.localization.transferRisk
+import pl.poznan.pyrtransit.ui.localization.possibleTraffic
 import pl.poznan.pyrtransit.ui.localization.waitingLabel
 import pl.poznan.pyrtransit.ui.localization.walkCardSubtitle
 import pl.poznan.pyrtransit.ui.localization.walkCardTitle
@@ -275,19 +285,13 @@ private sealed interface TimelineDisplayItem {
     data class WalkOrWait(
         val walkLeg: JourneyLeg.WalkLeg?,
         val walkSeconds: Int,
-        val waitSeconds: Int,
+        val transfer: TransferTiming?,
         val isPlatformChange: Boolean = false,
         val nextPlatformCode: String = "",
         val focusLat: Double? = null,
         val focusLon: Double? = null,
         val isHighTrafficTransferRisk: Boolean = false,
         val isShortCrossPlatformTransfer: Boolean = false,
-        val fromStopName: String = "",
-        val toStopName: String = "",
-        val fromStopId: String? = null,
-        val toStopId: String? = null,
-        val transferStartSec: Int? = null,
-        val transferEndSec: Int? = null,
         val isSameStopTransfer: Boolean = false
     ) : TimelineDisplayItem
 
@@ -338,29 +342,19 @@ private fun buildTimelineItems(
                     if (leg.distanceMeters > 0) GeoUtils.walkingTimeSeconds(leg.distanceMeters.toDouble()) else 0
                 )
                 val isPlatformChange = prevTransit != null && nextTransit != null &&
-                    (RaptorData.normalizeStopName(leg.fromName) == RaptorData.normalizeStopName(leg.toName) ||
-                        leg.distanceMeters < 30)
-                // Считаем пересадку в точных отображаемых минутах (как на капсулах 16:34 -> 16:38 = 4 мин),
-                // используя единую длительность ходьбы из PedestrianRouter (без расхождений со списком маршрутов).
-                val waitSec = if (prevTransit != null && nextTransit != null) {
-                    val totalDisplayedMins =
-                        ((nextTransit.startTimeSec / 60) - (prevTransit.endTimeSec / 60)).coerceAtLeast(0)
-                    if (leg.distanceMeters < 15) {
-                        totalDisplayedMins * 60
-                    } else {
-                        val walkMins = ((realWalkSec + 30) / 60).coerceAtLeast(1)
-                        (totalDisplayedMins - walkMins).coerceAtLeast(0) * 60
-                    }
-                } else if (nextTransit != null) {
-                    (nextTransit.startTimeSec - (leg.startTimeSec + realWalkSec)).coerceAtLeast(0)
-                } else {
-                    0
-                }
+                    prevTransit.alightingStop.stopId != nextTransit.boardingStop.stopId
+                val transfer = if (prevTransit != null && nextTransit != null) {
+                    TransferTiming(
+                        prevTransit.alightingStop.effectiveTimeSec,
+                        nextTransit.boardingStop.effectiveTimeSec,
+                        if (leg.distanceMeters >= 15) realWalkSec else 0
+                    )
+                } else null
                 val midPoint = leg.polyline.takeIf { it.size >= 3 }?.let { it[it.size / 2] }
                 val focusLat = midPoint?.first ?: ((leg.fromLat + leg.toLat) / 2.0)
                 val focusLon = midPoint?.second ?: ((leg.fromLon + leg.toLon) / 2.0)
                 val prevWarning = if (prevTransit != null && nextTransit != null) warningByLegIndex[i - 1] else null
-                val waitMins = (waitSec + 30) / 60
+                val waitMins = transfer?.waitMinutes ?: 0
                 val isShortCrossPlatform = prevTransit != null && nextTransit != null &&
                     prevTransit.alightingStop.stopId != nextTransit.boardingStop.stopId &&
                     (nextTransit.startTimeSec - prevTransit.endTimeSec) in 0 until pl.poznan.pyrtransit.config.RoutingConfig.SHORT_TRANSFER_WARNING_MAX_SEC
@@ -371,8 +365,8 @@ private fun buildTimelineItems(
                     TimelineDisplayItem.WalkOrWait(
                         walkLeg = leg,
                         walkSeconds = realWalkSec,
-                        waitSeconds = waitSec,
-                        isPlatformChange = isPlatformChange,
+                        transfer = transfer,
+                        isPlatformChange = isPlatformChange && isSameStopTransfer,
                         nextPlatformCode = nextTransit?.boardingStop?.platformCode.orEmpty(),
                         focusLat = focusLat,
                         focusLon = focusLon,
@@ -381,12 +375,6 @@ private fun buildTimelineItems(
                             transferWaitMinutes = waitMins
                         ),
                         isShortCrossPlatformTransfer = isShortCrossPlatform,
-                        fromStopName = prevTransit?.alightingStop?.stopName ?: leg.fromName,
-                        toStopName = nextTransit?.boardingStop?.stopName ?: leg.toName,
-                        fromStopId = prevTransit?.alightingStop?.stopId,
-                        toStopId = nextTransit?.boardingStop?.stopId ?: leg.toStopId,
-                        transferStartSec = prevTransit?.alightingStop?.effectiveTimeSec,
-                        transferEndSec = nextTransit?.boardingStop?.effectiveTimeSec,
                         isSameStopTransfer = isSameStopTransfer
                     )
                 )
@@ -395,9 +383,10 @@ private fun buildTimelineItems(
             is JourneyLeg.TransitLeg -> {
                 val prevTransit = journey.legs.getOrNull(i - 1) as? JourneyLeg.TransitLeg
                 if (prevTransit != null) {
-                    // Пересадка на той же остановке — точная разница отображаемых минут
-                    val totalDisplayedMins =
-                        ((leg.startTimeSec / 60) - (prevTransit.endTimeSec / 60)).coerceAtLeast(0)
+                    val transfer = TransferTiming(
+                        prevTransit.alightingStop.effectiveTimeSec,
+                        leg.boardingStop.effectiveTimeSec
+                    )
                     val prevWarning = warningByLegIndex[i - 1]
                     val isShortCrossPlatform = prevTransit.alightingStop.stopId != leg.boardingStop.stopId &&
                         (leg.startTimeSec - prevTransit.endTimeSec) in 0 until pl.poznan.pyrtransit.config.RoutingConfig.SHORT_TRANSFER_WARNING_MAX_SEC
@@ -408,20 +397,16 @@ private fun buildTimelineItems(
                         TimelineDisplayItem.WalkOrWait(
                             walkLeg = null,
                             walkSeconds = 0,
-                            waitSeconds = totalDisplayedMins * 60,
+                            isPlatformChange = isSameStopTransfer && prevTransit.alightingStop.stopId != leg.boardingStop.stopId,
+                            nextPlatformCode = leg.boardingStop.platformCode,
+                            transfer = transfer,
                             focusLat = (prevTransit.alightingStop.latitude + leg.boardingStop.latitude) / 2.0,
                             focusLon = (prevTransit.alightingStop.longitude + leg.boardingStop.longitude) / 2.0,
                             isHighTrafficTransferRisk = JourneyTrafficEvaluator.isHighRiskTrafficTransfer(
                                 prevLegWarning = prevWarning,
-                                transferWaitMinutes = totalDisplayedMins
+                                transferWaitMinutes = transfer.waitMinutes
                             ),
                             isShortCrossPlatformTransfer = isShortCrossPlatform,
-                            fromStopName = prevTransit.alightingStop.stopName,
-                            toStopName = leg.boardingStop.stopName,
-                            fromStopId = prevTransit.alightingStop.stopId,
-                            toStopId = leg.boardingStop.stopId,
-                            transferStartSec = prevTransit.alightingStop.effectiveTimeSec,
-                            transferEndSec = leg.boardingStop.effectiveTimeSec,
                             isSameStopTransfer = isSameStopTransfer
                         )
                     )
@@ -455,7 +440,7 @@ private fun buildTimelineItems(
 fun RouteDetailsScreen(
     onBack: () -> Unit,
     onStartLiveNavigation: () -> Unit = {},
-    viewModel: RouteDetailsViewModel = koinViewModel()
+    viewModel: RouteDetailsViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val liveVehicles by viewModel.liveVehicles.collectAsStateWithLifecycle()
@@ -479,12 +464,12 @@ fun RouteDetailsScreen(
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowSec by remember {
-        mutableIntStateOf(LocalTime.now(ZoneId.of("Europe/Warsaw")).toSecondOfDay())
+        mutableIntStateOf(LocalTime.now(TransitTime.WARSAW_ZONE).toSecondOfDay())
     }
     var nowEpochMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            val warsaw = ZoneId.of("Europe/Warsaw")
+            val warsaw = TransitTime.WARSAW_ZONE
             while (true) {
                 nowSec = LocalTime.now(warsaw).toSecondOfDay()
                 val nowMs = System.currentTimeMillis()
@@ -522,7 +507,9 @@ fun RouteDetailsScreen(
         }
     }
 
-    // Панель таймлайна справа: true = раскрыта (~90%), false = свёрнута (~88dp, открыта карта)
+    // Панель таймлайна справа: true = раскрыта на 90% ширины, false = свёрнута (~88dp, открыта карта)
+    val timelineState = rememberLazyListState()
+    val expandedLegs = remember(journey?.id) { mutableStateMapOf<Int, Boolean>() }
     var isPanelExpanded by remember { mutableStateOf(true) }
     var selectedVehicle by remember { mutableStateOf<SelectedVehiclePopup?>(null) }
     var selectedStop by remember { mutableStateOf<SelectedStopPopup?>(null) }
@@ -594,7 +581,7 @@ fun RouteDetailsScreen(
                                 compact = true,
                                 onClick = {
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        !OffDojadeNotifications.canPostNotifications(context)
+                                        !PyrTransitNotifications.canPostNotifications(context)
                                     ) {
                                         notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                                     } else {
@@ -606,8 +593,8 @@ fun RouteDetailsScreen(
                             )
                             IconButton(onClick = { isPanelExpanded = !isPanelExpanded }) {
                                 Icon(
-                                    imageVector = if (isPanelExpanded) Icons.Rounded.ChevronRight else Icons.Rounded.ChevronLeft,
-                                    contentDescription = if (isPanelExpanded) s.close else s.mapAndDetailsTitle
+                                    imageVector = if (isPanelExpanded) Icons.Rounded.Map else Icons.AutoMirrored.Filled.List,
+                                    contentDescription = if (isPanelExpanded) s.navMap else s.mapAndDetailsTitle
                                 )
                             }
                         }
@@ -615,7 +602,7 @@ fun RouteDetailsScreen(
                 )
 
                 if (journey != null) {
-                    val headerTodayDate = remember { LocalDate.now(ZoneId.of("Europe/Warsaw")) }
+                    val headerTodayDate = remember { LocalDate.now(TransitTime.WARSAW_ZONE) }
                     val headerTrafficWarning = remember(
                         journey.id,
                         headerTodayDate,
@@ -680,7 +667,7 @@ fun RouteDetailsScreen(
         }
 
         val isDarkMap = MaterialTheme.colorScheme.background.luminance() < 0.5f
-        val todayDate = remember { LocalDate.now(ZoneId.of("Europe/Warsaw")) }
+        val todayDate = remember { LocalDate.now(TransitTime.WARSAW_ZONE) }
         val timelineItems = remember(journey, isDarkMap, todayDate, corridorTrafficSnapshot, considerRushHourTraffic, lastUpdatedTimestamp) {
             buildTimelineItems(
                 journey = journey,
@@ -772,8 +759,10 @@ fun RouteDetailsScreen(
             }
 
             // 1. Полноэкранная карта MapLibre на заднем плане (адаптируется под светлую/тёмную тему)
-            OfflineRouteMapView(
-                localMapFile = state.localMapFile,
+            val mapFile = rememberOfflineMap()
+            if (mapFile == null) MapInstallPanel(Modifier.fillMaxSize())
+            else OfflineRouteMapView(
+                localMapFile = mapFile,
                 isDarkTheme = isDarkMap,
                 isCoveredByPanel = isPanelExpanded,
                 journey = journey,
@@ -819,39 +808,53 @@ fun RouteDetailsScreen(
                 modifier = Modifier.fillMaxSize()
             )
 
-            // Если панель раскрыта — клик по видимой полоске карты слева сворачивает панель
             if (isPanelExpanded) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .width(totalWidth - panelWidth)
                         .fillMaxHeight()
-                        .clickable { isPanelExpanded = false }
+                        .clickable(onClickLabel = s.navMap) { isPanelExpanded = false }
                 )
             } else {
                 // Левый верхний угол карты: бейдж офлайн-карты + кнопка обновления + сброс масштаба ко всему маршруту
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(top = glassTopClearance + 10.dp, start = 10.dp, end = 10.dp, bottom = 10.dp),
+                        .padding(top = glassTopClearance + 10.dp, start = 10.dp, end = collapsedWidth + 10.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val hasOfflineMap = mapFile != null
+                        val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                         GlassSurface(
-                            originalShape = RoundedCornerShape(8.dp),
-                            glassShape = RoundedCornerShape(50),
-                            originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            modifier = Modifier.weight(1f, fill = false),
+                            enabled = hasOfflineMap,
+                            onClick = {
+                                runCatching { uriHandler.openUri("https://www.openstreetmap.org/copyright") }
+                            },
+                            originalShape = RoundedCornerShape(10.dp),
+                            glassShape = RoundedCornerShape(14.dp),
+                            originalColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                             variant = GlassSurfaceVariant.ELEVATED
                         ) {
-                            Text(
-                                text = if (state.localMapFile != null) s.pmTilesOffline else s.baseMap,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
+                            Column(Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                Text(
+                                    text = if (hasOfflineMap) s.pmTilesOffline else s.baseMap,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                if (hasOfflineMap) {
+                                    Text(
+                                        text = "© OpenStreetMap",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
                         if (!journey.isFutureDay) {
                             if (isRefreshingRealtime) {
@@ -1039,6 +1042,8 @@ fun RouteDetailsScreen(
                                 ?.vehicleNumber
 
                             ExpandedTimelinePanel(
+                                timelineState = timelineState,
+                                expandedLegs = expandedLegs,
                                 journey = journey,
                                 items = timelineItems,
                                 legInsights = state.legInsights,
@@ -1313,14 +1318,11 @@ private fun JourneyHeaderSummary(
         MaterialTheme.colorScheme.onSurface
     }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Column(modifier = Modifier.widthIn(min = 90.dp, max = 114.dp)) {
+    val countdown: @Composable () -> Unit = {
+        Column(
+            modifier = Modifier.widthIn(min = 76.dp, max = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -1332,8 +1334,8 @@ private fun JourneyHeaderSummary(
                         isOverHour -> s.onSchedule
                         else -> s.departingCaption
                     },
-                    fontSize = 10.sp,
-                    lineHeight = 12.sp,
+                    fontSize = 10.5.sp,
+                    lineHeight = 13.sp,
                     color = if (isDepartingNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (isDepartingNow) FontWeight.SemiBold else FontWeight.Normal,
                     maxLines = 1,
@@ -1353,8 +1355,9 @@ private fun JourneyHeaderSummary(
                 if (isOverHour) {
                     Text(
                         text = TimeFormatUtils.formatClock(busDepSec),
-                        fontSize = 24.sp,
-                        lineHeight = 26.sp,
+                        fontSize = 31.sp,
+                        lineHeight = 33.sp,
+                        letterSpacing = (-0.8).sp,
                         fontWeight = FontWeight.Bold,
                         color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -1367,9 +1370,9 @@ private fun JourneyHeaderSummary(
                             isDeparted -> "-${deltaMins.coerceAtLeast(1)}"
                             else -> "$deltaMins"
                         },
-                        fontSize = if (isDeparted) 27.sp else 30.sp,
+                        fontSize = if (isDeparted) 28.sp else 31.sp,
                         fontWeight = FontWeight.Bold,
-                        lineHeight = 32.sp,
+                        lineHeight = 33.sp,
                         color = countdownColor,
                         maxLines = 1,
                         softWrap = false,
@@ -1377,7 +1380,7 @@ private fun JourneyHeaderSummary(
                     )
                     Text(
                         text = s.minShort,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         lineHeight = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1388,176 +1391,242 @@ private fun JourneyHeaderSummary(
                 }
             }
         }
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+    }
+    val lines: @Composable (Modifier) -> Unit = { modifier ->
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = modifier
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f, fill = false)
-                ) {
-                    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                    journey.transitLegs.forEachIndexed { idx, leg ->
-                        val legColor = parseHexColor(
-                            RouteLegColors.hexForLeg(
-                                transitLegIndex = idx,
-                                shortName = leg.routeShortName,
-                                isTram = leg.isTram,
-                                isRail = leg.isRail,
-                                isDarkTheme = isDarkTheme
-                            )
-                        )
-                        val isNightLine = TransportMode.isNightLine(leg.routeShortName)
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isNightLine) NightBusWhite else legColor.copy(alpha = if (isDarkTheme) 0.22f else 0.14f),
-                            border = BorderStroke(1.3.dp, if (isNightLine) NightBusWhite else legColor)
-                        ) {
-                            Text(
-                                text = leg.routeShortName,
-                                fontSize = 14.5.sp,
-                                lineHeight = 18.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isNightLine) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = TimeFormatUtils.formatDuration(journey.displayedTotalDurationMinutes, s),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false
+            val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            journey.transitLegs.forEachIndexed { idx, leg ->
+                val legColor = parseHexColor(
+                    RouteLegColors.hexForLeg(
+                        transitLegIndex = idx,
+                        shortName = leg.routeShortName,
+                        isTram = leg.isTram,
+                        isRail = leg.isRail,
+                        isDarkTheme = isDarkTheme
+                    )
                 )
+                val isNightLine = TransportMode.isNightLine(leg.routeShortName)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isNightLine) NightBusWhite else legColor.copy(alpha = if (isDarkTheme) 0.22f else 0.14f),
+                    border = BorderStroke(1.3.dp, if (isNightLine) NightBusWhite else legColor)
+                ) {
+                    Text(
+                        text = leg.routeShortName,
+                        fontSize = 14.5.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isNightLine) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.5.dp)
+                    )
+                }
             }
-            val initialWalkMins = journey.displayedInitialWalkMinutes
-            val transitDurationMins = ((journey.arrivalTimeSec - busDepSec + 30) / 60).coerceAtLeast(1)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                if (initialWalkMins > 0) {
+        }
+    }
+    val duration: @Composable () -> Unit = {
+        Column(
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = TimeFormatUtils.formatDuration(journey.displayedTotalDurationMinutes, s),
+                fontSize = 13.5.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (trafficWarning != null) {
+                val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val warnFg = if (isDarkHeader) DelayAmber else Color(0xFF9A5B00)
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = DelayAmber.copy(alpha = if (isDarkHeader) 0.18f else 0.14f),
+                    border = BorderStroke(0.7.dp, DelayAmber.copy(alpha = 0.55f))
+                ) {
                     Row(
-                        modifier = Modifier.align(Alignment.CenterVertically),
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                            imageVector = Icons.Default.Warning,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(12.dp)
+                            tint = warnFg,
+                            modifier = Modifier.size(11.dp)
                         )
                         Text(
-                            text = "$initialWalkMins ${s.minShort}",
+                            text = s.trafficBadgeShort,
                             fontSize = 10.5.sp,
-                            lineHeight = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            lineHeight = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = warnFg,
                             maxLines = 1,
                             softWrap = false
                         )
                     }
                 }
-                if (isEarlyDep) {
-                    val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                    val earlyAccent = earlyWarningAccentColor()
+            }
+        }
+    }
+    val transitDurationMins = journey.displayedTransitSpanMinutes
+    val timeline: @Composable (Boolean) -> Unit = { showOffset ->
+        val initialWalkMins = journey.displayedInitialWalkMinutes
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (initialWalkMins > 0) {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterVertically),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(13.dp)
+                    )
                     Text(
-                        text = TimeFormatUtils.formatClock(scheduledDepSec),
+                        text = "$initialWalkMins ${s.minShort}",
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            // Only the departure carries the boarding delay. The scheduled time stays at the stop.
+            Row(
+                modifier = Modifier.align(Alignment.CenterVertically),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                val colors = MaterialTheme.colorScheme
+                val dark = colors.background.luminance() < 0.5f
+                SmallTimePill(
+                    text = TimeFormatUtils.formatClock(busDepSec),
+                    bgColor = if (isEarlyDep) DelayAmber.copy(alpha = if (dark) 0.22f else 0.16f)
+                        else colors.primaryContainer,
+                    textColor = if (isEarlyDep) earlyWarningAccentColor() else colors.onPrimaryContainer,
+                    borderColor = if (isEarlyDep) DelayAmber.copy(alpha = 0.72f)
+                        else colors.primary.copy(alpha = 0.65f)
+                )
+                val offset = when {
+                    isLateDep -> "+${liveDelayMins.coerceAtLeast(1)} ${s.minShort}"
+                    isEarlyDep -> "−${(-liveDelayMins).coerceAtLeast(1)} ${s.minShort}"
+                    else -> null
+                }
+                if (showOffset && offset != null) {
+                    Text(
+                        text = offset,
                         fontSize = 10.sp,
                         lineHeight = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textDecoration = TextDecoration.LineThrough,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isLateDep) DelayRed else earlyWarningAccentColor(),
                         maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.align(Alignment.CenterVertically)
+                        softWrap = false
                     )
-                    SmallTimePill(
-                        text = TimeFormatUtils.formatClock(busDepSec),
-                        bgColor = DelayAmber.copy(alpha = if (isDarkHeader) 0.22f else 0.16f),
-                        textColor = earlyAccent,
-                        borderColor = DelayAmber.copy(alpha = 0.72f),
-                        modifier = Modifier.align(Alignment.CenterVertically)
-                    )
-                } else {
-                    SmallTimePill(
-                        text = TimeFormatUtils.formatClock(busDepSec),
-                        bgColor = MaterialTheme.colorScheme.primaryContainer,
-                        textColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f),
-                        modifier = Modifier.align(Alignment.CenterVertically)
-                    )
-                    if (isLateDep) {
-                        Text(
-                            text = "+$liveDelayMins ${s.minShort}",
-                            fontSize = 10.5.sp,
-                            lineHeight = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = DelayRed,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.align(Alignment.CenterVertically)
-                        )
-                    }
                 }
                 Text(
-                    text = "· ${TimeFormatUtils.formatDuration(journey.displayedTransitSpanMinutes, s)} ·",
-                    fontSize = 10.5.sp,
-                    lineHeight = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = if (transitDurationMins > 0) {
+                        "· ${TimeFormatUtils.formatDuration(transitDurationMins, s)} ·"
+                    } else {
+                        "·"
+                    },
+                    fontSize = 11.5.sp,
+                    lineHeight = 14.sp,
+                    color = colors.onSurfaceVariant,
                     maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.align(Alignment.CenterVertically)
+                    softWrap = false
                 )
                 SmallTimePill(
                     text = TimeFormatUtils.formatClock(predictedArrSec),
-                    bgColor = MaterialTheme.colorScheme.tertiaryContainer,
-                    textColor = MaterialTheme.colorScheme.onTertiaryContainer,
-                    borderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f),
-                    modifier = Modifier.align(Alignment.CenterVertically)
+                    bgColor = colors.tertiaryContainer,
+                    textColor = colors.onTertiaryContainer,
+                    borderColor = colors.tertiary.copy(alpha = 0.65f)
                 )
-                if (trafficWarning != null) {
-                    val isDarkHeader = MaterialTheme.colorScheme.background.luminance() < 0.5f
-                    val warnFg = if (isDarkHeader) DelayAmber else Color(0xFF9A5B00)
-                    Surface(
-                        modifier = Modifier.align(Alignment.CenterVertically),
-                        shape = RoundedCornerShape(6.dp),
-                        color = DelayAmber.copy(alpha = if (isDarkHeader) 0.18f else 0.14f),
-                        border = BorderStroke(0.7.dp, DelayAmber.copy(alpha = 0.55f))
+            }
+        }
+    }
+
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+        // При наличии бейджа пробок выносим правую колонку длительности отдельно, чтобы она не
+        // растягивала верхнюю строку с номерами линий и не отрывала их от шкалы времени.
+        val density = LocalDensity.current
+        val hasTraffic = trafficWarning != null
+        val initialWalkMins = journey.displayedInitialWalkMinutes
+        val spanSp = if (transitDurationMins >= 60) 76 else 50
+        val offsetSp = if (isEarlyDep || isLateDep) 40 else 0
+        val walkSp = if (initialWalkMins > 0) 48 else 0
+        val rangeWidth = 30.dp + with(density) {
+            (58 + spanSp + offsetSp).sp.toDp()
+        }
+        val timelineFullWidth = rangeWidth + with(density) { walkSp.sp.toDp() }
+        val durationColWidth = if (hasTraffic) {
+            with(density) { 64.sp.toDp() } + 8.dp
+        } else {
+            0.dp
+        }
+        val compact = maxWidth < 88.dp + timelineFullWidth + durationColWidth
+        if (compact) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    countdown()
+                    duration()
+                }
+                lines(Modifier.fillMaxWidth())
+                timeline(this@BoxWithConstraints.maxWidth >= rangeWidth)
+            }
+        } else if (hasTraffic) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                countdown()
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    lines(Modifier.fillMaxWidth())
+                    timeline(true)
+                }
+                duration()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                countdown()
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Warning,
-                                contentDescription = null,
-                                tint = warnFg,
-                                modifier = Modifier.size(11.dp)
-                            )
-                            Text(
-                                text = s.trafficBadgeShort,
-                                fontSize = 9.5.sp,
-                                lineHeight = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = warnFg,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
+                        lines(Modifier.weight(1f))
+                        duration()
                     }
+                    timeline(true)
                 }
             }
         }
@@ -1724,6 +1793,8 @@ private fun VerticalDottedLine(
 
 @Composable
 private fun ExpandedTimelinePanel(
+    timelineState: LazyListState,
+    expandedLegs: MutableMap<Int, Boolean>,
     journey: TransitJourney,
     items: List<TimelineDisplayItem>,
     legInsights: Map<String, TransitLegInsight>,
@@ -1735,12 +1806,11 @@ private fun ExpandedTimelinePanel(
     onFocusTransfer: (Double, Double) -> Unit,
     onFocusTransitLeg: (Int) -> Unit
 ) {
-    val expandedLegs = remember { mutableStateMapOf<Int, Boolean>() }
     val isGlass = isLiquidGlassTheme
 
-    val totalTransitLegs = journey.transitLegs.size
 
     LazyColumn(
+        state = timelineState,
         modifier = Modifier
             .fillMaxSize()
             .then(if (isGlass) Modifier.navigationBarsPadding() else Modifier),
@@ -1758,26 +1828,20 @@ private fun ExpandedTimelinePanel(
         ) { index, item ->
             val prevWalk = items.getOrNull(index - 1) as? TimelineDisplayItem.WalkOrWait
             val nextWalk = items.getOrNull(index + 1) as? TimelineDisplayItem.WalkOrWait
-            val prevItemTransit = items.getOrNull(index - 1) as? TimelineDisplayItem.Transit
             val nextItemTransit = items.getOrNull(index + 1) as? TimelineDisplayItem.Transit
-            val prevTransit = items.getOrNull(index - 2) as? TimelineDisplayItem.Transit
             when (item) {
-                is TimelineDisplayItem.WalkOrWait -> JakdojadeWalkOrWaitRow(
+                is TimelineDisplayItem.WalkOrWait -> RouteWalkOrWaitRow(
                     item = item,
                     hasPrev = index > 0,
                     hasNext = index < items.lastIndex,
-                    isBetweenTransitLegs = prevItemTransit != null && nextItemTransit != null,
-                    prevTransitAccent = prevItemTransit?.accentColor,
-                    nextTransitAccent = nextItemTransit?.accentColor,
-                    salesPointsByStopId = salesPointsByStopId,
-                    onFocusSalesPoint = onNearbySalesPointClick,
+                    nextLine = nextItemTransit?.leg?.routeShortName,
                     onClick = {
                         val lat = item.focusLat
                         val lon = item.focusLon
                         if (lat != null && lon != null) onFocusTransfer(lat, lon)
                     }
                 )
-                is TimelineDisplayItem.Transit -> JakdojadeTransitLegBlock(
+                is TimelineDisplayItem.Transit -> RouteTransitLegBlock(
                     leg = item.leg,
                     accent = item.accentColor,
                     insight = legInsights[item.leg.tripId],
@@ -1789,13 +1853,8 @@ private fun ExpandedTimelinePanel(
                     onToggleExpand = { expandedLegs[index] = !(expandedLegs[index] == true) },
                     onFocusLeg = { onFocusTransitLeg(item.legIndex) },
                     onFocusStop = onFocusTransfer,
-                    hasPrevItem = index > 0,
                     nextWalkOrWait = nextWalk,
-                    isFollowedByTransfer = nextWalk != null && items.getOrNull(index + 2) is TimelineDisplayItem.Transit,
-                    isPrecededBySameStopTransfer = prevWalk != null && prevWalk.isSameStopTransfer && prevTransit != null,
-                    prevTransitZoneId = prevTransit?.leg?.alightingStop?.zoneId,
-                    isFirstTransitLeg = item.legIndex == 0,
-                    isLastTransitLeg = item.legIndex == totalTransitLegs - 1
+                    afterTransfer = prevWalk?.transfer != null
                 )
             }
         }
@@ -1899,7 +1958,7 @@ private fun CollapsedTimelineRail(
             when (item) {
                 is TimelineDisplayItem.WalkOrWait -> {
                     val walkDistMeters = item.walkLeg?.distanceMeters ?: 0
-                    val needsWalk = item.walkLeg != null && walkDistMeters > 15
+                    val needsWalk = item.walkLeg != null && walkDistMeters >= 15
                     val isBetweenTransitLegs = prevItemTransit != null && nextItemTransit != null
                     val isShortPlatformShift = item.isPlatformChange || walkDistMeters < 30
                     val showWalkIcon = if (isBetweenTransitLegs) {
@@ -2059,23 +2118,34 @@ private fun CollapsedTimelineRail(
 }
 
 @Composable
-private fun JakdojadeWalkOrWaitRow(
+private fun RouteWarning(message: String, danger: Boolean = false) {
+    val tint = when {
+        danger -> MaterialTheme.colorScheme.error
+        MaterialTheme.colorScheme.surface.luminance() < 0.5f -> DelayAmber
+        else -> Color(0xFF925000)
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Icon(Icons.Default.Warning, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+        Text(message, style = MaterialTheme.typography.labelMedium, color = tint)
+    }
+}
+
+@Composable
+private fun RouteWalkOrWaitRow(
     item: TimelineDisplayItem.WalkOrWait,
     hasPrev: Boolean,
     hasNext: Boolean,
-    isBetweenTransitLegs: Boolean,
-    prevTransitAccent: Color? = null,
-    nextTransitAccent: Color? = null,
-    salesPointsByStopId: Map<String, JourneySalesPointHint> = emptyMap(),
-    onFocusSalesPoint: (JourneySalesPointHint) -> Unit = {},
+    nextLine: String?,
     onClick: () -> Unit = {}
 ) {
     val s = LocalStrings.current
     val walkLeg = item.walkLeg
     val walkDistMeters = walkLeg?.distanceMeters ?: 0
-    val needsWalk = walkLeg != null && walkDistMeters > 15
+    val needsWalk = walkLeg != null && walkDistMeters >= 15
     val walkMins = if (needsWalk) ((item.walkSeconds + 30) / 60).coerceAtLeast(1) else 0
-    val waitMins = (item.waitSeconds + 30) / 60
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val walkTint = if (isDark) Color(0xFFC4CCD6) else Color(0xFF4B5563)
@@ -2091,183 +2161,82 @@ private fun JakdojadeWalkOrWaitRow(
     }
     val nodeBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.90f)
 
-    if (isBetweenTransitLegs) {
-        val isShortPlatformShift = item.isPlatformChange || walkDistMeters < 30
-        val showWalkIcon = needsWalk && !isShortPlatformShift
-        val isTightTransfer = waitMins <= 2 || item.isShortCrossPlatformTransfer
-        val bottomSpacerDp = 10.dp
-
-        val transferTitle = if (item.isSameStopTransfer || item.fromStopName.isBlank() || item.fromStopName == item.toStopName) {
-            val stopName = item.fromStopName.ifBlank { item.toStopName }
-            if (stopName.isNotBlank()) s.transferAtStopTitle(stopName) else s.waitForTransferLabel
-        } else {
-            s.transferToStopTitle(item.toStopName)
-        }
-        val timeRangeText = if (item.transferStartSec != null && item.transferEndSec != null) {
-            "${TimeFormatUtils.formatClock(item.transferStartSec)} - ${TimeFormatUtils.formatClock(item.transferEndSec)}"
-        } else {
-            null
-        }
-        val subtitleText = when {
-            needsWalk && !isShortPlatformShift ->
-                "${s.walkMetersLabel(walkDistMeters)} ($walkMins ${s.minShort}) • ${s.waitingLabel} $waitMins ${s.minShort}"
-            item.isPlatformChange || walkDistMeters >= 15 ->
-                "${s.changePlatformLabel} • ${s.waitingLabel} $waitMins ${s.minShort}"
-            else ->
-                "${s.waitingLabel} • $waitMins ${s.minShort}"
-        }
-        val transferSalesHint = item.fromStopId?.let { salesPointsByStopId[it] }
-            ?: item.toStopId?.let { salesPointsByStopId[it] }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(TIMELINE_COL_GAP)
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(TIMELINE_LEFT_COL_WIDTH)
-                    .fillMaxHeight()
-            ) {
-                ComposeCanvas(modifier = Modifier.fillMaxSize()) {
-                    val lineStroke = 3.dp.toPx()
-                    val circleRadius = 17.dp.toPx()
-                    val contentHeight = (size.height - bottomSpacerDp.toPx()).coerceAtLeast(circleRadius * 2f)
-                    val circleCenterY = contentHeight / 2f
-                    val cx = size.width / 2f
-
-                    // Сплошная линия цвета предыдущего сегмента сверху до кружка пересадки
-                    if (hasPrev && prevTransitAccent != null) {
-                        val topEnd = (circleCenterY - circleRadius).coerceAtLeast(0f)
-                        if (topEnd > 0f) {
-                            drawLine(
-                                color = prevTransitAccent,
-                                start = Offset(cx, 0f),
-                                end = Offset(cx, topEnd),
-                                strokeWidth = lineStroke
-                            )
-                        }
-                    }
-                    // Сплошная линия цвета следующего сегмента от кружка пересадки вниз без разрыва
-                    if (hasNext && nextTransitAccent != null) {
-                        val bottomStart = (circleCenterY + circleRadius).coerceAtMost(size.height)
-                        if (size.height > bottomStart) {
-                            drawLine(
-                                color = nextTransitAccent,
-                                start = Offset(cx, bottomStart),
-                                end = Offset(cx, size.height),
-                                strokeWidth = lineStroke
-                            )
-                        }
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(bottom = bottomSpacerDp),
-                    contentAlignment = Alignment.Center
-                ) {
+    val transfer = item.transfer
+    if (transfer != null && nextLine != null) {
+        val showWalk = needsWalk && !item.isSameStopTransfer
+        val changePlatform = item.isPlatformChange
+        val tight = transfer.waitMinutes <= 2 || item.isShortCrossPlatformTransfer
+        val transferPadding = 8.dp
+        val titleLineHeight = 20.sp
+        val clockSize = 34.dp
+        TimelineTwoColumnRow(
+            modifier = Modifier.clickable(onClickLabel = s.navMap, onClick = onClick),
+            leftContent = {
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    VerticalDottedLine(color = dotColor, modifier = Modifier.weight(1f))
                     Surface(
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(clockSize),
                         shape = CircleShape,
                         color = nodeBg,
                         border = BorderStroke(1.dp, nodeBorder)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
-                                imageVector = if (showWalkIcon) Icons.AutoMirrored.Filled.DirectionsWalk else Icons.Default.Schedule,
+                                imageVector = Icons.Default.Schedule,
                                 contentDescription = null,
-                                tint = if (showWalkIcon) walkTint else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                    VerticalDottedLine(color = dotColor, modifier = Modifier.weight(1f))
                 }
-            }
-
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(bottom = bottomSpacerDp)
-            ) {
-                TimelineCardContainer(
-                    onClick = if (item.focusLat != null && item.focusLon != null) onClick else null
-                ) {
+            },
+            rightContent = {
+                val dividerColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+                Column(modifier = Modifier.padding(vertical = transferPadding)) {
+                    HorizontalDivider(color = dividerColor)
                     Column(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                            .padding(vertical = 5.dp)
+                            .defaultMinSize(minHeight = clockSize),
+                        verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                modifier = Modifier.weight(1f),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = transferTitle,
-                                    fontSize = 14.sp,
-                                    lineHeight = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                if (transferSalesHint != null) {
-                                    StopTicketIconBadge(onClick = { onFocusSalesPoint(transferSalesHint) })
-                                }
-                            }
-                            if (timeRangeText != null) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = timeRangeText,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 16.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-
+                        val duration = if (transfer.walkMinutes > 0) " · ${transfer.walkMinutes} ${s.minShort}" else ""
+                        val platform = if (item.nextPlatformCode.isBlank()) "" else " → ${item.nextPlatformCode}"
                         Text(
-                            text = subtitleText,
-                            fontSize = 12.5.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            text = if (changePlatform) {
+                                "${s.changePlatformLabel}$platform$duration"
+                            } else {
+                                "${s.timelineTransfer} · ${transfer.totalMinutes} ${s.minShort}"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            lineHeight = titleLineHeight
                         )
-
-                        if (item.isHighTrafficTransferRisk) {
-                            Spacer(Modifier.height(2.dp))
-                            PyrHintBanner(
-                                text = s.trafficTightTransferRiskWarning,
-                                tone = PyrHintTone.Danger,
-                                icon = Icons.Default.Warning,
-                                maxLines = 3
+                        if (showWalk) {
+                            Text(
+                                text = "${s.walkMetersLabel(walkDistMeters)}$platform$duration",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        } else if (isTightTransfer) {
-                            Spacer(Modifier.height(2.dp))
-                            PyrHintBanner(
-                                text = s.tightTransferWarning,
-                                tone = PyrHintTone.Warning,
-                                icon = Icons.Default.Warning,
-                                maxLines = 3
+                        }
+                        if ((showWalk || changePlatform) && transfer.waitMinutes > 0) {
+                            Text(
+                                text = "${s.waitingLabel} · ${transfer.waitMinutes} ${s.minShort}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                        if (transfer.tooShort) {
+                            RouteWarning(s.insufficientTime, danger = true)
+                        } else if (item.isHighTrafficTransferRisk || tight) {
+                            RouteWarning(s.transferRisk(nextLine), danger = item.isHighTrafficTransferRisk)
                         }
                     }
+                    HorizontalDivider(color = dividerColor)
                 }
             }
-        }
+        )
         return
     }
 
@@ -2385,9 +2354,38 @@ private fun JakdojadeWalkOrWaitRow(
     }
 }
 
+@Composable
+private fun TimelineStopHeading(
+    stop: LegStop,
+    salesHint: JourneySalesPointHint?,
+    onFocusSalesPoint: (JourneySalesPointHint) -> Unit,
+    modifier: Modifier = Modifier,
+    showZone: Boolean = true
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = stop.stopName,
+            fontSize = 17.sp,
+            lineHeight = 21.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
+        )
+        if (salesHint != null) StopTicketIconBadge(onClick = { onFocusSalesPoint(salesHint) })
+        if (stop.isOnDemand) OnDemandBadge()
+        if (showZone) ZoneCircleBadge(zoneId = stop.zoneId)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun JakdojadeTransitLegBlock(
+private fun RouteTransitLegBlock(
     leg: JourneyLeg.TransitLeg,
     accent: Color,
     insight: TransitLegInsight?,
@@ -2399,13 +2397,8 @@ private fun JakdojadeTransitLegBlock(
     onToggleExpand: () -> Unit,
     onFocusLeg: () -> Unit = {},
     onFocusStop: (Double, Double) -> Unit = { _, _ -> },
-    hasPrevItem: Boolean = false,
     nextWalkOrWait: TimelineDisplayItem.WalkOrWait? = null,
-    isFollowedByTransfer: Boolean = false,
-    isPrecededBySameStopTransfer: Boolean = false,
-    prevTransitZoneId: String? = null,
-    isFirstTransitLeg: Boolean = true,
-    isLastTransitLeg: Boolean = true
+    afterTransfer: Boolean = false
 ) {
     val s = LocalStrings.current
     val delayMins = TimeFormatUtils.displayedDelayMinutes(
@@ -2422,7 +2415,7 @@ private fun JakdojadeTransitLegBlock(
     val (depStatusText, depStatusColor) = when {
         isLate -> s.departureDelayedBy(delayMins.coerceAtLeast(1)) to DelayRed
         isEarly -> s.earlyDepartureBadge((-delayMins).coerceAtLeast(1)) to earlyAccent
-        else -> s.departureOnSchedule to onTimeColor
+        else -> s.onSchedule to onTimeColor
     }
 
     val isLightAccent = accent.luminance() > 0.28f
@@ -2434,17 +2427,6 @@ private fun JakdojadeTransitLegBlock(
         else -> Color.White
     }
 
-    // Показываем отдельную шапку остановки посадки для 1-го сегмента, либо если пересадка была
-    // на другую остановку / в другую зону / есть опоздание или опережение / остановка по требованию
-    val showBoardingStopRow = isFirstTransitLeg ||
-        !isPrecededBySameStopTransfer ||
-        hasTimeShift ||
-        leg.boardingStop.isOnDemand ||
-        (prevTransitZoneId != null && prevTransitZoneId != leg.boardingStop.zoneId)
-
-    // Финальная остановка высадки показывается под карточкой, если дальше нет пересадки на другой транспорт
-    val showAlightingStopRow = !isFollowedByTransfer
-
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
@@ -2455,92 +2437,67 @@ private fun JakdojadeTransitLegBlock(
         verticalArrangement = Arrangement.spacedBy(0.dp)
     ) {
         // 1. Остановка посадки (капсула времени в цвете сегмента + название + бейдж расписания)
-        if (showBoardingStopRow) {
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(TIMELINE_COL_GAP)
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(TIMELINE_COL_GAP)
+                    .width(TIMELINE_LEFT_COL_WIDTH)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
-                    modifier = Modifier
-                        .width(TIMELINE_LEFT_COL_WIDTH)
-                        .fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    TimelineTimeCapsule(
-                        text = TimeFormatUtils.formatClock(leg.boardingStop.scheduledTimeSec),
-                        accent = accent,
-                        strikethrough = hasTimeShift
-                    )
-                    if (hasTimeShift) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = TimeFormatUtils.formatClock(leg.boardingStop.effectiveTimeSec),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = shiftColor
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 14.dp)
-                            .background(accent)
+                TimelineTimeCapsule(
+                    text = TimeFormatUtils.formatClock(
+                        if (afterTransfer) leg.boardingStop.effectiveTimeSec else leg.boardingStop.scheduledTimeSec
+                    ),
+                    accent = accent,
+                    strikethrough = hasTimeShift && !afterTransfer
+                )
+                if (hasTimeShift && !afterTransfer) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = TimeFormatUtils.formatClock(leg.boardingStop.effectiveTimeSec),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = shiftColor
                     )
                 }
-                Column(
+                Box(
                     modifier = Modifier
+                        .width(3.dp)
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onFocusStop(leg.boardingStop.latitude, leg.boardingStop.longitude) }
-                        .padding(bottom = 12.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ZoneCircleBadge(zoneId = leg.boardingStop.zoneId)
-                        if (leg.boardingStop.isOnDemand) {
-                            OnDemandBadge()
-                        }
-                        Text(
-                            text = leg.boardingStop.stopName,
-                            fontSize = 15.sp,
-                            lineHeight = 19.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        salesPointsByStopId[leg.boardingStop.stopId]?.let { stopSalesHint ->
-                            StopTicketIconBadge(onClick = { onFocusSalesPoint(stopSalesHint) })
-                        }
-                    }
-                    Spacer(Modifier.height(5.dp))
-                    if (isEarly) {
-                        EarlyDepartureBadge(
-                            earlyMinutes = -delayMins,
-                            compact = false
-                        )
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = depStatusColor.copy(alpha = if (isDark) 0.16f else 0.12f)
-                        ) {
-                            Text(
-                                text = depStatusText,
-                                fontSize = 11.5.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = depStatusColor,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
+                        .defaultMinSize(minHeight = 14.dp)
+                        .background(accent)
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onFocusStop(leg.boardingStop.latitude, leg.boardingStop.longitude) }
+                    .padding(bottom = 12.dp)
+            ) {
+                TimelineStopHeading(
+                    stop = leg.boardingStop,
+                    salesHint = salesPointsByStopId[leg.boardingStop.stopId],
+                    onFocusSalesPoint = onFocusSalesPoint
+                )
+                Spacer(Modifier.height(5.dp))
+                if (isEarly) {
+                    EarlyDepartureBadge(
+                        earlyMinutes = -delayMins,
+                        compact = false
+                    )
+                } else {
+                    Text(
+                        text = "● $depStatusText",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = depStatusColor
+                    )
                 }
             }
         }
@@ -2552,16 +2509,12 @@ private fun JakdojadeTransitLegBlock(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    if (showBoardingStopRow || hasPrevItem) {
-                        Box(
-                            modifier = Modifier
-                                .width(3.dp)
-                                .height(14.dp)
-                                .background(accent)
-                        )
-                    } else {
-                        Spacer(Modifier.height(14.dp))
-                    }
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(14.dp)
+                            .background(accent)
+                    )
 
                     Box(
                         modifier = Modifier
@@ -2591,7 +2544,7 @@ private fun JakdojadeTransitLegBlock(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = if (isFollowedByTransfer) 10.dp else 12.dp)
+                        .padding(bottom = if (nextWalkOrWait?.transfer != null) 10.dp else 12.dp)
                 ) {
                     TimelineCardContainer {
                         Column(
@@ -2600,7 +2553,7 @@ private fun JakdojadeTransitLegBlock(
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            // Заголовок карточки: [иконка + номер] → Направление ... Длительность в цвете сегмента
+                            // Заголовок карточки: [номер] → Направление ... Длительность в цвете сегмента
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -2618,27 +2571,16 @@ private fun JakdojadeTransitLegBlock(
                                         shape = RoundedCornerShape(8.dp),
                                         color = badgeBg
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = transitVehicleVectorIcon(isTram = leg.isTram, isRail = leg.isRail),
-                                                contentDescription = null,
-                                                tint = badgeInk,
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                            Text(
-                                                text = leg.routeShortName,
-                                                fontSize = 14.sp,
-                                                lineHeight = 17.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = badgeInk,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
-                                        }
+                                        Text(
+                                            text = leg.routeShortName,
+                                            fontSize = 14.sp,
+                                            lineHeight = 17.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = badgeInk,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
                                     }
                                     DirectionArrowIcon(
                                         tint = MaterialTheme.colorScheme.onSurface,
@@ -2650,7 +2592,7 @@ private fun JakdojadeTransitLegBlock(
                                         lineHeight = 18.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
+                                        maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
@@ -2667,26 +2609,21 @@ private fun JakdojadeTransitLegBlock(
                                 )
                             }
 
-                            // Компактный ряд значков оснащения борта (кондиционер, низкий пол, билетомат и др.)
-                            if (vehicleTelemetry != null && vehicleTelemetry.hasKnownEquipment) {
-                                VehicleCompactEquipmentRow(
-                                    equipmentMask = vehicleTelemetry.equipmentMask,
-                                    isTram = leg.isTram
-                                )
+                            if (vehicleTelemetry?.hasKnownEquipment == true || trafficWarning != null) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (vehicleTelemetry != null && vehicleTelemetry.hasKnownEquipment) {
+                                        VehicleCompactEquipmentRow(
+                                            equipmentMask = vehicleTelemetry.equipmentMask,
+                                            isTram = leg.isTram
+                                        )
+                                    }
+                                    if (trafficWarning != null) RouteWarning(s.possibleTraffic)
+                                }
                             }
-
-                            // Предупреждение о возможных задержках из-за пробок
-                            if (trafficWarning != null) {
-                                PyrHintBanner(
-                                    text = s.trafficSegmentWarningShort,
-                                    tone = PyrHintTone.Warning,
-                                    icon = Icons.Default.Warning,
-                                    maxLines = 3
-                                )
-                            }
-
-                            // Интервал движения
-                            if (insight?.approxHeadwayMinutes != null) {
+                            if ((expanded || leg.stops.size <= 2) && insight?.approxHeadwayMinutes != null) {
                                 Text(
                                     text = s.intervalEveryMinutes(insight.approxHeadwayMinutes),
                                     fontSize = 12.5.sp,
@@ -2832,113 +2769,101 @@ private fun JakdojadeTransitLegBlock(
             }
         )
 
-        // 3. Финальная остановка высадки (капсула времени в цвете сегмента + название • время + бейдж зоны справа)
-        if (showAlightingStopRow) {
-            Row(
+        // Высадка завершает каждый сегмент, в том числе перед пересадкой.
+        val arrival = leg.alightingStop
+        val arrivalShift = arrival.effectiveTimeSec - arrival.scheduledTimeSec
+        val shiftedArrival = nextWalkOrWait?.transfer == null && (arrivalShift >= 60 || arrivalShift <= -60)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(TIMELINE_COL_GAP)
+        ) {
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(TIMELINE_COL_GAP)
+                    .width(TIMELINE_LEFT_COL_WIDTH)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
-                    modifier = Modifier
-                        .width(TIMELINE_LEFT_COL_WIDTH)
-                        .fillMaxHeight(),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    TimelineTimeCapsule(
-                        text = TimeFormatUtils.formatClock(leg.alightingStop.scheduledTimeSec),
-                        accent = accent,
-                        strikethrough = hasTimeShift
+                TimelineTimeCapsule(
+                    text = TimeFormatUtils.formatClock(if (shiftedArrival) arrival.scheduledTimeSec else arrival.effectiveTimeSec),
+                    accent = accent,
+                    strikethrough = shiftedArrival
+                )
+                if (shiftedArrival) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = TimeFormatUtils.formatClock(leg.alightingStop.effectiveTimeSec),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (arrivalShift > 0) DelayRed else earlyAccent
                     )
-                    if (hasTimeShift) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = TimeFormatUtils.formatClock(leg.alightingStop.effectiveTimeSec),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = shiftColor
-                        )
+                }
+                if (nextWalkOrWait != null) {
+                    val nextNeedsWalk = nextWalkOrWait.walkLeg != null && nextWalkOrWait.walkLeg.distanceMeters > 15
+                    val nextDotColor = if (nextNeedsWalk) {
+                        if (isDark) Color(0xFFA4AFBC).copy(alpha = 0.72f) else Color(0xFF6B7280).copy(alpha = 0.72f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
                     }
-                    if (nextWalkOrWait != null) {
-                        val nextNeedsWalk = nextWalkOrWait.walkLeg != null && nextWalkOrWait.walkLeg.distanceMeters > 15
-                        val nextDotColor = if (nextNeedsWalk) {
-                            if (isDark) Color(0xFFA4AFBC).copy(alpha = 0.72f) else Color(0xFF6B7280).copy(alpha = 0.72f)
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.50f)
+                    VerticalDottedLine(
+                        color = nextDotColor,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 6.dp)
+                    )
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onFocusStop(leg.alightingStop.latitude, leg.alightingStop.longitude) }
+                    .padding(top = 2.dp, bottom = if (nextWalkOrWait?.transfer != null) 0.dp else 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TimelineStopHeading(
+                        stop = arrival,
+                        salesHint = salesPointsByStopId[arrival.stopId],
+                        onFocusSalesPoint = onFocusSalesPoint,
+                        showZone = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (nextWalkOrWait?.transfer != null) {
+                        ZoneCircleBadge(zoneId = arrival.zoneId)
+                    } else if (leg.alightingStop.zoneId.isNotBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.65f else 0.75f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
+                        ) {
+                            Text(
+                                text = "${s.zonePrefix} ${leg.alightingStop.zoneId}",
+                                fontSize = 11.5.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
                         }
-                        VerticalDottedLine(
-                            color = nextDotColor,
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = 6.dp)
-                        )
                     }
                 }
-
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onFocusStop(leg.alightingStop.latitude, leg.alightingStop.longitude) }
-                        .padding(top = 2.dp, bottom = if (nextWalkOrWait != null) 10.dp else 4.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            if (leg.alightingStop.isOnDemand) {
-                                OnDemandBadge()
-                            }
-                            Text(
-                                text = "${leg.alightingStop.stopName} • ${TimeFormatUtils.formatClock(leg.alightingStop.effectiveTimeSec)}",
-                                fontSize = 14.5.sp,
-                                lineHeight = 18.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            salesPointsByStopId[leg.alightingStop.stopId]?.let { stopSalesHint ->
-                                StopTicketIconBadge(onClick = { onFocusSalesPoint(stopSalesHint) })
-                            }
-                        }
-                        if (leg.alightingStop.zoneId.isNotBlank()) {
-                            Spacer(Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (isDark) 0.65f else 0.75f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant)
-                            ) {
-                                Text(
-                                    text = "${s.zonePrefix} ${leg.alightingStop.zoneId}",
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (leg.alightingStop.platformCode.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "${s.platformPrefix} ${leg.alightingStop.platformCode}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                if (leg.alightingStop.platformCode.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${s.platformPrefix} ${leg.alightingStop.platformCode}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -3031,34 +2956,30 @@ private fun StopInfoPopupCard(
 private fun SmallTimePill(
     text: String,
     bgColor: Color,
-    textColor: Color = Color.White,
-    borderColor: Color? = null,
-    strikethrough: Boolean = false,
-    modifier: Modifier = Modifier
+    textColor: Color,
+    borderColor: Color
 ) {
     Surface(
-        modifier = modifier,
         shape = RoundedCornerShape(6.dp),
         color = bgColor,
-        border = borderColor?.let { BorderStroke(0.8.dp, it) }
+        border = BorderStroke(0.8.dp, borderColor)
     ) {
         Text(
             text = text,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
             fontSize = 11.sp,
             lineHeight = 13.sp,
             fontWeight = FontWeight.Bold,
-            textDecoration = if (strikethrough) TextDecoration.LineThrough else TextDecoration.None,
             color = textColor,
             maxLines = 1,
-            softWrap = false,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+            softWrap = false
         )
     }
 }
 
 @Composable
 private fun OfflineRouteMapView(
-    localMapFile: File?,
+    localMapFile: File,
     isDarkTheme: Boolean,
     isCoveredByPanel: Boolean,
     journey: TransitJourney,
@@ -3133,7 +3054,7 @@ private fun OfflineRouteMapView(
     )
 
     val showLandmarks = LocalShowMapLandmarks.current
-    val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
+    val styleJson = remember(localMapFile.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
     val styleKey = remember(styleJson, showLandmarks) { "$styleJson|$showLandmarks" }
@@ -3306,14 +3227,8 @@ private fun OfflineRouteMapView(
                 if (lifecycleState.isDestroyed) return@getMapAsync
                 if (mapInstance !== map) {
                     mapInstance = map
-                    val leftPx = (8 * context.resources.displayMetrics.density).toInt()
-                    val topPx = (12 * context.resources.displayMetrics.density).toInt()
-                    OfflineMapStyleHelper.configureMapAttribution(
-                        map = map,
-                        gravity = android.view.Gravity.TOP or android.view.Gravity.START,
-                        leftPx = leftPx,
-                        topPx = topPx
-                    )
+                    // The Compose status badge provides attribution alongside the refresh control.
+                    map.uiSettings.isAttributionEnabled = false
                 }
                 if (!clickListenerAttached) {
                     clickListenerAttached = true
@@ -3918,110 +3833,21 @@ private fun createVehicleCircleBitmap(
     isRail: Boolean = false,
     colorHex: String,
     density: Float = 2.5f
-): Bitmap {
-    val scale = (density / 2.5f).coerceIn(0.75f, 1.45f)
-    val size = (88f * scale).toInt().coerceAtLeast(66)
-    val cx = size / 2f
-    val cy = size / 2f
-    val radius = size / 2f - 5f * scale
+): Bitmap = PyrMapMarkerHelper.createVehicleCircleBitmap(
+    label = label,
+    isTram = isTram,
+    isRail = isRail,
+    colorHex = colorHex,
+    density = density
+)
 
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-
-    val parsedBg = android.graphics.Color.parseColor(colorHex)
-    val r = android.graphics.Color.red(parsedBg) / 255f
-    val g = android.graphics.Color.green(parsedBg) / 255f
-    val b = android.graphics.Color.blue(parsedBg) / 255f
-    val isLightBg = (0.299f * r + 0.587f * g + 0.114f * b) > 0.52f
-    val fgInt = if (isLightBg) android.graphics.Color.parseColor("#0B1215") else android.graphics.Color.WHITE
-    val borderInt = if (isLightBg) android.graphics.Color.parseColor("#0B1215") else android.graphics.Color.WHITE
-
-    // Цветной круг + контрастная обводка
-    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = parsedBg
-        style = Paint.Style.FILL
-    }
-    val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = borderInt
-        style = Paint.Style.STROKE
-        strokeWidth = 5f * scale
-    }
-    canvas.drawCircle(cx, cy, radius, bgPaint)
-    canvas.drawCircle(cx, cy, radius, borderPaint)
-
-    // Единая залитая скруглённая иконка транспорта (`Icons.Rounded.DirectionsBus` / `Tram` / `Train`)
-    val iconSize = 31f * scale
-    val iconLeft = cx - iconSize / 2f
-    val iconTop = 13f * scale
-    drawTransitVectorIconOnCanvas(
-        canvas = canvas,
-        isTram = isTram,
-        isRail = isRail,
-        left = iconLeft,
-        top = iconTop,
-        sizePx = iconSize,
-        tintColor = fgInt
-    )
-
-    // Номер линии в нижней половине кружка
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = fgInt
-        textSize = (if (label.length >= 3) 22f else 25f) * scale
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        textAlign = Paint.Align.CENTER
-    }
-    canvas.drawText(label, cx, size - 14.5f * scale, textPaint)
-
-    return bitmap
-}
-
-/**
- * Направленный указатель по контуру маркера транспорта на экране деталей маршрута (0° = север).
- */
 private fun createRouteVehicleDirectionPointerBitmap(
     colorHex: String,
     density: Float = 2.5f
-): Bitmap {
-    val scale = (density / 2.5f).coerceIn(0.75f, 1.45f)
-    val badgeRadius = (88f * scale) / 2f - 5f * scale
-    val arrowHeight = 19f * scale
-    val arrowHalfWidth = 12.5f * scale
-    val canvasSize = ((badgeRadius + arrowHeight + 6f * scale) * 2f).toInt().coerceAtLeast(96)
-    val cx = canvasSize / 2f
-    val cy = canvasSize / 2f
-
-    val bitmap = Bitmap.createBitmap(canvasSize, canvasSize, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(bitmap)
-
-    val parsedBg = android.graphics.Color.parseColor(colorHex)
-    val r = android.graphics.Color.red(parsedBg) / 255f
-    val g = android.graphics.Color.green(parsedBg) / 255f
-    val b = android.graphics.Color.blue(parsedBg) / 255f
-    val isLightBg = (0.299f * r + 0.587f * g + 0.114f * b) > 0.52f
-    val strokeInt = if (isLightBg) android.graphics.Color.parseColor("#0B1215") else android.graphics.Color.WHITE
-
-    val tipY = cy - badgeRadius - arrowHeight + 3f * scale
-    val baseY = cy - badgeRadius + 4f * scale
-    val path = Path().apply {
-        moveTo(cx, tipY)
-        lineTo(cx + arrowHalfWidth, baseY)
-        lineTo(cx - arrowHalfWidth, baseY)
-        close()
-    }
-    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = parsedBg
-        style = Paint.Style.FILL
-    }
-    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = strokeInt
-        style = Paint.Style.STROKE
-        strokeWidth = 3.5f * scale
-        strokeJoin = Paint.Join.ROUND
-    }
-    canvas.drawPath(path, fillPaint)
-    canvas.drawPath(path, strokePaint)
-    return bitmap
-}
+): Bitmap = PyrMapMarkerHelper.createVehicleDirectionPointerBitmap(
+    colorHex = colorHex,
+    density = density
+)
 
 private fun fitCameraToJourney(
     map: org.maplibre.android.maps.MapLibreMap,
@@ -4071,36 +3897,27 @@ private fun fitCameraToJourney(
     }
 }
 
-private fun computeBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-    val phi1 = Math.toRadians(lat1)
-    val phi2 = Math.toRadians(lat2)
-    val dLon = Math.toRadians(lon2 - lon1)
-    val y = kotlin.math.sin(dLon) * kotlin.math.cos(phi2)
-    val x = kotlin.math.cos(phi1) * kotlin.math.sin(phi2) -
-        kotlin.math.sin(phi1) * kotlin.math.cos(phi2) * kotlin.math.cos(dLon)
-    return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
-}
+private fun computeBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+    GeoMath.bearingDegrees(lat1, lon1, lat2, lon2).toDouble()
 
-private fun angularDiffDegrees(a: Double, b: Double): Double {
-    val diff = kotlin.math.abs(a - b) % 360.0
-    return if (diff > 180.0) 360.0 - diff else diff
-}
+private fun angularDiffDegrees(a: Double, b: Double): Double =
+    GeoMath.angularDiffDegrees(a, b)
 
-private const val SOURCE_ROUTE_OUTSIDE = "offdojade-route-outside-source"
-private const val LAYER_ROUTE_OUTSIDE = "offdojade-route-outside-layer"
-private const val SOURCE_ROUTE_LINES = "offdojade-route-lines-source"
-private const val LAYER_ROUTE_LINES = "offdojade-route-lines-layer"
-private const val SOURCE_WALK_LINES = "offdojade-walk-lines-source"
-private const val LAYER_WALK_LINES = "offdojade-walk-lines-layer"
-private const val SOURCE_SALES_POINT_WALK = "offdojade-sales-point-walk-source"
-private const val LAYER_SALES_POINT_WALK = "offdojade-sales-point-walk-layer"
-private const val SOURCE_ROUTE_STOPS = "offdojade-route-stops-source"
-private const val LAYER_ROUTE_STOPS = "offdojade-route-stops-layer"
-private const val SOURCE_ROUTE_ENDPOINTS = "offdojade-route-endpoints-source"
-private const val LAYER_ROUTE_ENDPOINTS = "offdojade-route-endpoints-layer"
-private const val SOURCE_ROUTE_START_META = "offdojade-route-start-meta-source"
-private const val LAYER_ROUTE_START_META = "offdojade-route-start-meta-layer"
-private const val SOURCE_LIVE_VEHICLE_ARROWS = "offdojade-live-vehicle-arrows-source"
-private const val LAYER_LIVE_VEHICLE_ARROWS = "offdojade-live-vehicle-arrows-layer"
-private const val SOURCE_LIVE_VEHICLES = "offdojade-live-vehicles-source"
-private const val LAYER_LIVE_VEHICLES = "offdojade-live-vehicles-layer"
+private const val SOURCE_ROUTE_OUTSIDE = "pyrtransit-route-outside-source"
+private const val LAYER_ROUTE_OUTSIDE = "pyrtransit-route-outside-layer"
+private const val SOURCE_ROUTE_LINES = "pyrtransit-route-lines-source"
+private const val LAYER_ROUTE_LINES = "pyrtransit-route-lines-layer"
+private const val SOURCE_WALK_LINES = "pyrtransit-walk-lines-source"
+private const val LAYER_WALK_LINES = "pyrtransit-walk-lines-layer"
+private const val SOURCE_SALES_POINT_WALK = "pyrtransit-sales-point-walk-source"
+private const val LAYER_SALES_POINT_WALK = "pyrtransit-sales-point-walk-layer"
+private const val SOURCE_ROUTE_STOPS = "pyrtransit-route-stops-source"
+private const val LAYER_ROUTE_STOPS = "pyrtransit-route-stops-layer"
+private const val SOURCE_ROUTE_ENDPOINTS = "pyrtransit-route-endpoints-source"
+private const val LAYER_ROUTE_ENDPOINTS = "pyrtransit-route-endpoints-layer"
+private const val SOURCE_ROUTE_START_META = "pyrtransit-route-start-meta-source"
+private const val LAYER_ROUTE_START_META = "pyrtransit-route-start-meta-layer"
+private const val SOURCE_LIVE_VEHICLE_ARROWS = "pyrtransit-live-vehicle-arrows-source"
+private const val LAYER_LIVE_VEHICLE_ARROWS = "pyrtransit-live-vehicle-arrows-layer"
+private const val SOURCE_LIVE_VEHICLES = "pyrtransit-live-vehicles-source"
+private const val LAYER_LIVE_VEHICLES = "pyrtransit-live-vehicles-layer"

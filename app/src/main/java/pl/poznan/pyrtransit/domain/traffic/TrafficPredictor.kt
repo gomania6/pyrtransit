@@ -15,10 +15,10 @@ import java.time.LocalDate
  */
 object TrafficPredictor {
 
-    const val MORNING_START_SEC = 7 * 3600               // 07:00
-    const val MORNING_END_SEC = 9 * 3600 + 15 * 60       // 09:15
-    const val EVENING_START_SEC = 15 * 3600              // 15:00
-    const val EVENING_END_SEC = 17 * 3600 + 45 * 60      // 17:45
+    const val MORNING_START_SEC = 7 * 3600 + 15 * 60     // 07:15
+    const val MORNING_END_SEC = 9 * 3600                 // 09:00
+    const val EVENING_START_SEC = 15 * 3600 + 15 * 60    // 15:15
+    const val EVENING_END_SEC = 17 * 3600 + 30 * 60      // 17:30
     const val ADVANCE_THRESHOLD_SEC = 60 * 60            // > 60 минут
     const val PREDICTED_MAX_DELAY_MIN = 10
 
@@ -105,11 +105,9 @@ object TrafficPredictor {
         if (TransportMode.isNightLine(leg.routeShortName)) return null
         if (!isWorkday(travelDate)) return null
 
-        val startSec = leg.boardingStop.scheduledTimeSec
         val midSec = (leg.boardingStop.scheduledTimeSec + leg.alightingStop.scheduledTimeSec) / 2
-        val endSec = leg.alightingStop.scheduledTimeSec
-        val isMorning = isMorningRush(startSec) || isMorningRush(midSec) || isMorningRush(endSec)
-        val isEvening = isEveningRush(startSec) || isEveningRush(midSec) || isEveningRush(endSec)
+        val isMorning = isMorningRush(midSec)
+        val isEvening = isEveningRush(midSec)
         if (!isMorning && !isEvening) return null
 
         val corridorName = matchCorridor(leg) ?: return null

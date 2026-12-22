@@ -48,7 +48,7 @@ class RaptorBinaryStoreTest {
      *   - P1 (line "12"): S1 -> S2, 1 trip:
      *     - T2 ("T_CONN"): dayOffset=0, 08:10 -> 08:16
      */
-    private fun createSamplePyrtFile(baseEpochDay: Int): File {
+    private fun createSamplePyrtFile(baseEpochDay: Int, withRules: Boolean = false): File {
         val out = ByteArrayOutputStream()
         out.write(ByteArray(64)) // header placeholder
 
@@ -61,7 +61,7 @@ class RaptorBinaryStoreTest {
         writeInt(out, (1 shl 12) or 0) // S1 in P1 at pos 0
         writeInt(out, (1 shl 12) or 1) // S2 in P1 at pos 1
         // stopFlags: groupIds 0, 1, 2
-        for (i in 0..2) writeInt(out, i shl 16)
+        for (i in 0..2) writeInt(out, (i shl 16) or (if (i == 1) 16 else 0))
         pad8(out)
 
         val offPatterns = out.size()
@@ -113,6 +113,14 @@ class RaptorBinaryStoreTest {
         for ((_, idx) in rtPairs) writeInt(out, idx)
         pad8(out)
 
+        if (withRules) {
+            writeInt(out, PyrtBinaryHeader.MAGIC_RFL1)
+            out.write(ByteArray(3))
+            // На S1 только ночной рейс останавливается по требованию.
+            out.write(byteArrayOf(0, 0, 0, 1, 0, 0))
+            writeInt(out, 0)
+            pad8(out)
+        }
         val bytes = out.toByteArray()
         val hb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         hb.putInt(0, RaptorBinaryStore.MAGIC_PYRT)
@@ -141,10 +149,10 @@ class RaptorBinaryStoreTest {
         return f
     }
 
-    private fun createSampleUiCache(): UiMetaCache {
+    private fun createSampleUiCache(name: String = "Teatralny"): UiMetaCache {
         val stops = listOf(
             StopEntity("S0", "S0", "Kaponiera", 52.4077, 16.9122, "A", "1"),
-            StopEntity("S1", "S1", "Teatralny", 52.4117, 16.9127, "A", "1"),
+            StopEntity("S1", "S1", name, 52.4117, 16.9127, "A", "1"),
             StopEntity("S2", "S2", "Pestka", 52.4200, 16.9150, "A", "1")
         )
         val routesUi = listOf(
@@ -152,6 +160,27 @@ class RaptorBinaryStoreTest {
             RouteUiRow(1, "12", "12", "Line 12", 0, "0066CC", "FFFFFF", "ZTM", "Pestka", "SH2")
         )
         return UiMetaCache(stops, routesUi)
+    }
+
+    @Test
+    fun legacyScheduleKeepsExplicitRequestStopName() {
+        val file = createSamplePyrtFile(20000)
+        RaptorBinaryStore.open(file, verifyCrc = true, todayEpochDay = 20000L).use { store ->
+            val schedule = MmapRaptorSchedule(store, 0, uiCache = createSampleUiCache("Teatralny N/Ż"),
+                serviceDateYyyymmdd = 20241004)
+            assertTrue(schedule.tripIsOnDemandAt(0, 1))
+        }
+    }
+
+    @Test
+    fun requestStopDependsOnTripWhenRulesAreAvailable() {
+        val file = createSamplePyrtFile(20000, withRules = true)
+        RaptorBinaryStore.open(file, verifyCrc = true, todayEpochDay = 20000L).use { store ->
+            val schedule = MmapRaptorSchedule(store, dayOffset = 0, uiCache = createSampleUiCache(), serviceDateYyyymmdd = 20241004)
+            assertFalse(schedule.tripIsOnDemandAt(0, 1))
+            assertTrue(schedule.tripIsOnDemandAt(1, 1))
+            assertFalse(schedule.tripIsOnDemandAt(2, 0))
+        }
     }
 
     @Test
@@ -181,6 +210,8 @@ class RaptorBinaryStoreTest {
 
             // Day 0 routing: S0 -> S2 at 07:55 (uses T_DAY 08:00->08:05 + T_CONN 08:10->08:16)
             val scheduleDay0 = MmapRaptorSchedule(store, dayOffset = 0, uiCache = uiCache, serviceDateYyyymmdd = 20241004)
+            assertTrue(store.stopIsOnDemand(1))
+            assertFalse(scheduleDay0.tripIsOnDemandAt(0, 1))
             val engine = RaptorEngine()
             val journeys = engine.searchFromStop(
                 data = scheduleDay0,

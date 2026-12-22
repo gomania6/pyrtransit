@@ -1,12 +1,18 @@
 package pl.poznan.pyrtransit.data.gtfs
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.core.logging.AppLog
+import pl.poznan.pyrtransit.core.time.TransitTime
+import pl.poznan.pyrtransit.data.common.AppJson
+import pl.poznan.pyrtransit.data.common.Sha256Utils
+import pl.poznan.pyrtransit.data.common.toLowerHexString
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
+import pl.poznan.pyrtransit.data.local.ScheduleTransaction
 import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -73,12 +79,12 @@ class DualSlotScheduleUpdater(
     private val versionUrl: String = AppConfig.SCHEDULE_VERSION_URL,
     private val releasesApiUrl: String = AppConfig.SCHEDULE_RELEASES_API_URL,
     private val uiMetaValidator: (File, Int) -> Boolean,
-    private val beforeAtomicReplace: () -> Unit = {},
+    private val replaceWhileClosed: (() -> Unit) -> Unit = { install -> install() },
     private val dateProvider: () -> LocalDate = { LocalDate.now(WARSAW_ZONE) },
     private val timeSecProvider: () -> Int = { LocalTime.now(WARSAW_ZONE).toSecondOfDay() },
     private val prevVersionUrl: String? = derivePrevVersionUrl(versionUrl)
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
+    private val json = AppJson.default
 
     fun fetchRemoteVersion(url: String = versionUrl): PrebuiltScheduleVersion? {
         val client = okHttpClient.newBuilder()
@@ -144,6 +150,7 @@ class DualSlotScheduleUpdater(
         remote: PrebuiltScheduleVersion,
         localSha256: String?,
         localBinValid: Boolean,
+        localUiSha256: String? = null,
         forceDownload: Boolean = false,
         onProgress: suspend (GtfsImportProgress) -> Unit = {}
     ): DualSlotSyncResult {
@@ -178,7 +185,9 @@ class DualSlotScheduleUpdater(
             localBinValid &&
             binFile.exists() &&
             localSha256 != null &&
-            localSha256.equals(remoteBinSha, ignoreCase = true)
+            localSha256.equals(remoteBinSha, ignoreCase = true) &&
+            uiFile.isFile && remoteUiSha.isNotBlank() &&
+            (localUiSha256 ?: computeFileSha256(uiFile)).equals(remoteUiSha, ignoreCase = true)
 
         var primaryUpdated = false
         var rotatedCurrentToPrev = false
@@ -258,16 +267,17 @@ class DualSlotScheduleUpdater(
                     todayEpochDay = todayEpochDay
                 )
 
-                beforeAtomicReplace()
-                DatabaseHolder.rotateAndReplaceScheduleFiles(
-                    binTmp = binTmp,
-                    binFile = binFile,
-                    binPrevFile = binPrevFile,
-                    uiTmp = uiTmp,
-                    uiFile = uiFile,
-                    uiPrevFile = uiPrevFile,
-                    rotateCurrentToPrev = shouldRotate
-                )
+                replaceWhileClosed {
+                    DatabaseHolder.rotateAndReplaceScheduleFiles(
+                        binTmp = binTmp,
+                        binFile = binFile,
+                        binPrevFile = binPrevFile,
+                        uiTmp = uiTmp,
+                        uiFile = uiFile,
+                        uiPrevFile = uiPrevFile,
+                        rotateCurrentToPrev = shouldRotate
+                    )
+                }
                 primaryUpdated = true
                 rotatedCurrentToPrev = shouldRotate
             } catch (e: Exception) {
@@ -535,14 +545,20 @@ class DualSlotScheduleUpdater(
                 }
             }
 
-            beforeAtomicReplace()
-            DatabaseHolder.atomicReplaceFile(prevBinTmp, binPrevFile)
-            if (hasValidUiTmp) {
-                DatabaseHolder.cleanupSqliteJournals(uiPrevFile)
-                DatabaseHolder.atomicReplaceFile(prevUiTmp, uiPrevFile)
+            replaceWhileClosed {
+                ScheduleTransaction(binPrevFile, uiPrevFile).commit {
+                    DatabaseHolder.atomicReplaceFile(prevBinTmp, binPrevFile)
+                    if (hasValidUiTmp) {
+                        DatabaseHolder.cleanupSqliteJournals(uiPrevFile)
+                        DatabaseHolder.atomicReplaceFile(prevUiTmp, uiPrevFile)
+                    }
+                }
             }
             return true
-        } catch (_: Exception) {
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (error: Exception) {
+            AppLog.w(TAG, "Не удалось установить резервный слот расписания", error)
             if (prevBinTmp.exists()) runCatching { prevBinTmp.delete() }
             if (prevUiTmp.exists()) runCatching { prevUiTmp.delete() }
             return false
@@ -707,35 +723,27 @@ class DualSlotScheduleUpdater(
                         }
                     }
 
-                    val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                    val actualSha256 = digest.digest().toLowerHexString()
                     if (expectedSha256.isNotBlank() && !actualSha256.equals(expectedSha256, ignoreCase = true)) {
                         throw IOException("Несовпадение SHA-256 для ${destTmp.name}")
                     }
                 }
                 return
-            } catch (e: Exception) {
-                lastError = e
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                lastError = error
             }
         }
         throw lastError ?: IOException("Не удалось скачать $url")
     }
 
-    private fun computeFileSha256(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        val buf = ByteArray(64 * 1024)
-        FileInputStream(file).use { fis ->
-            while (true) {
-                val read = fis.read(buf)
-                if (read == -1) break
-                digest.update(buf, 0, read)
-            }
-        }
-        return digest.digest().joinToString("") { "%02x".format(it) }
-    }
+    private fun computeFileSha256(file: File): String = Sha256Utils.computeFileSha256Hex(file)
 
     companion object {
-        private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
-        private const val USER_AGENT = "PyrTransit-Android"
+        private const val TAG = "DualSlotScheduleUpdater"
+        private val WARSAW_ZONE: ZoneId = TransitTime.WARSAW_ZONE
+        private const val USER_AGENT = AppConfig.APP_USER_AGENT
         const val PREV_RELEASE_TAG = "schedule-prev"
         const val TEMP_RAPTOR_FILENAME = "raptor_engine.tmp"
         const val TEMP_RAPTOR_PREV_FILENAME = "raptor_engine_prev.tmp"

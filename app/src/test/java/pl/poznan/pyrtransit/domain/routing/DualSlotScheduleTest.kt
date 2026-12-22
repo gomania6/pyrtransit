@@ -301,6 +301,14 @@ class DualSlotScheduleTest {
         assertEquals("UI_META_OLD", uiPrevFile.readText())
         assertEquals("UI_META_NEW", uiFile.readText())
 
+        // Upgrade from graph-only metadata must verify the UI file before skipping.
+        assertFalse(updater.sync(remoteVersion, newBinSha, true).primaryUpdated)
+        uiFile.writeBytes(oldUiBytes)
+        val repaired = updater.sync(remoteVersion, newBinSha, true, localUiSha256 = sha256Hex(oldUiBytes))
+        assertTrue(repaired.primaryUpdated)
+        assertEquals("UI_META_NEW", uiFile.readText())
+        assertEquals("UI_META_OLD", uiPrevFile.readText())
+
         // Проверяем выбор слота и реальный поиск RAPTOR на сегодня и на завтра
         val uiCache = createUiCache()
         RaptorBinaryStore.open(binFile, verifyCrc = true, todayEpochDay = todayEpoch.toLong(), allowFutureStart = true).use { curStore ->
@@ -1221,5 +1229,38 @@ class DualSlotScheduleTest {
         assertTrue(resB.prevCoversToday)
         assertEquals("UI_PREV_3STOPS", uiPrevA.readText())
         assertEquals(sha256Hex(prevTodayBytes), sha256Hex(binPrevA.readBytes()))
+    }
+
+    @Test
+    fun mmapRulesAndFirstDayBoundary() {
+        val epoch = LocalDate.of(2026, 12, 18).toEpochDay()
+        val legacy = buildPyrtBytes(epoch.toInt(), listOf(SyntheticTripSpec("night", 0, 1L, 90000, 300)))
+        val file = tmpDir.newFile("rules.bin")
+        file.writeBytes(legacy)
+        RaptorBinaryStore.open(file, verifyCrc = true, todayEpochDay = epoch).use { store ->
+            val day = MmapRaptorSchedule(store, 0, createUiCache(), 20261218)
+            assertFalse(day.isTripActiveOnPrevDay(0))
+            assertTrue(day.tripCanBoardAt(0, 0))
+            assertEquals(0, day.tripWheelchairAccessible(0))
+        }
+        val bytes = legacy.copyOf(legacy.size + 24)
+        val b = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        b.position(legacy.size)
+        b.put("RFL1".toByteArray()).put(2).put(2).put(4)
+        b.putInt(1).putInt(0).putInt(1)
+        b.putInt(60, bytes.size)
+        b.putInt(12, 0)
+        b.putInt(12, CRC32().apply { update(bytes) }.value.toInt())
+        val extended = tmpDir.newFile("extended.bin").apply { writeBytes(bytes) }
+        RaptorBinaryStore.open(extended, verifyCrc = true, todayEpochDay = epoch).use { store ->
+            val day = MmapRaptorSchedule(store, 1, createUiCache(), 20261219)
+            assertTrue(day.isTripActiveOnPrevDay(0))
+            assertEquals(2, day.tripWheelchairAccessible(0))
+            assertFalse(day.tripCanBoardAt(0, 0))
+            assertTrue(day.tripCanBoardAt(0, 1))
+            assertFalse(day.tripCanAlightAt(0, 1))
+            assertTrue(day.transferForbidden(0, 1))
+            assertFalse(day.transferForbidden(1, 0))
+        }
     }
 }

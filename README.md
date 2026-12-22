@@ -8,7 +8,7 @@
   <p>
     <img src="https://img.shields.io/badge/API-26%2B-15803D?style=flat-square&logo=android&logoColor=white" alt="Min SDK 26+" />
     <img src="https://img.shields.io/badge/Kotlin-2.0.21-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.0.21" />
-    <img src="https://img.shields.io/badge/Version-1.0.23.131226-0D3D27?style=flat-square" alt="Version 1.0.23.131226" />
+    <img src="https://img.shields.io/badge/Version-1.0.60.191226-0D3D27?style=flat-square" alt="Version 1.0.60.191226" />
     <a href="https://github.com/gomania6/pyrtransit/releases/latest">
       <img src="https://img.shields.io/github/v/release/gomania6/pyrtransit?style=flat-square&color=0284C7&label=Release" alt="Latest Release" />
     </a>
@@ -55,7 +55,7 @@ Aplikacja obsługuje tramwaje i autobusy **ZTM Poznań** (strefy **A / B / C / D
 
 ### Who is this app for?
 - **Passengers** in Poznań and surrounding municipalities who want fast, ad-free route planning that works even without mobile data.
-- **Android developers** looking for a real-world Kotlin, Jetpack Compose, MapLibre, and Koin codebase with Clean Architecture package separation.
+- **Android developers** looking for a real-world Kotlin, Jetpack Compose, and MapLibre codebase with Clean Architecture package separation.
 - **Engineers interested in offline-first navigation** — custom binary `mmap` transit graphs, Range-RAPTOR routing, local OSM pedestrian pathfinding, FTS5 geocoding, and zero-backend GitHub Actions data pipelines.
 
 ### Core Philosophy
@@ -69,11 +69,11 @@ Aplikacja obsługuje tramwaje i autobusy **ZTM Poznań** (strefy **A / B / C / D
 - **Swarzędz SKA *(not active in current snapshot)*:** Ingestion logic exists in `scripts/build_gtfs_db.py`, but the committed `version.json` snapshot contains **`0` stops, `0` routes, and `0` trips**. It is not currently listed as an active supported network.
 
 ### Current Project Status
-- **Application ID:** `pl.poznan.pyrtransit`
-- **Version:** `1.0.23.131226` (`versionCode = 24`)
+- **Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`)
+- **Version:** `1.0.60.191226` (`versionCode = 61`)
 - **Latest snapshot in `version.json`:** `3,553` stops (`198` rail stops), `1,963` patterns, `52,771` trips (`1,484` rail trips), `1,214,779` stop times, `14,542` precomputed transfers.
-- **Unit tests:** `253/253 passed` across 39 test suites (verified via `:app:testDebugUnitTest`).
-- **Release build:** Signed `app-release.apk` builds with R8 minification, `shrinkResources`, and `lintVitalRelease` (`arm64-v8a`, `armeabi-v7a`).
+- **Unit tests:** `288/288 passed` across 45 test classes (verified via `:app:testDebugUnitTest`).
+- **Release build:** Signed `app-release.apk` and `app-release.aab` build with R8 minification, `shrinkResources`, `verifyThirdPartyLicenses`, and `lintVitalRelease` (`arm64-v8a`, `armeabi-v7a`).
 - **Source availability:** Source-available for non-commercial use under [PolyForm Noncommercial 1.0.0](LICENSE) (visual branding and name reserved).
 
 ### Verification Status Summary
@@ -151,17 +151,18 @@ Additional screenshots available in the repository: [`home.jpg`](docs/screenshot
 PyrTransit follows **Clean Architecture** package separation (`data` / `domain` / `ui`) combined with **MVVM** and reactive `StateFlow` / `Flow` streams inside a single `:app` Gradle module.
 
 ### Package Responsibilities
+- **`core/`**: Cross-layer utilities (`time/TransitTime`, `geo/GeoMath`, `geo/PolylineGeometry`, `coroutines/SuspendCatching`, `logging/AppLog`).
 - **`config/`**: Centralized constants and endpoints (`AppConfig`, `RoutingConfig`, `ZtmTariffConfig`).
-- **`di/`**: Koin dependency injection graph (`appModule` in `AppModule.kt`).
-- **`domain/`**: Pure Kotlin models (`model/`), routing engine and caching (`routing/`), fare calculation (`tariff/`), live navigation state machine/telemetry (`navigation/`), ticket sales finder (`sales/`), and congestion analysis (`traffic/`).
-- **`data/`**: Binary/Room/DataStore persistence (`local/`), GTFS importers/downloaders (`gtfs/`), pedestrian graph & geocoding (`location/`), PMTiles map downloader (`map/`), GTFS-RT & alerts & vehicle dictionary (`realtime/`), sales network cache (`sales/`), foreground tracking/notifications (`notifications/`), and periodic sync worker (`worker/`).
+- **`di/`**: Application-scoped dependency container (`AppContainer` in `AppContainer.kt`) with shared `User-Agent` OkHttp interceptor.
+- **`domain/`**: Pure Kotlin models (`model/`), routing engine and caching (`routing/`, incl. `RaptorScratch`, `PyrtBinaryHeader`, `TransitScheduleModels`), fare calculation (`tariff/`), live navigation state machine/telemetry (`navigation/`), ticket sales finder (`sales/`), and congestion analysis (`traffic/`).
+- **`data/`**: Shared IO/HTTP helpers (`common/`), binary/Room/DataStore persistence (`local/`), GTFS importers/downloaders (`gtfs/`), pedestrian graph & geocoding (`location/`), PMTiles map downloader (`map/`), GTFS-RT & alerts & vehicle dictionary (`realtime/`), sales network cache (`sales/`), foreground tracking/notifications (`notifications/`), and periodic sync worker (`worker/`).
 - **`ui/`**: Jetpack Compose screens & ViewModels (`home/`, `results/`, `details/`, `map/`, `timetables/`, `navigation/`, `onboarding/`, `settings/`), shared components (`components/`), custom Material 3 design system (`designsystem/`), theming (`theme/`), and 5-language localization (`localization/`).
 
 ### Navigation Destinations (`MainActivity.kt`)
 Compose Navigation (`navigation-compose:2.8.4`) defines: `ONBOARDING`, `HOME`, `LIVE_MAP`, `RESULTS`, `DETAILS`, `LIVE_NAVIGATION`, `SETTINGS_TAB`, `SETTINGS_PUSH`, and `TIMETABLES`.
 
 ### Dependency Injection
-Wired with **Koin `4.0.0`** (`koin-android`, `koin-androidx-compose`, `koin-androidx-workmanager`) in `app/src/main/java/pl/poznan/pyrtransit/di/AppModule.kt`. Singletons include `OkHttpClient`, `DatabaseHolder`, `UiMetaDatabase`, `PreferencesRepository`, `LocationProvider`, `OfflineAddressDatabase`, `ReverseGeocoder`, `AddressSearchProvider`, `WalkingRouteProvider`, `PedestrianRouter`, `MapDownloader`, `PrebuiltDbDownloader`, `GtfsImporter`, `GtfsRtClient`, `VehicleDictionaryRepository`, `RealtimeRepository`, `ZtmAlertsRepository`, `SalesPointsRepository`, `UserNavigationDatabase`, `WalkShortcutRepository`, `RaptorEngine`, `TripNavigationStateMachine`, `LiveRerouteEngine`, and `TransitGraphRepository`.
+`PyrTransitApp` owns the lazy `AppContainer` defined in `di/AppContainer.kt`. AndroidX creates screen ViewModels using the container’s factory and the current ViewModelStoreOwner. Shared dependencies include `OkHttpClient`, `DatabaseHolder`, `UiMetaDatabase`, `PreferencesRepository`, `LocationProvider`, `OfflineAddressDatabase`, `ReverseGeocoder`, `AddressSearchProvider`, `WalkingRouteProvider`, `PedestrianRouter`, `MapDownloader`, `PrebuiltDbDownloader`, `GtfsImporter`, `GtfsRtClient`, `VehicleDictionaryRepository`, `RealtimeRepository`, `ZtmAlertsRepository`, `SalesPointsRepository`, `UserNavigationDatabase`, `WalkShortcutRepository`, `RaptorEngine`, `TripNavigationStateMachine`, `LiveRerouteEngine`, and `TransitGraphRepository`.
 
 ### Persistence & Storage
 | Store | Technology | Purpose |
@@ -188,7 +189,7 @@ Wired with **Koin `4.0.0`** (`koin-android`, `koin-androidx-compose`, `koin-andr
 flowchart TB
     subgraph UI["UI Layer (Jetpack Compose + PyrTransit UI Kit)"]
         Screens["Home / Results / Details / LiveMap / Timetables / Navigation / Settings"]
-        VMs["ViewModels (Koin)<br/>Home, RouteResults, RouteDetails, LiveMap,<br/>LiveNavigation, Timetables, Settings, Onboarding"]
+        VMs["ViewModels (AndroidX)<br/>Home, RouteResults, RouteDetails, LiveMap,<br/>LiveNavigation, Timetables, Settings, Onboarding"]
         Screens <--> VMs
     end
 
@@ -355,7 +356,7 @@ Defined in [`RaptorRouteCache.kt`](app/src/main/java/pl/poznan/pyrtransit/domain
 | **Vector Map, Pedestrian Graph & Address DB** | Protomaps build + OpenStreetMap (via `pyosmium`) | Manual CI workflow `.github/workflows/build-poznan-map.yml` (`workflow_dispatch`, bbox `16.65,52.28,17.15,52.53`, `maxzoom=15`) → GitHub Releases (`map-v1`). Verified by SHA-256 and atomically replaced. | Offline geometry/routing/addresses once downloaded *(map text glyphs currently fetch from `protomaps.github.io` until cached)* |
 | **Geocoding** | Offline SQLite FTS5 (`poznan_addresses.db`) + Room `geocoded_address_cache` with fallback to system `Android Geocoder` *(no public Photon/Nominatim demo instances in production builds)* | Used offline-first; system `Android Geocoder` is only queried when local FTS5 & Room cache have no matches (`1500 ms` timeout), and results are cached in Room. | Local FTS5 + Room cache work 100% offline |
 | **Walking Route Refinement** | Offline `pedestrian_graph.bin` A* *(+ optional OSRM `routing.openstreetmap.de` in `debug` builds only; disabled in `release`)* | Non-blocking background refinement (`callTimeout = 2000 ms`) in debug builds only. | Offline A* / `haversine` estimate works offline |
-| **Open-Source Licenses** | Built-in `OpenSourceLicensesScreen` backed by generated `app/src/main/assets/licenses/third_party_licenses.json` (`122` production dependencies) | Generated and verified via Gradle (`:app:generateThirdPartyLicenses` / `:app:verifyThirdPartyLicenses`). | **100% offline** (bundled in APK assets) |
+| **Open-Source Licenses** | Built-in `OpenSourceLicensesScreen` backed by generated `app/src/main/assets/licenses/third_party_licenses.json` (`97` production dependencies) | Generated and verified via Gradle (`:app:generateThirdPartyLicenses` / `:app:verifyThirdPartyLicenses`). | **100% offline** (bundled in APK assets) |
 
 *No API keys, tokens, or private endpoints are required or committed in the repository.*
 
@@ -387,19 +388,19 @@ All versions below are verified directly from `gradle/libs.versions.toml`, `grad
 | Category | Technology / Library | Version |
 | :--- | :--- | :--- |
 | **Language** | Kotlin | `2.0.21` |
-| **Android SDK** | `minSdk` / `targetSdk` / `compileSdk` | `26` / `35` / `35` |
+| **Android SDK** | `minSdk` / `targetSdk` / `compileSdk` | `26` / `36` / `36` |
 | **JVM Target** | `sourceCompatibility` / `targetCompatibility` / `jvmTarget` | `Java 17` (`17`) |
 | **Build System** | Gradle Wrapper / AGP / KSP | `8.9` / `8.7.3` / `2.0.21-1.0.28` |
 | **UI Framework** | Jetpack Compose BOM / Material 3 / Activity Compose | `2024.10.01` / (BOM) / `1.9.3` |
 | **Navigation** | Navigation Compose | `2.8.4` |
 | **Lifecycle / Core** | `core-ktx` / `lifecycle-*` | `1.15.0` / `2.8.7` |
-| **Async** | `kotlinx-coroutines-android` / `play-services` | `1.9.0` |
-| **DI** | Koin (`android`, `androidx-compose`, `androidx-workmanager`) | `4.0.0` |
+| **Async** | `kotlinx-coroutines-android` | `1.9.0` |
+| **DI** | AppContainer and AndroidX ViewModel factory | In-app |
 | **Local Storage** | Room (`runtime`, `ktx`, `compiler`) / DataStore Preferences | `2.6.1` / `1.1.1` |
 | **Background Work** | WorkManager (`work-runtime-ktx`) | `2.10.0` |
 | **Networking** | OkHttp | `4.12.0` |
 | **Serialization / Protobuf** | `kotlinx-serialization-json` / Square Wire (`wire-runtime`) | `1.7.3` / `5.1.0` |
-| **Location** | Google Play Services Location | `21.3.0` |
+| **Location** | Android LocationManager with AndroidX Core | Platform API |
 | **Mapping** | MapLibre Native Android SDK (+ PMTiles) | `11.13.5` |
 | **Testing** | JUnit / `kotlinx-coroutines-test` | `4.13.2` / `1.9.0` |
 | **Data Builders (CI)** | Python + `pyosmium` + `go-pmtiles` | Python `3.12` (GitHub Actions) |
@@ -419,25 +420,27 @@ pyrtransit/
 │   └── src/
 │       ├── main/
 │       │   ├── java/pl/poznan/pyrtransit/
-│       │   │   ├── MainActivity.kt / OffDojadeApp.kt
+│       │   │   ├── MainActivity.kt / PyrTransitApp.kt
+│       │   │   ├── core/            # TransitTime, GeoMath, PolylineGeometry, SuspendCatching, AppLog
 │       │   │   ├── config/          # AppConfig, RoutingConfig, ZtmTariffConfig
-│       │   │   ├── di/              # AppModule (Koin)
+│       │   │   ├── di/              # AppContainer.kt (DI container & ViewModel factory)
 │       │   │   ├── data/
-│       │   │   │   ├── gtfs/        # PrebuiltDbDownloader, GtfsImporter, FootpathGenerator, GeoUtils
-│       │   │   │   ├── local/       # DatabaseHolder, GtfsDatabase, UiMetaDatabase, PreferencesRepository
+│       │   │   │   ├── common/      # AppJson, AtomicFiles, Sha256Utils, NetworkUtils, HttpUtils, StreamingFileDownloader, ReadOnlySqliteHelper
+│       │   │   │   ├── gtfs/        # PrebuiltDbDownloader, DualSlotScheduleUpdater, GtfsImporter, FootpathGenerator, GeoUtils
+│       │   │   │   ├── local/       # DatabaseHolder, GtfsDatabase, UiMetaDatabase, PreferencesRepository, PreferencesModels
 │       │   │   │   │   ├── dao/ & entity/
 │       │   │   │   │   └── navigation/  # UserNavigationDatabase (walk_shortcuts, geocoded_address_cache)
-│       │   │   │   ├── location/    # PedestrianGraph, PedestrianRouter, WalkingRouteProvider, AddressSearchProvider, ReverseGeocoder
+│       │   │   │   ├── location/    # PedestrianGraph, PrimitiveCollections, PedestrianRouter, WalkingRouteProvider, AddressSearchProvider, ReverseGeocoder
 │       │   │   │   ├── map/         # MapDownloader
-│       │   │   │   ├── notifications/ # TripTrackingService, TripNotificationManager, OffDojadeNotifications
-│       │   │   │   ├── realtime/    # GtfsRtClient, RealtimeRepository, VehicleDictionaryRepository, ZtmAlertsRepository
+│       │   │   │   ├── notifications/ # TripTrackingService, TripNotificationManager, PyrTransitNotifications
+│       │   │   │   ├── realtime/    # GtfsRtClient, RealtimeRepository, RealtimeModels, VehicleDictionaryRepository, ZtmAlertsRepository
 │       │   │   │   ├── sales/       # SalesPointsRepository
 │       │   │   │   └── worker/      # GtfsSyncWorker
 │       │   │   ├── domain/
-│       │   │   │   ├── model/       # AppSettings, JourneyModels, PlaceModels, SalesPoint, VehicleEquipmentMask
+│       │   │   │   ├── model/       # AppSettings, GtfsRouteTypes, JourneyModels, PlaceModels, SalesPoint, VehicleEquipmentMask
 │       │   │   │   ├── navigation/  # TripNavigationStateMachine, LiveRerouteEngine, VirtualRiderTracker, Telemetry
-│       │   │   │   ├── routing/     # RaptorEngine, RaptorBinaryStore, MmapRaptorSchedule, StopSpatialGrid,
-│       │   │   │   │                # RaptorRouteCache, RouteTimeline, GeneralizedCostRanker, ViaRouteComposer
+│       │   │   │   ├── routing/     # RaptorEngine, RaptorScratch, RaptorBinaryStore, PyrtBinaryHeader, MmapRaptorSchedule,
+│       │   │   │   │                # TransitGraphRepository, TransitScheduleModels, StopSpatialGrid, RaptorRouteCache, RouteTimeline, GeneralizedCostRanker
 │       │   │   │   ├── sales/       # SalesPointFinder
 │       │   │   │   ├── tariff/      # ZtmTicketCalculator
 │       │   │   │   └── traffic/     # TrafficAnalyzer (Corridor + RushHour + Evaluator)
@@ -451,19 +454,23 @@ pyrtransit/
 │       │   │       ├── navigation/  # LiveNavigationScreen / ViewModel
 │       │   │       ├── onboarding/  # OnboardingScreen / ViewModel
 │       │   │       ├── results/     # RouteResultsScreen / ViewModel
-│       │   │       ├── settings/    # SettingsScreen / ViewModel, FavoriteTransfersScreen
-│       │   │       ├── theme/       # Material 3 Light/Dark & visual styles
+│       │   │       ├── settings/    # SettingsScreen / ViewModel, VisualStylePreviewSection, FavoriteTransfersScreen / ViewModel
+│       │   │       ├── theme/       # PyrTransitTheme (Material 3 Light/Dark & visual styles)
 │       │   │       └── timetables/  # TimetablesScreen / ViewModel
 │       │   └── res/                 # Icons, TLS Certum CA (raw/ztm_certum_ca.pem), network_security_config.xml
-│       └── test/java/pl/poznan/pyrtransit/  # 38 unit test files (routing, benchmarks, realtime, tariff, UI)
+│       └── test/java/pl/poznan/pyrtransit/  # 45 unit test classes + testsupport/
 ├── docs/                            # Project webpage & screenshots
 ├── gradle/libs.versions.toml        # Version catalog
 ├── scripts/
+│   ├── common.py                    # Shared stdlib helpers (Haversine, SHA-256, gzip, Warsaw date)
 │   ├── build_gtfs_db.py             # Hybrid GTFS -> PYRT binary + ui_meta.db builder
-│   └── build_osm_offline_data.py    # OSM -> PTWG pedestrian graph + FTS5 addresses builder
-├── AGENT.md                         # Developer/AI context notes
+│   ├── build_osm_offline_data.py    # OSM -> PTWG pedestrian graph + FTS5 addresses builder
+│   ├── test_rail_source.py          # Offline provenance & fallback regression tests
+│   └── verify_licenses.py           # Third-party license inventory verifier
+├── .editorconfig                    # UTF-8, LF, 4 spaces, Kotlin official style
+├── AGENT.md                         # Developer/AI context & coding standards
 ├── changelog.md                     # Version history
-├── CONTRIBUTING.md                  # CLA & contribution rules
+├── CONTRIBUTING.md                  # CLA & contribution standards
 ├── LICENSE                          # PolyForm Noncommercial 1.0.0
 └── version.json                     # Latest schedule artifact metadata
 ```
@@ -476,7 +483,7 @@ No Android Studio installation is required — everything runs via the Gradle Wr
 
 ### Prerequisites
 - **JDK 21** (or **JDK 17**): Gradle `8.9` + AGP `8.7.3` compile to JVM 17 and are **incompatible with JDK 25+**. If multiple JDKs are installed on your system, explicitly set `JAVA_HOME` to **JDK 21** before invoking Gradle.
-- **Android SDK** with `platforms;android-35` and `build-tools` configured in `local.properties` (`sdk.dir=...`).
+- **Android SDK** with `platforms;android-36` and `build-tools` configured in `local.properties` (`sdk.dir=...`).
 
 ### Clone the Repository
 ```bash
@@ -512,13 +519,13 @@ Alternatively, supply environment variables: `KEYSTORE_PATH`, `KEYSTORE_PASSWORD
 Output: `app/build/outputs/apk/release/app-release.apk` (minified with R8, `shrinkResources`, ABIs `arm64-v8a` & `armeabi-v7a`).
 
 ### Run Unit Tests
-Currently **253 unit tests** across **39 test suites**:
+Currently **288 unit tests** across **45 test classes**:
 ```bash
 ./gradlew :app:testDebugUnitTest
 ```
 
 ### Generate & Verify Third-Party Open-Source Licenses
-Regenerates and verifies `app/src/main/assets/licenses/third_party_licenses.json` (122 production dependencies displayed in `OpenSourceLicensesScreen`):
+Regenerates and verifies `app/src/main/assets/licenses/third_party_licenses.json` (97 production dependencies displayed in `OpenSourceLicensesScreen`):
 ```bash
 ./gradlew :app:generateThirdPartyLicenses
 ./gradlew :app:verifyThirdPartyLicenses
@@ -535,25 +542,29 @@ adb shell am start -n pl.poznan.pyrtransit/.MainActivity
 ## 11. Testing and Development
 
 ### Test Suite Layout (`app/src/test/java/pl/poznan/pyrtransit/`)
-The repository contains **38 unit test files** covering:
-- **Routing & latency:** `PoznanScaleRaptorBenchmarkTest`, `Stage5RouteLatencyTest`, `Stage1RangeRaptorEnhancementsTest`, `Stage1RoutingOptimizationTest`, `OfflineFirstRouteSearchTest`, `RangeWindowAndLoadLaterStabilityTest`, `GeneralizedCostAndNightRoutingTest`, `DualSlotScheduleTest`, `ViaAndFavoriteTransfersTest`, `OriginStopSelectionRegressionTest`, `PedestrianAndTransferOptimizationTest`, `RaptorEngineTest`, `RaptorBinaryStoreTest`, `RaptorDataCacheBundleTest`, `RaptorComprehensiveUpgradeTest`.
-- **Developer Mode & localization:** `DeveloperModeAndHeaderTest`, `Stage4LocalizationAndScheduleSearchTest`, `PyrDesignSystemAndMapStyleTest`, `VisualStyleTest`.
-- **Realtime, navigation & map:** `DepartureStatusAndParetoTest`, `LiveMapSearchAndEarlyDelayTest`, `LiveNavigationAndVirtualRiderTest`, `Stage2NavigationLifecycleTest`, `Stage3TelemetryAndOffGraphTest`, `Stage4SmartBannerAndCorridorTest`, `Stage2MapPowerAndLifecycleTest`, `Stage3BearingStopsAndPinsTest`, `StopVirtualBoardAndAutoUpdateTest`.
-- **Data, tariffs, traffic & sales:** `ServiceCalendarResolverAndCsvTest`, `ZtmTicketCalculatorTest`, `TrafficAnalyzerTest`, `SalesPointsTest`, `VehicleDictionaryTest`, `RecentPlaceRankerTest`, `ShapeSlicerTest`, `RouteResultsDateAndWalkConfigTest`.
+The repository contains **45 unit test classes** (plus shared helpers in `testsupport/`) covering:
+- **Routing & latency:** `PoznanScaleRaptorBenchmarkTest`, `RouteLatencyTest`, `RangeRaptorEnhancementsTest`, `RoutingOptimizationBenchmarkTest`, `OfflineFirstRouteSearchTest`, `RangeWindowAndLoadLaterStabilityTest`, `GeneralizedCostAndNightRoutingTest`, `DualSlotScheduleTest`, `ViaAndFavoriteTransfersTest`, `OriginStopSelectionRegressionTest`, `PedestrianAndTransferOptimizationTest`, `RaptorEngineTest`, `RaptorBinaryStoreTest`, `RaptorDataCacheBundleTest`, `RaptorComprehensiveUpgradeTest`.
+- **Developer Mode & localization:** `DeveloperModeAndHeaderTest`, `LocalizationAndScheduleSearchTest`, `PyrDesignSystemAndMapStyleTest`, `VisualStyleTest`.
+- **Realtime, navigation & map:** `DepartureStatusAndParetoTest`, `RealtimeNetworkResilienceTest`, `LiveMapSearchAndEarlyDelayTest`, `LiveNavigationAndVirtualRiderTest`, `NavigationLifecycleTest`, `TelemetryAndOffGraphTest`, `SmartBannerAndCorridorTest`, `MapPowerAndLifecycleTest`, `BearingStopsAndPinsTest`, `StopVirtualBoardAndAutoUpdateTest`.
+- **Data, tariffs, traffic & sales:** `ServiceCalendarResolverAndCsvTest`, `ScheduleTransactionTest`, `AddressSearchProviderTest`, `LocationProviderPolicyTest`, `ZtmTicketCalculatorTest`, `TrafficAnalyzerTest`, `SalesPointsTest`, `VehicleDictionaryTest`, `RecentPlaceRankerTest`, `ShapeSlicerTest`, `RouteResultsDateAndWalkConfigTest`, `TransferTimingTest`.
 
 ### Running Tests Safely
-- Run the full suite sequentially with heavy tasks like R8 to avoid skewing latency assertions:
+- Run the full suite sequentially with heavy tasks like R8/Lint to avoid skewing latency assertions:
   ```bash
   ./gradlew :app:testDebugUnitTest
+  ./gradlew :app:lintDebug
   ```
 - Run a single test class:
   ```bash
   ./gradlew :app:testDebugUnitTest --tests "pl.poznan.pyrtransit.domain.routing.PoznanScaleRaptorBenchmarkTest"
   ```
-- Verify Python offline builders (when modifying `scripts/`):
+- Verify Python offline builders and license inventory:
   ```bash
-  python -m py_compile scripts/build_gtfs_db.py scripts/build_osm_offline_data.py
+  python -m py_compile scripts/common.py scripts/build_gtfs_db.py scripts/build_osm_offline_data.py scripts/test_rail_source.py scripts/verify_licenses.py
+  python scripts/build_gtfs_db.py --self-test
   python scripts/build_osm_offline_data.py --self-test
+  python -m unittest discover -s scripts -p "test_*.py"
+  python scripts/verify_licenses.py
   ```
 
 ### High-Risk Areas Requiring Regression Testing

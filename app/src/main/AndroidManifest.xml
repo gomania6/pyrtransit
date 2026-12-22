@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -12,14 +13,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
-        android:name=".OffDojadeApp"
+        android:name=".PyrTransitApp"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/Theme.OffDojade"
+        android:theme="@style/Theme.PyrTransit"
         android:usesCleartextTraffic="false">
 
         <activity
@@ -32,9 +33,164 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".widget.QuickWidget"
+            android:exported="false"
+            android:label="@string/widget_quick">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_quick" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.StopWidget"
+            android:exported="false"
+            android:label="@string/widget_stop">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_stop" />
+        </receiver>
+
+        <activity android:name=".widget.StopWidgetSettings" android:exported="false" />
+
+        <receiver
+            android:name=".widget.CommuteWidget"
+            android:exported="false"
+            android:label="@string/widget_commute">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_commute" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.NearbyWidget"
+            android:exported="false"
+            android:label="@string/widget_nearby">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_nearby" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.LastWidget"
+            android:exported="false"
+            android:label="@string/widget_last">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_last" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.JourneyWidget"
+            android:exported="false"
+            android:label="@string/widget_journey">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_journey" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.LinesWidget"
+            android:exported="false"
+            android:label="@string/widget_lines">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_lines" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.TicketWidget"
+            android:exported="false"
+            android:label="@string/widget_ticket">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ticket" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SmartWidget"
+            android:exported="false"
+            android:label="@string/widget_smart">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_smart" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.DestinationWidget"
+            android:exported="false"
+            android:label="@string/widget_destination">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_destination" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.HomeWidget"
+            android:exported="false"
+            android:label="@string/widget_homekey">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_home" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.WorkWidget"
+            android:exported="false"
+            android:label="@string/widget_workkey">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_work" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.AroundWidget"
+            android:exported="false"
+            android:label="@string/widget_around">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_around" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.SingleWidget"
+            android:exported="false"
+            android:label="@string/widget_single">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_single" />
+        </receiver>
+
+        <activity
+            android:name=".widget.WidgetActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".data.notifications.TripTrackingService"
             android:exported="false"
             android:foregroundServiceType="location|dataSync" />
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+        <receiver
+            android:name=".data.worker.MapDownloadControl"
+            android:exported="false" />
     </application>
 </manifest>

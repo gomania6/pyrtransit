@@ -90,7 +90,7 @@ object PoznanHubTransferMatrix {
         val toIsKaponiera = toNorm == "rondo kaponiera"
         if (fromIsKaponiera && toIsKaponiera) {
             if (fromStopId == toStopId && !isCrossModal) return null
-            if (fromRouteType != null && toRouteType != null && !isCrossModal && distanceMeters <= 75) {
+            if (fromRouteType != null && toRouteType != null && !isCrossModal && distanceMeters <= 110) {
                 return 120
             }
             return if (isCrossModal || distanceMeters >= 110) 300 else 240
@@ -137,18 +137,25 @@ object PoznanHubTransferMatrix {
 
         // 4. Rondo Śródka, Górczyn PKM / Poznań Górczyn, Głogowska/Hetmańska, Most Teatralny, Ogrody:
         //    Внутритерминальные автобусные стыковки на Górczyn PKM (соседние перроны 20–90 м): 60–75 сек.
-        //    Остальные стыковки на этих узлах: 180–240 сек (3–4 мин).
+        //    Пересадка автобус <-> трамвай внутри терминала Górczyn PKM: 120–150 сек (2–2.5 мин).
+        //    Трамвай <-> трамвай на Głogowska/Hetmańska и Most Teatralny (<= 120 м): 120 сек (2 мин).
         if (isGorczynPair(fromNorm, toNorm)) {
             if (fromStopId == toStopId && !isCrossModal && fromIsRail == toIsRail) return null
-            if (fromIsRail == toIsRail && !fromIsRail && !isCrossModal && distanceMeters <= 90) {
-                return if (distanceMeters <= 50) 60 else 75
+            if (fromIsRail == toIsRail && !fromIsRail) {
+                if (!isCrossModal && distanceMeters <= 90) {
+                    return if (distanceMeters <= 50) 60 else 75
+                }
+                if (distanceMeters <= 120) return 120
+                if (distanceMeters <= 180) return 150
             }
-            if (fromIsRail == toIsRail && distanceMeters <= 90) return 120
-            return if (fromIsRail != toIsRail || distanceMeters >= 140) 240 else 180
+            return if (fromIsRail != toIsRail || distanceMeters >= 180) 240 else 180
         }
         if (isMediumHubMatch(fromNorm, toNorm)) {
             if (fromStopId == toStopId && !isCrossModal) return null
-            if (fromNorm == "most teatralny" && toNorm == "most teatralny" && !isCrossModal && distanceMeters <= 90) {
+            val isQuickTramHub = (fromNorm == "most teatralny" && toNorm == "most teatralny") ||
+                (fromNorm.contains("glogowska") && fromNorm.contains("hetmanska") &&
+                    toNorm.contains("glogowska") && toNorm.contains("hetmanska"))
+            if (isQuickTramHub && !isCrossModal && distanceMeters <= 120) {
                 return 120
             }
             return if (distanceMeters >= 120 || (isCrossModal && distanceMeters >= 80)) 240 else 180
@@ -207,18 +214,17 @@ object PoznanHubTransferMatrix {
         return fromGorczyn && toGorczyn
     }
 
+    private val MEDIUM_HUBS = setOf(
+        "rondo srodka",
+        "glogowska/hetmanska",
+        "glogowska / hetmanska",
+        "hetmanska/glogowska",
+        "most teatralny",
+        "ogrody"
+    )
+
     private fun isMediumHubMatch(fromNorm: String, toNorm: String): Boolean {
-        val hubs = listOf(
-            "rondo srodka",
-            "glogowska/hetmanska",
-            "glogowska / hetmanska",
-            "hetmanska/glogowska",
-            "most teatralny",
-            "ogrody"
-        )
-        for (h in hubs) {
-            if (fromNorm == h && toNorm == h) return true
-        }
+        if (fromNorm == toNorm && fromNorm in MEDIUM_HUBS) return true
         val fromGh = fromNorm.contains("glogowska") && fromNorm.contains("hetmanska")
         val toGh = toNorm.contains("glogowska") && toNorm.contains("hetmanska")
         return fromGh && toGh

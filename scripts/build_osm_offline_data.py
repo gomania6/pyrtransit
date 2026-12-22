@@ -39,6 +39,15 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+if str(_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from common import (  # noqa: E402
+    gzip_file as _common_gzip_file,
+    haversine_meters as _common_haversine_meters,
+)
+
 # Границы Познани и всей агломерации ZTM (Зоны A–D):
 # совпадают с bbox карты poznan.pmtiles в build-poznan-map.yml
 BBOX_MIN_LON = 16.65
@@ -159,17 +168,7 @@ def fold_polish(text: str) -> str:
 
 
 def haversine_meters(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
-    r = 6_371_000.0
-    d_lat = math.radians(lat2 - lat1)
-    d_lon = math.radians(lon2 - lon1)
-    a = (
-        math.sin(d_lat / 2.0) ** 2
-        + math.cos(math.radians(lat1))
-        * math.cos(math.radians(lat2))
-        * math.sin(d_lon / 2.0) ** 2
-    )
-    a = min(1.0, max(0.0, a))
-    return 2.0 * r * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+    return _common_haversine_meters(lat1, lon1, lat2, lon2)
 
 
 def in_bbox(lat: float, lon: float) -> bool:
@@ -457,9 +456,7 @@ def write_addresses_sqlite(
 
 
 def gzip_file(src: Path, dst: Path) -> int:
-    with open(src, "rb") as f_in, gzip.open(dst, "wb", compresslevel=9) as f_out:
-        shutil.copyfileobj(f_in, f_out, length=256 * 1024)
-    return dst.stat().st_size
+    return _common_gzip_file(src, dst, deterministic=True)
 
 
 def extract_from_pbf(pbf_path: Path, out_dir: Path) -> None:
@@ -743,6 +740,12 @@ def run_self_test() -> None:
         assert n_cnt == 4 and e_cnt == 6, f"Unexpected counts: {n_cnt}, {e_cnt}"
         raw = bin_path.read_bytes()
         assert raw[:4] == PTWG_MAGIC
+        first, second = out_dir / "first.gz", out_dir / "second.gz"
+        gzip_file(bin_path, first)
+        gzip_file(bin_path, second)
+        packed = first.read_bytes()
+        assert packed[4:8] == bytes(4) and packed == second.read_bytes()
+        assert gzip.decompress(packed) == raw
 
         rows = [
             (

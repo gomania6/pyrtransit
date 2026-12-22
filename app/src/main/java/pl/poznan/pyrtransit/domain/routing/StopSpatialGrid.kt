@@ -1,7 +1,6 @@
 package pl.poznan.pyrtransit.domain.routing
 
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
-import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.sqrt
 
@@ -105,7 +104,7 @@ class StopSpatialGrid(
         }
 
         val latDelta = maxMeters / GeoUtils.METERS_PER_DEG_LAT
-        val lonDelta = maxMeters / (GeoUtils.METERS_PER_DEG_LAT * GeoUtils.POZNAN_COS_LAT)
+        val lonDelta = maxMeters / GeoUtils.METERS_PER_DEG_LON_POZNAN
         val rMin = (latCell(lat - latDelta) - minLatCell).coerceIn(0, latCols - 1)
         val rMax = (latCell(lat + latDelta) - minLatCell).coerceIn(0, latCols - 1)
         val cMin = (lonCell(lon - lonDelta) - minLonCell).coerceIn(0, lonCols - 1)
@@ -132,10 +131,8 @@ class StopSpatialGrid(
         }
     }
 
-    @PublishedApi
     internal fun latCell(lat: Double): Int = floor(lat / CELL_LAT_DEG).toInt()
 
-    @PublishedApi
     internal fun lonCell(lon: Double): Int = floor(lon / CELL_LON_DEG).toInt()
 
     companion object {

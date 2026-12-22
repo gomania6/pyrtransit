@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.domain.model.CatchabilityInfo
 import pl.poznan.pyrtransit.domain.model.CatchabilityStatus
@@ -144,20 +145,18 @@ class OfflineFirstRouteSearchPipeline(
             SessionCacheLookup.Miss -> Unit
         }
 
-        // 2. Неблокирующий фоновый запуск GTFS-RT (никогда не задерживает первичный emit)
         if (triggerRealtimeRefreshAsync != null) {
             launch {
-                runCatching { triggerRealtimeRefreshAsync() }
+                suspendRunCatching { triggerRealtimeRefreshAsync() }
             }
         }
 
-        // 3. Прямая передача известных координат (минуя сетевой геокодер);
-        // для некэшированного текста — жёсткий таймаут <= 1500 мс.
+        // Известные координаты передаём напрямую; для некэшированного текста — таймаут <= 1500 мс
         var effOriginLat = originLat
         var effOriginLon = originLon
         if (effOriginLat == 0.0 && effOriginLon == 0.0 && request.from != null && geocodeMissingCoords != null) {
             val resolved = withTimeoutOrNull(geocoderTimeoutMs) {
-                runCatching { geocodeMissingCoords(request.from.displayName) }.getOrNull()
+                suspendRunCatching { geocodeMissingCoords(request.from.displayName) }.getOrNull()
             }
             if (resolved != null) {
                 effOriginLat = resolved.first
@@ -169,7 +168,7 @@ class OfflineFirstRouteSearchPipeline(
         var effTargetLon = request.to.longitude
         if (effTargetLat == 0.0 && effTargetLon == 0.0 && geocodeMissingCoords != null) {
             val resolved = withTimeoutOrNull(geocoderTimeoutMs) {
-                runCatching { geocodeMissingCoords(request.to.displayName) }.getOrNull()
+                suspendRunCatching { geocodeMissingCoords(request.to.displayName) }.getOrNull()
             }
             if (resolved != null) {
                 effTargetLat = resolved.first
@@ -235,7 +234,7 @@ class OfflineFirstRouteSearchPipeline(
         }
 
         val refined = withTimeoutOrNull(osrmTimeoutMs) {
-            runCatching {
+            suspendRunCatching {
                 reconcileWalkLegs(
                     journeys = stage0,
                     pedestrianRouter = pedestrianRouter,

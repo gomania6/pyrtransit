@@ -5,11 +5,17 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import pl.poznan.pyrtransit.config.RoutingConfig
 import pl.poznan.pyrtransit.data.local.SavedPlace
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
 import pl.poznan.pyrtransit.data.local.entity.StopEntity
 import pl.poznan.pyrtransit.data.local.entity.StopTimeEntity
+import pl.poznan.pyrtransit.data.local.entity.TransferEntity
 import pl.poznan.pyrtransit.data.local.entity.TripEntity
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.roundToInt
 import pl.poznan.pyrtransit.data.location.OfflineAddressDatabase
 import pl.poznan.pyrtransit.data.location.PedestrianGraph
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
@@ -239,5 +245,148 @@ class PedestrianAndTransferOptimizationTest {
             toLon = 16.87805
         )
         assertEquals(2, microTransfer.points.size)
+    }
+
+    @Test
+    fun pedestrianGraph_zeroCopyMmapLoadFromFile_andCalibratedWalkSpeedGive19MinFor1254m() {
+        // Пишем настоящий бинарный файл формата PTWG v1 (как scripts/build_osm_offline_data.py)
+        // и загружаем его zero-copy через MappedByteBuffer.
+        val nodes = listOf(
+            52.3340 to 16.8100, // 0: Fabianowska 144C
+            52.3395 to 16.8100, // 1: поворот (~611 м)
+            52.3395 to 16.8195  // 2: Komorniki/Magazynowa (~645 м, итого ~1256 м)
+        )
+        val n = nodes.size
+        val latE6 = IntArray(n) { (nodes[it].first * 1_000_000.0).roundToInt() }
+        val lonE6 = IntArray(n) { (nodes[it].second * 1_000_000.0).roundToInt() }
+        val adjOffsets = intArrayOf(0, 1, 3, 4)
+        val edgeTo = intArrayOf(1, 0, 2, 1)
+        val edgeDist = shortArrayOf(611, 611, 643, 643) // 611 + 643 = 1254 м
+
+        val cellSizeE6 = 2000
+        val minLatE6 = latE6.min()
+        val minLonE6 = lonE6.min()
+        val rows = (latE6.max() - minLatE6) / cellSizeE6 + 1
+        val cols = (lonE6.max() - minLonE6) / cellSizeE6 + 1
+        val buckets = Array(rows * cols) { ArrayList<Int>() }
+        for (i in 0 until n) {
+            val r = (latE6[i] - minLatE6) / cellSizeE6
+            val c = (lonE6[i] - minLonE6) / cellSizeE6
+            buckets[r * cols + c].add(i)
+        }
+        val cellOffsets = IntArray(rows * cols + 1)
+        val cellNodeIds = IntArray(n)
+        var cursor = 0
+        for (b in buckets.indices) {
+            for (nid in buckets[b]) cellNodeIds[cursor++] = nid
+            cellOffsets[b + 1] = cursor
+        }
+
+        val totalBytes = 40 + n * 4 + n * 4 + (n + 1) * 4 + edgeTo.size * 4 +
+            edgeDist.size * 2 + cellOffsets.size * 4 + cellNodeIds.size * 4
+        val bb = ByteBuffer.allocate(totalBytes).order(ByteOrder.LITTLE_ENDIAN)
+        bb.put('P'.code.toByte()).put('T'.code.toByte()).put('W'.code.toByte()).put('G'.code.toByte())
+        bb.putInt(1)
+        bb.putInt(n)
+        bb.putInt(edgeTo.size)
+        bb.putInt(0)
+        bb.putInt(minLatE6)
+        bb.putInt(minLonE6)
+        bb.putInt(cellSizeE6)
+        bb.putInt(rows)
+        bb.putInt(cols)
+        for (v in latE6) bb.putInt(v)
+        for (v in lonE6) bb.putInt(v)
+        for (v in adjOffsets) bb.putInt(v)
+        for (v in edgeTo) bb.putInt(v)
+        for (v in edgeDist) bb.putShort(v)
+        for (v in cellOffsets) bb.putInt(v)
+        for (v in cellNodeIds) bb.putInt(v)
+
+        val tmpFile = File.createTempFile("ped_zero_copy_", ".bin")
+        try {
+            tmpFile.writeBytes(bb.array())
+            val mmapGraph = PedestrianGraph.loadFromFile(tmpFile)
+            assertNotNull("Zero-copy mmap должен корректно открыть PTWG v1", mmapGraph)
+
+            val route = mmapGraph!!.routeAStar(52.3340, 16.8100, 52.3395, 16.8195)
+            assertNotNull(route)
+            assertEquals(1254, route!!.distanceMeters)
+            assertEquals(3, route.points.size)
+
+            val multi = mmapGraph.computeWalkDistancesToTargets(
+                fromLat = 52.3340,
+                fromLon = 16.8100,
+                targets = listOf(52.3395 to 16.8195),
+                maxGraphDistMeters = 2_000.0
+            )
+            assertEquals(1254, multi[0])
+
+            val walkSec = PedestrianRouter.walkingTimeSeconds(1254, RoutingConfig.WALK_SPEED_MPS)
+            val displayedMin = (walkSec + 30) / 60
+            assertEquals("1254 м при откалиброванной скорости должны давать 19 мин", 19, displayedMin)
+        } finally {
+            tmpFile.delete()
+        }
+    }
+
+    @Test
+    fun fastTwoTransfer704To14To11_isFoundWithRealisticHubTransfersAlongside704To182() {
+        fun sec(h: Int, m: Int, s: Int = 0) = h * 3600 + m * 60 + s
+        val stops = listOf(
+            StopEntity("S_MAL", "M1", "Komorniki/Malinowa", 52.3450, 16.8180, "B", "1"),
+            StopEntity("GOR_B", "GB", "Górczyn PKM", 52.3820, 16.8780, "A", "1"),
+            StopEntity("GOR_T", "GT", "Górczyn PKM", 52.3829, 16.8792, "A", "2"), // ~130 м от автобуса до трамвая
+            StopEntity("GH_1", "GH1", "Głogowska/Hetmańska", 52.3930, 16.8960, "A", "1"),
+            StopEntity("GH_2", "GH2", "Głogowska/Hetmańska", 52.3936, 16.8966, "A", "2"), // ~80 м трамвай -> трамвай
+            StopEntity("UP_B", "UP1", "Uniwersytet Przyrodniczy", 52.4265, 16.9015, "A", "1"),
+            StopEntity("UP_T", "UP2", "Uniwersytet Przyrodniczy", 52.4268, 16.9018, "A", "2")
+        )
+        val routes = listOf(
+            RouteEntity("R704", "ztm", "704", "704", 3, null, null),
+            RouteEntity("R182", "ztm", "182", "182", 3, null, null),
+            RouteEntity("R14", "ztm", "14", "14", 0, null, null),
+            RouteEntity("R11", "ztm", "11", "11", 0, null, null)
+        )
+        val trips = listOf(
+            TripEntity("T704", "R704", "WK", "Górczyn PKM", 0, ""),
+            TripEntity("T182", "R182", "WK", "Os. Wichrowe Wzgórze", 0, ""),
+            TripEntity("T14", "R14", "WK", "Os. Sobieskiego", 0, ""),
+            TripEntity("T11", "R11", "WK", "Piątkowska", 0, "")
+        )
+        val stopTimes = listOf(
+            // 704: 06:13 -> 06:30 на Górczyn PKM
+            StopTimeEntity("T704", 1, "S_MAL", sec(6, 13), sec(6, 13)),
+            StopTimeEntity("T704", 2, "GOR_B", sec(6, 30), sec(6, 30)),
+            // 182: 06:36 -> 07:05 (итого 52 мин, 1 пересадка)
+            StopTimeEntity("T182", 1, "GOR_B", sec(6, 36), sec(6, 36)),
+            StopTimeEntity("T182", 2, "UP_B", sec(7, 5), sec(7, 5)),
+            // 14: 06:32:40 -> 06:42 (стыковка на Górczyn PKM 2 мин 40 сек — ранее резалась порогом 240 с!)
+            StopTimeEntity("T14", 1, "GOR_T", sec(6, 32, 40), sec(6, 32, 40)),
+            StopTimeEntity("T14", 2, "GH_1", sec(6, 42), sec(6, 42)),
+            // 11: 06:44 -> 07:03 (стыковка на Głogowska/Hetmańska 2 мин — итого 50 мин, на 2 мин быстрее 182!)
+            StopTimeEntity("T11", 1, "GH_2", sec(6, 44), sec(6, 44)),
+            StopTimeEntity("T11", 2, "UP_T", sec(7, 3), sec(7, 3))
+        )
+        val transfers = listOf(
+            TransferEntity("GOR_B", "GOR_T", 2, 120, 130),
+            TransferEntity("GH_1", "GH_2", 2, 80, 80)
+        )
+        val graph = TransitGraphBuilder.build(20261221, stops, routes, trips, stopTimes, transfers)
+        val engine = RaptorEngine()
+        val results = engine.searchUpcomingJourneys(
+            data = graph,
+            originStopId = "S_MAL",
+            originLat = 52.3450,
+            originLon = 16.8180,
+            targetStopId = "UP_B",
+            departureTimeSec = sec(6, 10),
+            tripSettings = TripSettings(routePreference = RoutePreference.BEST),
+            limit = RoutingConfig.MAX_RESULTS_COUNT
+        )
+
+        val chains = results.map { j -> j.transitLegs.joinToString("->") { it.routeShortName } }
+        assertTrue("Быстрая 2-пересадочная связка 704->14->11 (50 мин) должна находиться, найдено: $chains", "704->14->11" in chains)
+        assertTrue("Альтернатива 704->182 (52 мин) также должна сохраняться, найдено: $chains", "704->182" in chains)
     }
 }

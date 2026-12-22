@@ -1,12 +1,15 @@
 package pl.poznan.pyrtransit.ui.results
 
+import pl.poznan.pyrtransit.ui.components.rememberOfflineMap
+import pl.poznan.pyrtransit.ui.localization.removeFavoriteRoute
+import pl.poznan.pyrtransit.ui.localization.addFavoriteRoute
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -145,12 +148,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
-import org.koin.androidx.compose.koinViewModel
-import org.koin.compose.koinInject
+import pl.poznan.pyrtransit.di.appViewModel
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.GpsReadiness
-import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.DepartureStatus
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
@@ -169,7 +170,6 @@ import pl.poznan.pyrtransit.ui.designsystem.PyrHintTone
 import pl.poznan.pyrtransit.ui.designsystem.PyrToastBanner
 import pl.poznan.pyrtransit.ui.designsystem.PyrToastMessage
 import pl.poznan.pyrtransit.ui.designsystem.PyrToastTone
-import pl.poznan.pyrtransit.ui.designsystem.PyrTokens
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.JourneyTrafficEvaluator
 import pl.poznan.pyrtransit.domain.traffic.TrafficDelayWarning
@@ -185,14 +185,13 @@ import pl.poznan.pyrtransit.ui.localization.devModeCopiedToClipboard
 import pl.poznan.pyrtransit.ui.localization.devModeCopyLogButton
 import pl.poznan.pyrtransit.ui.localization.reportRouteProblemMenuItem
 import pl.poznan.pyrtransit.ui.localization.reportRouteProblemMoreOptions
-import pl.poznan.pyrtransit.ui.localization.resultsHeaderLiveBadge
-import pl.poznan.pyrtransit.ui.localization.resultsHeaderOfflineBadge
 import pl.poznan.pyrtransit.ui.theme.DelayAmber
 import pl.poznan.pyrtransit.ui.theme.DelayRed
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.NightBusWhite
 import pl.poznan.pyrtransit.ui.theme.OfflineGray
+import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenDark
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenLight
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanOnYellow
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanYellow
@@ -205,7 +204,7 @@ fun RouteResultsScreen(
     onBack: () -> Unit,
     onOpenDetails: () -> Unit,
     onOpenSettings: () -> Unit,
-    viewModel: RouteResultsViewModel = koinViewModel()
+    viewModel: RouteResultsViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val realtimeStatus by viewModel.realtimeStatus.collectAsStateWithLifecycle()
@@ -214,6 +213,7 @@ fun RouteResultsScreen(
     val lastUpdatedTimestamp by viewModel.lastUpdatedTimestamp.collectAsStateWithLifecycle()
     val corridorTrafficSnapshot by viewModel.corridorTrafficSnapshot.collectAsStateWithLifecycle()
     val considerRushHourTraffic by viewModel.considerRushHourTraffic.collectAsStateWithLifecycle()
+    val favorite by viewModel.isFavoriteRoute.collectAsStateWithLifecycle()
     val tripSettings by viewModel.tripSettings.collectAsStateWithLifecycle()
     val isDeveloperModeEnabled by viewModel.isDeveloperModeEnabled.collectAsStateWithLifecycle()
     var offlineBannerDismissed by rememberSaveable { mutableStateOf(false) }
@@ -225,10 +225,13 @@ fun RouteResultsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    val gpsResolutionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
+    val gpsSettingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        // ON_RESUME already retries disabled location and missing permissions.
+        if (state.error == RouteSearchError.GPS_UNAVAILABLE &&
+            viewModel.checkGpsReadiness() == GpsReadiness.Ready
+        ) {
             viewModel.searchActiveRequest(forceRefresh = true)
         }
     }
@@ -256,7 +259,7 @@ fun RouteResultsScreen(
                 val err = state.error
                 val needsRetry = err == RouteSearchError.GPS_DISABLED ||
                     err == RouteSearchError.GPS_PERMISSION_REQUIRED
-                if (needsRetry && viewModel.hasLocationPermission() && viewModel.isLocationEnabled()) {
+                if (needsRetry && viewModel.checkGpsReadiness() == GpsReadiness.Ready) {
                     viewModel.searchActiveRequest(forceRefresh = true)
                 }
             }
@@ -299,10 +302,7 @@ fun RouteResultsScreen(
     val isGlass = isLiquidGlassTheme
     val isZtm = isZtmPoznanTheme
     val isDarkMap = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val mapDownloader: MapDownloader = koinInject()
-    val ambientMapFile = remember(isGlass) {
-        if (isGlass) mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L } else null
-    }
+    val ambientMapFile = if (isGlass) rememberOfflineMap() else null
     val mapFocusCoords = remember(state.journeys) {
         val firstTransit = state.journeys.firstOrNull()?.transitLegs?.firstOrNull()
         val firstWalk = state.journeys.firstOrNull()?.legs?.firstOrNull() as? JourneyLeg.WalkLeg
@@ -353,93 +353,57 @@ fun RouteResultsScreen(
                     },
                     title = {
                         if (!state.isLoading && state.journeys.isNotEmpty()) {
-                            val isLive = realtimeStatus is RealtimeStatus.Live
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = s.foundVariantsMeta(state.journeys.size),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false)
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(999.dp),
-                                    color = if (isLive) {
-                                        PyrTokens.current.liveActive.copy(alpha = 0.14f)
-                                    } else {
-                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f)
-                                    }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(6.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    if (isLive) PyrTokens.current.liveActive else OfflineGray
-                                                )
-                                        )
-                                        Text(
-                                            text = if (isLive) s.resultsHeaderLiveBadge() else s.resultsHeaderOfflineBadge(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isLive) {
-                                                PyrTokens.current.liveActive
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            maxLines = 1
-                                        )
-                                    }
-                                }
-                            }
+                            Text(
+                                text = s.foundVariantsMeta(state.journeys.size),
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     },
                     actions = {
-                        IconButton(onClick = { viewModel.searchActiveRequest(forceRefresh = true) }) {
-                            Icon(Icons.Default.Refresh, contentDescription = s.recalculate)
-                        }
-                        IconButton(onClick = onOpenSettings) {
-                            Box {
-                                Icon(
-                                    imageVector = Icons.Default.Tune,
-                                    contentDescription = s.tripFiltersTooltip,
-                                    tint = if (state.hasActiveFilters) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                                if (state.hasActiveFilters) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .align(Alignment.TopEnd)
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.error)
-                                    )
-                                }
-                            }
+                        IconButton(onClick = { viewModel.setFavoriteRoute(!favorite) }) {
+                            Icon(
+                                imageVector = if (favorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                                contentDescription = if (favorite) s.removeFavoriteRoute else s.addFavoriteRoute,
+                                tint = if (favorite) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                            )
                         }
                         Box {
                             IconButton(onClick = { overflowMenuExpanded = true }) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = s.reportRouteProblemMoreOptions()
-                                )
+                                Box {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = s.reportRouteProblemMoreOptions()
+                                    )
+                                    if (state.hasActiveFilters) {
+                                        Box(
+                                            modifier = Modifier.size(8.dp).align(Alignment.TopEnd)
+                                                .clip(CircleShape).background(MaterialTheme.colorScheme.error)
+                                        )
+                                    }
+                                }
                             }
                             DropdownMenu(
                                 expanded = overflowMenuExpanded,
                                 onDismissRequest = { overflowMenuExpanded = false }
                             ) {
+                                DropdownMenuItem(
+                                    text = { Text(s.refresh) },
+                                    leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null) },
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        viewModel.refreshByUser()
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.tripFiltersTooltip) },
+                                    leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null) },
+                                    onClick = {
+                                        overflowMenuExpanded = false
+                                        onOpenSettings()
+                                    }
+                                )
                                 DropdownMenuItem(
                                     text = { Text(s.reportRouteProblemMenuItem()) },
                                     leadingIcon = {
@@ -739,7 +703,7 @@ fun RouteResultsScreen(
                                 Button(
                                     onClick = {
                                         scope.launch {
-                                            when (val readiness = viewModel.checkGpsReadiness()) {
+                                            when (viewModel.checkGpsReadiness()) {
                                                 GpsReadiness.Ready -> viewModel.searchActiveRequest(forceRefresh = true)
                                                 GpsReadiness.PermissionMissing -> gpsPermissionLauncher.launch(
                                                     arrayOf(
@@ -747,20 +711,9 @@ fun RouteResultsScreen(
                                                         Manifest.permission.ACCESS_COARSE_LOCATION
                                                     )
                                                 )
-                                                is GpsReadiness.SettingsResolvable -> {
-                                                    runCatching {
-                                                        gpsResolutionLauncher.launch(
-                                                            IntentSenderRequest.Builder(readiness.exception.resolution).build()
-                                                        )
-                                                    }.onFailure {
-                                                        runCatching {
-                                                            context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                                                        }
-                                                    }
-                                                }
                                                 GpsReadiness.Disabled -> {
                                                     runCatching {
-                                                        context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                                                        gpsSettingsLauncher.launch(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
                                                     }
                                                 }
                                             }
@@ -1026,7 +979,7 @@ fun RouteResultsScreen(
                                         nowEpochMs = evalNowMs
                                     )
                                     resolved.status !is DepartureStatus.Departed
-                                }.ifEmpty { sorted }
+                                }
                             } else {
                                 sorted
                             }
@@ -1570,8 +1523,8 @@ private fun MinimalJourneyCard(
         ) {
             // Левая колонка: статус отправления сверху, крупное время / обратный отсчёт снизу
             Column(
-                modifier = Modifier.widthIn(min = 72.dp, max = 94.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                modifier = Modifier.widthIn(min = 76.dp, max = 98.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -1605,9 +1558,9 @@ private fun MinimalJourneyCard(
                     if (isOverHour) {
                         Text(
                             text = TimeFormatUtils.formatClock(predictedDepSec),
-                            fontSize = 26.sp,
-                            lineHeight = 29.sp,
-                            letterSpacing = (-0.5).sp,
+                            fontSize = 32.sp,
+                            lineHeight = 34.sp,
+                            letterSpacing = (-0.8).sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
@@ -1616,9 +1569,9 @@ private fun MinimalJourneyCard(
                     } else if (isDepartingNow) {
                         Text(
                             text = "<1",
-                            fontSize = 28.sp,
+                            fontSize = 32.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 31.sp,
+                            lineHeight = 34.sp,
                             color = departingNowColor,
                             maxLines = 1,
                             softWrap = false,
@@ -1637,9 +1590,9 @@ private fun MinimalJourneyCard(
                     } else {
                         Text(
                             text = if (isDeparted) "-${deltaMins.coerceAtLeast(1)}" else "$deltaMins",
-                            fontSize = if (isDeparted) 25.sp else 28.sp,
+                            fontSize = if (isDeparted) 28.sp else 32.sp,
                             fontWeight = FontWeight.Bold,
-                            lineHeight = 31.sp,
+                            lineHeight = 34.sp,
                             color = if (isDeparted) OfflineGray else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             softWrap = false,
@@ -1683,7 +1636,7 @@ private fun MinimalJourneyCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(if (isCompactLegs) 5.dp else 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactLegs) 5.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     journey.transitLegs.forEach { leg ->
@@ -1904,40 +1857,54 @@ private fun MinimalLineChip(
         else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     }
 
-    Surface(
-        shape = RoundedCornerShape(if (compact) 8.dp else 10.dp),
-        color = containerColor,
-        border = borderStroke
+    val iconTint = when {
+        isRail -> railAccent
+        isZtm && isTram -> if (isDark) ZtmPoznanGreenDark else ZtmPoznanGreenLight
+        isZtm && isDark -> ZtmPoznanYellow
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Row(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 7.dp else 9.dp,
-                vertical = if (compact) 3.dp else 3.5.dp
-            ),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        if (showIcon) {
+            Icon(
+                imageVector = when {
+                    isRail -> Icons.Default.Train
+                    isTram -> Icons.Default.Tram
+                    else -> Icons.Default.DirectionsBus
+                },
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = containerColor,
+            border = borderStroke
         ) {
-            if (showIcon) {
-                Icon(
-                    imageVector = when {
-                        isRail -> Icons.Default.Train
-                        isTram -> Icons.Default.Tram
-                        else -> Icons.Default.DirectionsBus
-                    },
-                    contentDescription = null,
-                    tint = contentColor,
-                    modifier = Modifier.size(15.dp)
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 25.dp)
+                    .widthIn(min = 30.dp)
+                    .padding(
+                        horizontal = if (compact) 7.5.dp else 8.dp,
+                        vertical = 3.5.dp
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = shortName,
+                    fontSize = 15.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
-            Text(
-                text = shortName,
-                fontSize = if (compact) 13.5.sp else 15.sp,
-                lineHeight = if (compact) 16.sp else 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false
-            )
         }
     }
 }

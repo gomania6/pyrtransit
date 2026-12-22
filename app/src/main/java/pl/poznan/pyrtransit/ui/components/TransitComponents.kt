@@ -2,6 +2,7 @@ package pl.poznan.pyrtransit.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,7 +32,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import androidx.compose.material.icons.automirrored.filled.DirectionsRun
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.DirectionsBus
@@ -54,6 +54,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.asAndroidPath
@@ -252,48 +254,39 @@ fun AnimatedLiveSignal(
     )
 
     val infiniteTransition = rememberInfiniteTransition(label = "liveSignalPulse")
-    val iconPulse by infiniteTransition.animateFloat(
-        initialValue = 0.88f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "liveIconPulse"
-    )
-    val waveProgress by infiniteTransition.animateFloat(
+    val progress by infiniteTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
+            animation = tween(durationMillis = 3000, easing = LinearEasing)
         ),
         label = "liveWaveProgress"
     )
 
-    Box(
-        modifier = modifier
-            .size(16.dp)
-            .alpha(enterAlpha)
-            .scale(enterScale),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.size(16.dp)) {
-            val radius = (size.minDimension / 2f) * (0.45f + 0.55f * waveProgress)
-            drawCircle(
-                color = tint.copy(alpha = (1f - waveProgress) * 0.42f),
-                radius = radius,
-                style = Stroke(width = 1.4.dp.toPx())
-            )
-        }
-        Icon(
-            imageVector = Icons.Default.Sensors,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier
-                .size(13.dp)
-                .scale(iconPulse)
+    Canvas(modifier = modifier.size(16.dp).alpha(enterAlpha).scale(enterScale)) {
+        val phase = progress
+        val waveProgress = FastOutSlowInEasing.transform(phase)
+        drawCircle(
+            color = tint.copy(alpha = (1f - waveProgress) * 0.42f),
+            radius = size.minDimension / 2f * (0.45f + 0.55f * waveProgress),
+            style = Stroke(width = 1.4.dp.toPx())
         )
+
+        // Пропорции исходной иконки Sensors в координатах 24 × 24.
+        val unit = 13.dp.toPx() / 24f
+        drawCircle(color = tint, radius = 2f * unit)
+        val stroke = Stroke(width = 2f * unit)
+        val fadeOut = ((1f - phase) / 0.18f).coerceIn(0f, 1f)
+        fun drawWave(radius: Float, start: Float) {
+            val alpha = ((phase - start) / 0.14f).coerceIn(0f, 1f) * fadeOut
+            if (alpha == 0f) return
+            val topLeft = center - Offset(radius, radius)
+            val bounds = Size(radius * 2f, radius * 2f)
+            drawArc(tint, -45f, 90f, false, topLeft, bounds, alpha, stroke)
+            drawArc(tint, 135f, 90f, false, topLeft, bounds, alpha, stroke)
+        }
+        drawWave(5f * unit, start = 0.16f)
+        drawWave(9f * unit, start = 0.42f)
     }
 }
 
@@ -304,10 +297,19 @@ fun RealtimeStatusBadge(
 ) {
     val tokens = PyrTokens.current
     val isLive = status is RealtimeStatus.Live
-    val color = if (isLive) tokens.liveActive else tokens.offlineMuted
-    val text = if (isLive) "Live • ZTM" else "Offline"
+    val isConnecting = status is RealtimeStatus.Connecting
+    val color = when {
+        isLive -> tokens.liveActive
+        isConnecting -> MaterialTheme.colorScheme.primary
+        else -> tokens.offlineMuted
+    }
+    val text = when {
+        isLive -> "Live • ZTM"
+        isConnecting -> "ZTM…"
+        else -> "Offline"
+    }
 
-    val dotAlpha = if (isLive) {
+    val dotAlpha = if (isLive || isConnecting) {
         val infinite = rememberInfiniteTransition(label = "statusDotPulse")
         val a by infinite.animateFloat(
             initialValue = 0.45f,

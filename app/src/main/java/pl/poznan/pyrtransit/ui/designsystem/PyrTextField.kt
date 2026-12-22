@@ -42,7 +42,7 @@ import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 
 /**
- * UI Kit Component #3: Единое поле ввода / поиска `PyrTextField`.
+ * Единое поле ввода / поиска `PyrTextField`.
  *
  * Используется на главном экране (*Skąd / Dokąd*), в фильтре линий на живой карте,
  * в поиске расписаний (*Rozkłady*) и в полях настроек:

@@ -355,8 +355,8 @@ class SalesPointsTest {
             stopName = "Rondo Kaponiera",
             isTransferStop = false
         )
-        val pl = stringsFor(AppLanguage.PL, Locale("pl"))
-        val ru = stringsFor(AppLanguage.RU, Locale("ru"))
+        val pl = stringsFor(AppLanguage.PL, Locale.forLanguageTag("pl"))
+        val ru = stringsFor(AppLanguage.RU, Locale.forLanguageTag("ru"))
         assertEquals("Biletomat przy przystanku (85 m) • karta, gotówka", pl.salesPointCompactTicketLine(bilHint))
         assertEquals("Билетомат у остановки (85 м) • карта, наличные", ru.salesPointCompactTicketLine(bilHint))
 

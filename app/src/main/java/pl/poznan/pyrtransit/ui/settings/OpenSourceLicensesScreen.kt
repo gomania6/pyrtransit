@@ -24,7 +24,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -134,11 +134,11 @@ internal fun OpenSourceLicensesSubpage() {
     val context = LocalContext.current
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
-    val loadedState by produceState<Pair<Boolean, List<ThirdPartyLicenseEntry>?>>(
-        initialValue = false to null,
-        key1 = context
-    ) {
-        value = true to loadThirdPartyLicenses(context)
+    var loadedState by remember(context) {
+        mutableStateOf<Pair<Boolean, List<ThirdPartyLicenseEntry>?>>(false to null)
+    }
+    LaunchedEffect(context) {
+        loadedState = true to loadThirdPartyLicenses(context)
     }
 
     val (isLoaded, entries) = loadedState

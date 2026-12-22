@@ -1,0 +1,276 @@
+﻿HEAD path,SHA256,Bytes,Text lines,Review scope
+.gitattributes,1a1dbe176bc233b499d35a57db7513f2941c99ab9759f177830c9149be99005b,66,2,Text scan
+.github/workflows/build-poznan-map.yml,59c4a522d197535bf66838b4e31fc8cd3aae07b7e07a43b8e88580be16e45be5,4129,100,Text scan
+.github/workflows/update-ztm-schedule.yml,1fb337f126303045ca9549a85e953867a2da2156bbf369c4d5db3c09ec4c4421,10488,211,Text scan
+.gitignore,217ef7ecd1f1259766cb904a9be3a7649ebe916c98361363295dad9ac2631bb3,306,26,Text scan
+AGENT.md,8c3b84f4307148c3b85ed73025a298c1324e49698a714b5565fdd1f4b89f01ee,20128,92,Text scan
+ATTRIBUTION.md,c0cee7a2ca9219155b7a6987d8e432d1171792500ae46b14ac14935b1efd88eb,9614,82,Text scan
+CONTRIBUTING.md,9e57fc6a625580263a45ff5a1dafbf0ec4bb89e502fc25e6efc2ada57cd28b35,3512,37,Text scan
+LICENSE,240a412cac0f2e96d424154db95fa371ca45be0ea5b768d9b571d2f8b33c1fb9,4649,133,Text scan
+README.md,54a8f8631d22e302c7f6b2dbf704ec46c7fec47c9f98d3308b5fba72de3c9704,46770,598,Text scan
+app/build.gradle.kts,9c5517604422b044c4adf04490d13ae8e7505f90506b8fa4a0177a95b0a793a8,11905,286,Text scan
+app/proguard-rules.pro,6888878ab85a1b66ab771c8cf4011d183cf15e8fecc87f5fcc986a2783c9bbe1,1485,44,Text scan
+app/schemas/pl.poznan.pyrtransit.data.local.GtfsDatabase/1.json,424cd976a1c03ccf4fead283e835c7bf6d7272f2f4f5911feb45862b2d5a6bf0,17365,566,Text scan
+app/schemas/pl.poznan.pyrtransit.data.local.GtfsDatabase/2.json,192fd7a9cacf16b902d510d0fa1d5041d855ae9b88ac6c694a10f400fe6ac1c2,17638,573,Text scan
+app/schemas/pl.poznan.pyrtransit.data.local.GtfsDatabase/3.json,791f70e128c5b7a3046ce0a9e359f417e5191c13fae89f54390a927968c3cb43,17883,580,Text scan
+app/schemas/pl.poznan.pyrtransit.data.local.GtfsDatabase/4.json,f783f7bec6e8ba1937e0feea4edc315f7f6449d4628309221e79b4e271409ba6,16613,541,Text scan
+app/src/main/AndroidManifest.xml,bb953c0a98fc2b9306f4342e23f868ee1155de3ea7589ea1f19364b053cfd270,1821,40,Text scan
+app/src/main/assets/licenses/third_party_licenses.json,13ba5d8bc526f10edd6100243c0e2f530542225bc4207a691ba1b8b18ca1b739,1493958,2125,Text scan
+app/src/main/java/pl/poznan/pyrtransit/MainActivity.kt,19dc6decc770e2889be24d5265007faa95e480367bdbdf5d5ee67ddf7c90ede4,37151,779,Text scan
+app/src/main/java/pl/poznan/pyrtransit/OffDojadeApp.kt,cc71c08beba99a7f18ba1171a70513458a6b909b15cfc227d1c8b9b434c4d136,3187,62,Text scan
+app/src/main/java/pl/poznan/pyrtransit/config/AppConfig.kt,e29925d66b761973f41ab1432ccd41f5d999a75920f520186a4f556708782c53,12476,194,Text scan
+app/src/main/java/pl/poznan/pyrtransit/config/RoutingConfig.kt,41e9bb71b77328baa37b9b0dfb8fa79ecf8479b341263a2d1299766548513f8a,46304,616,Text scan
+app/src/main/java/pl/poznan/pyrtransit/config/ZtmTariffConfig.kt,a7e965d028ccb4ef9eb71dbe39e6a54d49450c94158608db8380841fe849210a,7037,150,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/gtfs/CsvLineParser.kt,c4898f242b7532cf215cc91326289ad52f0c85601f46a0315d75954cb0ed631f,2585,72,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/gtfs/DualSlotScheduleUpdater.kt,4494107be62dcd1cadda768f086868efb43424d064431372c4b0bacd0cdc012a,34881,761,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/gtfs/FootpathGenerator.kt,fc0199eb88021a9d5805fd37875fae5e2dd2b943365e888993c27d473bef98a0,4393,95,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/gtfs/GeoUtils.kt,e6fc0fc962301064d31cef5fd9bbd8f8c94e870422693353b45ba478c628fba1,2485,59,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/gtfs/GtfsImporter.kt,0393877c6c02d10dea50c024418e7daee439df5324e25b5e0755e1e7293403a8,18320,428,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/gtfs/PrebuiltDbDownloader.kt,6b046df545d881e44994b0841deb0b777e5edc5a9f8b56bc9590e1c6540a5b7a,8149,171,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/gtfs/ServiceCalendarResolver.kt,50eb0b9224056abc92eb7d8ec7c25cba4f17db93baa1cbd0bcf0dc27425f4fa9,2022,56,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/DatabaseHolder.kt,26d79c54a4b76a0f85a4847eedcb1a12378e9e4d2dfa8fe96aec3bceb57e7dd0,18350,416,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/GtfsDatabase.kt,01d865cdef9bd6c1220d84cd3cd162a71ea24c5a3b5a4e7e75f7a7273efcffa7,1200,37,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/PreferencesRepository.kt,e6c7dc29812f2b3da11e9535c0b5f6351a5ef611aeca3212523c507b9adc2e1f,46261,1059,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/ScheduleTransaction.kt,3c8ff392eb8fb0eea06aa96dc2ec918f10ee862913561923af8d9b60e37cf00c,2697,66,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/UiMetaDatabase.kt,12330467793321d1ac555f61f658579c5f2af1f55392e354a6d45dc3c5c054fc,12919,347,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/dao/GtfsDao.kt,de976b775331cd0ced31dc02b43abd053954d8c7c656c91e17d1de01374f3c7a,6133,175,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/entity/GtfsEntities.kt,3fe515675326854b99de9cb8c67421f8a822f4ab4efea292469b4fcfd1104b65,4839,141,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/navigation/UserNavigationDatabase.kt,6ea66c7ceb85606e40dfced8fb4b419ec6465ac578818fef9e42bc53d2282bea,5461,134,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/local/navigation/WalkShortcutRepository.kt,acee6d70299e0aa0551f709d22dde63a69c2d50298680656c7c649b461d8b832,5526,125,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/location/AddressSearchProvider.kt,b37370492d9919f13ef2004f967e533fd94550ba4d00d796edb8ce5e8faac6a1,16225,344,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/location/CoordinateParser.kt,344d56c2ad1e82b9950ab26f64bc47301c0e2c354db297df532a20cfddf6fd08,2552,62,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/location/LocationProvider.kt,f107fb7b8ce12515a7a7f941c7cc4ea50e298e8b002dbea090cd58670df13f99,26412,603,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/location/OfflineAddressDatabase.kt,bde60120666dda2753b65ad0b0429018252db8321322bfc51f84fc6ea14ef1ca,17258,442,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/location/PedestrianGraph.kt,a29ac242207174bf7df40b7db5f115bda37f2c07457544ac4e04f048a60196ff,42009,1033,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/location/PedestrianRouter.kt,2132269ea9ec9d21a9324bebd4c7f065566ce0c5f5574dad0ba54a4cb8d0fdb5,24277,527,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/location/ReverseGeocoder.kt,9dd5a3c61a0a8b727d0cd87f96b7d9296452a110614b4675046879ec1725f682,8637,189,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/location/WalkingRouteProvider.kt,9ea42b8d42887bc2c2935488e945648aa2ce7f130b7ae235e255819fb51304ed,5044,136,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/map/MapDownloader.kt,9724e48aca7de219d0e3406158ca1264dab538139dd3ce9c18379e07bbe3ec3b,18332,431,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/notifications/BatteryOptimizationHelper.kt,a9b6f71a8fda42322e4979897e934bf0355777c6078f7c7da052b77502a904e8,1961,48,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/notifications/OffDojadeNotifications.kt,2b6ff481452487579841259cc44b99f5f06815d10c2c8274bcde574638e67269,4371,103,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/notifications/TripNotificationManager.kt,f33285ce2e69fca0b9e5e5719d6b46c6c595312823f28585a2611f5c70ecc138,9158,219,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/notifications/TripTrackingService.kt,55946bd219e4778731ce4fb8990d69ac38c4e1de9dea18db1e4054c8e5320f47,31736,713,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/realtime/DepartureStatusResolver.kt,ca84944ceebd2eaa8b5d8f1e1452c66ef40c7aa60f3e1f9b2571f6f466e2efaf,22770,453,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/realtime/GtfsRtClient.kt,1349fe12975b054dba2eda4937546882ca4de88f885b901df90bbef3fc3b44c5,7330,161,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/realtime/RealtimeRepository.kt,cacdf92feaf2bfc0e429f8e56c25572ac220ddb501669e0eecda51cf78f58339,49741,982,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/realtime/VehicleDictionaryRepository.kt,072a38538d72dfeee3411559732d894f683df51558ad9bbac17fbe914c3f27b5,12220,283,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/realtime/ZtmAlertsRepository.kt,0fcfb50e8018cb5f2ffdb8da325a067665471aa005c1df8dd673b6bef6947966,21728,478,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/sales/SalesPointsRepository.kt,c94a2efca5d7c981ad77f473b0e929630344858946548935a999993d4e66cafa,15979,373,Text scan
+app/src/main/java/pl/poznan/pyrtransit/data/worker/GtfsSyncWorker.kt,2d040cca8a3789b85f35a66db41d8875eba4b15f2f47f80c47566f7508e09323,9390,184,Text scan
+app/src/main/java/pl/poznan/pyrtransit/di/AppModule.kt,e2fffe4053dac6d0ffabb8c6ac6a04f07396d725628c446566273dd801952023,5258,111,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/model/AppSettings.kt,f26cde31347893582b3fdcf9313354299487131eb8cd54179d245555f3dececd,15198,349,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/model/CustomTransfer.kt,d3c1a531959a434683b16e2f1808403ab216066e764a1513cb308d20f2988981,5097,135,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/model/JourneyModels.kt,06f76dcb7036f5c79e7b624678c0f2263351eae1dbc595aaa5727b935f340c82,13668,326,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/model/PlaceModels.kt,44ddc2bbb9ebaad7ff9895626baf179f8d8442551b04ac429f3cf995cd3dd666,2977,84,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/model/QuickDestinationLabelResolver.kt,ef4a7b9bc19366c9d462349f933af966645c6f5b3a813281c0c0b4fa261ecbbd,3540,69,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/model/SalesPoint.kt,b59a7900319ee92f41e2a0c894e75aacdd00fb150b408b4d18a1fde6fb9e92d3,1965,61,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/model/VehicleEquipmentMask.kt,52a8ff9e763ab25a85ca38c6a3dd1425511fbc540ad918504054dd0fbcde665d,6697,149,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/CorridorLinesFinder.kt,8171ecd09374c97a20ab36df8d2a2547ac8e2ff6f94892a98ddee39cea4e0b12,6454,156,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/LiveRerouteEngine.kt,26f35355978a23d58292c9453766f1d9bbc64d674bc717ee28065d3945128e0a,21022,438,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/NavigationModels.kt,f31c1e514c64a8672538783d5ee562f7d9dea46f46eb6196ba4b22fdd0ab4ee6,14052,286,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/OffGraphWalker.kt,da833f647714c7b9bd0dd44fe8652f95c52f84d2693673603d9d39d7439e5a17,6483,154,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/ScoutCorridorAnalyzer.kt,fa51dd3dcda1b314a20855314fb1508ded8873f82ed56852fd21efbb93c4c20a,8687,207,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/SmartBannerResolver.kt,48d89f3c15bf625ef1390edef4b486f0dfcf2c4074d33dd1560863bbc804b30c,2049,57,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/TripNavigationStateMachine.kt,0ba774fd7d41a6830bafb84f7e990e7ae8c5dfc8079920d80b9f20661e783361,59169,1321,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/VehicleTelemetryEngine.kt,588d13c75c5dafeabf4b0ef9c1824582f60f22eec107c40495c813e134d97f5d,11798,276,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/navigation/VirtualRiderTracker.kt,f4daea1c2c253a52988a326dd9e3c9732f61a15af887bd92692c533687f3979e,14593,344,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/GeneralizedCostRanker.kt,7ec92480b6eda8bac5b5521a144f841a6821ebf31c980f8a4b1a3025c3a68526,59945,1096,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/MmapRaptorSchedule.kt,10a4a4156090a5062d00905353ede31f55777b670001ffcc3773aa52397a4569,19354,439,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/OfflineFirstRouteSearchPipeline.kt,d690a22db1d898c2093d66109df9bb2e7ed5e359883c15db791387e696b4feb1,22363,464,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/PoznanHubTransferMatrix.kt,edfba7ac36e5a98a487e7badc2217c74379a845035314a6ad8ee776aed7d5730,9698,235,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RaptorBinaryStore.kt,688d6a8494eb61a63e55cf5e82f76d4806055c6f2f51fe96c43076df49b72b23,46227,965,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RaptorData.kt,7c1665da349d35a3bdcac4ca4d1d957e2abddfb1ed68b1afe57730cf45993b1f,17041,371,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RaptorDataCache.kt,76af8ed7be27953a163b76d71982ad2b0df338aa343301378be278420cb579dc,14103,327,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RaptorEngine.kt,fa7ce2a2994796a0f41c8197badc9b4117c6b52549b8c77215a8fc0167ebc929,354054,7214,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RaptorRouteCache.kt,07216bb1c05f173ec0b3186a7d80e4dc336145b1ec4a3ce98dc18cbe50bd86c9,13750,301,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RaptorSchedule.kt,fd7c23e50ef41ea26ff12e875b73f9206204579b62a615063408c0dc954070a1,3856,96,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RealTimeTransferValidator.kt,535bfb02fbd9efed7c8aaeb8599b17013040112a13b3f56e670e23131454ba80,19109,428,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RecentPlaceRanker.kt,4192111fe5c3089dde6842d60e0a35c8b0c2a700936800b0be16e9f1db8d76ec,4063,101,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RouteLineOffsetCalculator.kt,595be282dad606103c4c0960ee72ad2b60249135929391fc010888fd48a25749,2481,71,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RouteSearchDiagnostics.kt,42c1c928a1f85682e3328cf9dbe2a15c73114ab073fb8edbca05e1b73b95bfe7,8901,223,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/RouteTimeline.kt,5da9045aa779a00b964facc3bd7b5a9e40cebe11143d62bccde9eafd65281eff,9772,268,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/ShapeSlicer.kt,b11478620c4351d30150971c72a336ca839f4c68fe6048dbd510df5aa6bdaa75,18951,445,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/StopSpatialGrid.kt,b5ce625ceb20ff3101c8e1460f7fc2b87b6718b659f8fabbc6d5f739f3910be6,5901,148,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/StopVirtualBoard.kt,a18403cbc2c7aa58b049990516b5056a711e23aa9ed92b65319198bea0d94ee1,21101,462,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/TextSearchUtils.kt,6b83310c8f3c2e431947b55cf2315ae1ff92ac2ba3f80b568a7aa5370880fa84,8514,198,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/TimetablesSearchEngine.kt,914c23fa7b5be8e971590a96fcddf8e6e989078cf82d0e354d65fdba2f55c0b3,10237,218,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/TransitGraphBuilder.kt,cb7c702ad95f171398fb2c5a722676837b44598ff1ece3b6021abcfd2ddea2e7,16960,381,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/TransitGraphRepository.kt,2436e7ad3b4d8de3c51b68d3bfbf01336426acd44676588e84e99c1a03198748,124571,2644,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/VehicleBearingResolver.kt,4f4cd4d1fd115b88664cc6bb23b5b5b1f85b9c2d89839fcced23c21886f57e61,10414,218,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/VehicleUpcomingStopsResolver.kt,c151da0f4e0af63a9bd68826fef50bd1353a8833294eee8dabe84dc11936de0f,9028,179,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/routing/ViaRouteComposer.kt,1152e7a01711221fd20b957e429bb6b8a3cf0e0a1e6773873714d28552103e82,22479,501,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/sales/SalesPointFinder.kt,3a6e3abca5be952b99068dbedbae8cbaf72de4f634ccdea9b9a89739ccd54cf9,21457,478,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/tariff/ZtmTicketCalculator.kt,ab767cab8660374098f777d561a4a61a62f300dbe0c353d28aaf37f3e951562f,14058,297,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/traffic/TrafficAnalyzer.kt,68ecb1d83a8d57d7accc8e455d522e294ec9e886546ce963ad29ff956253e731,22575,479,Text scan
+app/src/main/java/pl/poznan/pyrtransit/domain/traffic/TrafficPredictor.kt,3d8b95a12efe1c9cf7859815ee6fb50f6dc365f52249f4fc70059bd9dd102fe8,5994,152,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/LiquidGlassComponents.kt,5726c12407e0936a4c31df2ab415747fafd3e0755bb52fdef6a2778df42c4f92,42118,1014,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/MapLocationPickerDialog.kt,72a56941c7c3b64ac8d382a399776ac28c8a135ae538214ed61dcc3e0cf67446,46429,952,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/MapPinPickerDialog.kt,6ca6fc97adba21d997e89a6bed48c0eea905bdad29f665502633fe57bbc5cb1c,56137,1064,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/OfflineMapStyleHelper.kt,55eae73f3074fa6786c80b23a1214b3176f7cbb842247205e0a28a021eeed7df,18979,417,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/PlannedTimePickerBottomSheet.kt,13fb46a02977cffa37f8ea38617332c1f6d16c5dfcecdc232fe386b1f44891b0,21233,481,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/SalesPointBottomCard.kt,1b9377ad9141e0c52731d7f8155c2a82e6684c705bf42e0d89d401eaead23275,10123,234,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/SalesPointsMapLayerHelper.kt,53a849b6f7b8b65f779aec852498f3eb0fa4c09c417082b8917b99944527b199,11270,294,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/TransitComponents.kt,9b08dc242603c5b625a629169ce275a7fbad39a69542b3ee1ead8a6f53b7dded,39026,992,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/components/VehicleEquipmentComponents.kt,9440d8a8d21b05188e5e519745da6c78b405540b4c830a07d0bd55ccda801be0,11992,281,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrBottomSheet.kt,5c10c43cd2866e15f7aaa919a4660fddb3eba73b1c8aebd7673d6323b1dd89e0,4839,120,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrButtons.kt,e94eb3be7dca9e50851778b798054df5611fcee3691b3eff3049c1d3593f6855,10602,274,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrCard.kt,a704b0fde3e8f37bd47972de976aaf52d41331ec59c3b157de67420edb68bc8e,5970,152,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrDialog.kt,0dbf44c52c8396e4586ab4fb9f8c01aab2e7e910e05bc7d70f2f8d3ceeb0c63e,4682,122,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrDropdownMenu.kt,3deb0c7dc57697d6f354513d95d2b36df9e6969c624a15d3cc12f0fdaa14e3b4,7093,189,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrHintBanner.kt,c191dab1f507689a8b3e0fb46fa5a453d673bc9dd9a96eda0634936be2b3c8cf,7578,198,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrLoading.kt,30cc86aca573cece3891e33dfd357d66b77a1af0d073a526c66be5267ce2f596,5473,156,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrSelectionControls.kt,cbf396744c9152fdaa6669c2cb14856a26b438a8cc27b8e8c7bc9ef892e81e1a,7909,206,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrSnackbar.kt,0e33db564706fcea9c86e62d5940cd805e907f9751c1c9c33567a5318c123ba0,6063,175,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrStopComponents.kt,591c24cb3513a06ae2befebc2aeb44f0a6ceb3b1cbcadfa4585729c375c7c054,9736,284,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrTextField.kt,a06bea4d78ca572d52b1ac2a3ee358a2bfe354c6e1a2a697f9dca1140415f42f,7482,175,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/designsystem/PyrTokens.kt,146fbbbe8fb4c30abee0511a9a7e7ce880687b9cd2e7b657f081452614d0b604,11777,286,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/details/RouteDetailsScreen.kt,c25b407eafa8943255fae8d68f010676a82f71f2b67d6004a74febfc62075495,189443,3943,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/details/RouteDetailsViewModel.kt,242ab7a7200e8db6709b9adaf2cdd5c33ba2e508c1dbef136d3f96f9783eb3b9,31041,603,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/details/TransferTiming.kt,a4d24ef1d81a5ad5c52e45d8389a2a9b8537ba066e51c20a42938a87ad518365,496,9,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/home/HomeScreen.kt,59c4f5dc3469d51415c3b44570820ecf09eff350b300489ce55d8546413e8585,98887,1990,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/home/HomeViewModel.kt,40577c791a7757b9169463aed8934fbf35641fc55d995a877add034f1abeb85d,54521,1359,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/AppStrings.kt,9ee0913f75e81e27c9c6f32d5548ed949e9721f75fbbca553403be0a9126595e,151414,2751,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/CarrierFilterStrings.kt,900aa76d71616a1cca76e1a4a2c47eea70f706feda76705b5d11413c91921e32,3834,97,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/DeveloperModeStrings.kt,2db4391dc197e4e4ca49294fa856f6842b12ec78b443ba38c8587b9c48587808,7718,192,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/LiveNavigationStrings.kt,3ad8ef7f883a50d6a88fa202b581b9433b1d07945d1bc0cd773f1c6053ecde71,35774,768,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/MapStopAndSyncStrings.kt,97a121bb2d3f569669db32adda7a4b6780f4f740bc324b43df5f4ed63a7f226a,9013,235,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/RouteDetailsTimelineStrings.kt,db61f62797636aa1633bc7beb3a6afafd63aa2b8a107940acdbcb3f6f1fddece,5215,142,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/SalesPointStrings.kt,8836c117f05c00632b39e9fff3e47968fd53ff8f8405d7970859cd012cb70a45,13375,343,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/TimePickerStrings.kt,d4cc5d60a8140b757abac2b1538419afce9e1383b1904b75a51a400d66df9544,588,25,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/localization/VehicleEquipmentStrings.kt,04dc9dc553a600fb3def25d96458c25f127a561b8ac15826061f09f118e867e0,3305,104,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/map/LiveMapScreen.kt,f89f9382c36c4f72c907bdc8f03af2da0c4bc981132a07212b3dc862e92ece15,82183,1843,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/map/LiveMapViewModel.kt,f5a641c11b2f9b262a5643d37471cad1f1e82e97bc856672dcddea43672eef8d,43056,958,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/map/MapLibrePowerHelper.kt,84352e493de42c674758be73158ac4791331e0ec905796e63b0260a7beebbd6b,16927,437,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/map/PyrMapMarkerHelper.kt,def8218e11466b78af88c8c2f9caefe46ce5517dddccd7c62fa96c0b3ca57b57,9315,228,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/map/StopBoardBottomSheet.kt,3294987c08871ffccf930c3084d4d0ec64ff6238baeed47c807ba3ea97a699ba,21388,493,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/navigation/LiveNavigationScreen.kt,7085370b88b2e73fe4d875bc0304dddbdbd3b2d2b62661e88095c278dbac1a22,104192,2273,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/navigation/LiveNavigationViewModel.kt,71bab074f590bf2e5a2656a948ef05cf47e3b4a322311517906a0b36ce3c98e4,16563,399,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/onboarding/OnboardingScreen.kt,d1b8a38842ae7c8199ec96a915e92f898c3a4a74fc8ba207bce29dfc7d180cd4,16873,354,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/onboarding/OnboardingViewModel.kt,47dfbe63022f5b04d4f8e1eafeb7b68c7c31baf49986700e334ac1796b6552cb,15177,372,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/results/RouteResultsScreen.kt,951f6b6db5f48e3f6c41eeecf5126a74e88285ffb4443c14ccdc41f78429559f,108095,2026,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/results/RouteResultsViewModel.kt,bb5351c1d4e175ae921aff9d2060fee43e6fa0fff9afff19885ec3e5a81b5c0e,118745,2296,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/settings/FavoriteTransfersScreen.kt,e9827080b24dbacda82c3c57001545b9b02a8643373487f6095f7bdd6801d735,66299,1413,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/settings/OpenSourceLicensesScreen.kt,f370640f6ee626b1a57f114c10b150d4d63ff82f3ea9ec511df3532202bc22e1,11275,292,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/settings/SettingsScreen.kt,d1e14601fb68ce824f5802a75775bef129451c0b5310d3dcfc7bb4903693a257,111540,2436,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/settings/SettingsViewModel.kt,6adc59792b23ea43865824f11aafc9c8374cc79917de8e32ded3976c8bb637c1,12832,319,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/theme/Theme.kt,87578e71ee711920048d5b402af678e8e6cabb31c0670aef93c1b5428a2f0f6b,15011,375,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/timetables/TimetablesScreen.kt,b3059ce6ca0458333355d52f8fd1bd88a9e9abd77a12ef42f5edb7eb7bdf3bc3,76273,1718,Text scan
+app/src/main/java/pl/poznan/pyrtransit/ui/timetables/TimetablesViewModel.kt,ff2850e51560cae376f0c139216690ecef0624b8876caf2fdfce06026974138e,20505,512,Text scan
+app/src/main/proto/gtfs-realtime.proto,003c1f8f7be3027f566205ffb12b384ec9a3598b44beeca143506808997fa35f,3336,143,GTFS-RT schema
+app/src/main/res/drawable-nodpi/ic_pyrtransit_logo.png,7c53dd3476cae43826c43219f6a9f4d1df5076786a63a1c8cf3ff00e42abc71c,109242,,Graphic
+app/src/main/res/drawable/ic_stat_pyrtransit.xml,3352c16fc47bc13f30964bd9fe3067781c42d602164a030e81e96a10c2ef999a,617,9,Text scan
+app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml,5056b7226b3f58e65a61739e8ab6f5c52099fccee3ae9aad0e8856f31709e3fa,268,5,Text scan
+app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml,5056b7226b3f58e65a61739e8ab6f5c52099fccee3ae9aad0e8856f31709e3fa,268,5,Text scan
+app/src/main/res/mipmap-hdpi/ic_launcher.png,cc07057c012342551affd93e2d8d2b8705c94de670f62c1bc2305eba02c29717,2876,,Graphic
+app/src/main/res/mipmap-hdpi/ic_launcher_foreground.png,2339d252f2dea508751e99d85af147c5f5531cffbccf79686127b82709277ab4,8009,,Graphic
+app/src/main/res/mipmap-hdpi/ic_launcher_round.png,bd8b20f7d0c69be10102a01374fa11b05ed3c4cbc5e88508c35f4840f380ebf8,3059,,Graphic
+app/src/main/res/mipmap-mdpi/ic_launcher.png,c42bf8d9ca330f9853ed03ae72ecbd7cb0e902e2043a8365405fc65a273d4d5c,1665,,Graphic
+app/src/main/res/mipmap-mdpi/ic_launcher_foreground.png,30f9b616445741ebaa196a5b4ab9943cfc2d83387b14055d1b84ad140b21889c,4590,,Graphic
+app/src/main/res/mipmap-mdpi/ic_launcher_round.png,09b00c9ef7d2feeb38c3528738c90814df518740455c63ceb4acee735c590c1d,1810,,Graphic
+app/src/main/res/mipmap-xhdpi/ic_launcher.png,9fc885d8f626ef84afb36daa803b4e9da04178a33575eb393c34375e5132e835,4357,,Graphic
+app/src/main/res/mipmap-xhdpi/ic_launcher_foreground.png,d32b9ef340883dc1cc664fe56f8d9200c02f9b7a1f223d21651209c205c1b8d2,12245,,Graphic
+app/src/main/res/mipmap-xhdpi/ic_launcher_round.png,c11a827a080782d33fc20c21ac6adfb0339d375914b8c988a7afb358ad0878c6,4623,,Graphic
+app/src/main/res/mipmap-xxhdpi/ic_launcher.png,00f08d61cd7401e3906794cbadb32237d873fecb937023e570ce2960d945c3ed,7718,,Graphic
+app/src/main/res/mipmap-xxhdpi/ic_launcher_foreground.png,b9e0e71f5eef5b2fef61bdaf393a283e8f54983cf37f84193e9c5aed28645511,23402,,Graphic
+app/src/main/res/mipmap-xxhdpi/ic_launcher_round.png,b404a99a6de85046a5bfd5378261b0796cfe6129e8daadb0cba8a01212f96609,8134,,Graphic
+app/src/main/res/mipmap-xxxhdpi/ic_launcher.png,30957b16e3a77df5024fa3358740e23502a707db3b864541fb059fd30d5508e8,11961,,Graphic
+app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png,08817697e5fdfe28420c90e55fc727c9c2e7238b606d10ffe53a12f7b357fc6c,37693,,Graphic
+app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png,5cfb0c68cbde34e437ae8345889970d24f5fc1211771905a96071096247652a7,12636,,Graphic
+app/src/main/res/raw/ztm_certum_ca.pem,b46607b3fd16d63a32697f1fc8aac8801b743cd73c13b134b4faa1cac90b96a2,4396,60,Certificate
+app/src/main/res/values-en/strings.xml,6799287a513d04220d84e1d7d3f0081957026f2deee344481f1aa55928183182,513,10,Text scan
+app/src/main/res/values-pl/strings.xml,c7cda53e2e10ece56bf9ade839f9183e91cff94ae7c478d099aafcbcf100a35f,531,10,Text scan
+app/src/main/res/values-ru/strings.xml,459587e2cf306fc72c81f616fc82de0e29b011b0ec0b0de164cf9b9ad5c73944,598,10,Text scan
+app/src/main/res/values-uk/strings.xml,2ddf0c75115095717613fa54b11b823646f98c9adf5b5ddd3706ee671b04eaf3,590,10,Text scan
+app/src/main/res/values/ic_launcher_background.xml,59f0310cebd2b18f79875a0ac746f252c4d589b65e0ed5aac7d10300e4ec6a4c,121,4,Text scan
+app/src/main/res/values/strings.xml,9fd1e0e5acb1aa667005fa99d3a2bf9cf6e840bc5caa96aa2a53c2cbab7b07c9,582,11,Text scan
+app/src/main/res/values/themes.xml,74653f9145f679311c0d245845083b2650b13f5b212f67c23922ee932aa18a1a,322,7,Text scan
+app/src/main/res/xml/network_security_config.xml,93a292909d08eade26afcfef805403adf497fd5a63a0c80999b6db5607b9e37f,342,10,Text scan
+app/src/test/java/pl/poznan/pyrtransit/data/gtfs/ServiceCalendarResolverAndCsvTest.kt,8cd65de92054cfd1f24a0fb6fce8dea6cd118c33d9930955fd5ba130244e533d,2202,54,Text scan
+app/src/test/java/pl/poznan/pyrtransit/data/local/ScheduleTransactionTest.kt,75624ec56ab19b83812330dd7ba26c4ba7628d82e3421edc25e707005961fdae,1914,45,Text scan
+app/src/test/java/pl/poznan/pyrtransit/data/location/AddressSearchProviderTest.kt,47023cf49c495ae7787d3d9b4c267faa5e3625c9ce1b0e1b7ef4346f169995dd,3650,119,Text scan
+app/src/test/java/pl/poznan/pyrtransit/data/location/LocationProviderPolicyTest.kt,5b7afa2ee95af7f2d7dc2c6c14febfc634fb6ef979f5f743b2640e1a2739deac,2447,72,Text scan
+app/src/test/java/pl/poznan/pyrtransit/data/realtime/DepartureStatusAndParetoTest.kt,70981eeef62076691ecb2af1cd7e0f85018476fcc1422c84b68c009f80b0ebee,15983,345,Text scan
+app/src/test/java/pl/poznan/pyrtransit/data/realtime/RealtimeNetworkResilienceTest.kt,055c47e43ab5715eb002ae6e8678715377f85e00e0cf40bb92af1ec8b82ab213,6416,171,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/AppImprovementsTest.kt,aa44892f508c38aa77d501f44488967650bed84e2b8345769261d2e9efff678e,8459,172,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/ComprehensiveUpdateTest.kt,b02638ae94ee5d846f1b3ba5f726ef0c30af2a85a45bc7e57252d0a0bcd63371,27477,545,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/LiveMapSearchAndEarlyDelayTest.kt,92a85278584c2ad4a6418bb3c9179a8a37f9786a71aabeb921f81bd147fe4ce4,25576,478,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/VisualStyleTest.kt,b20af6c27b175e4546257a8dd3a94deefb6d4eb2e8a4590f91ca3dfd6346c3b0,9827,160,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/navigation/LiveNavigationAndVirtualRiderTest.kt,bbf0cdb6d753b83bb07a1317dbc9623f525c06293c6af912eb1fbdb226812581,22168,541,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/navigation/Stage2NavigationLifecycleTest.kt,511a9e770d3aeb555e593ce2658c82849f6dd9f794b44f3c98518012ae53b526,17826,401,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/navigation/Stage3TelemetryAndOffGraphTest.kt,bd144855196e1d070b412d16c14c630e44f8f90ec69a80479a87c127740defa1,21575,491,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/navigation/Stage4SmartBannerAndCorridorTest.kt,f92ef1e23cd691e3257dc36007c4e28826088fa175a836842c591fc84d7051b7,17970,394,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/CarrierFilterAndGpsUxTest.kt,a86ef65acb6bdd251d2787ebe068515a624d49746c718dc2557046f4e9ea2506,6927,148,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/DeveloperModeAndHeaderTest.kt,84276e9371e1800573c9a2752ba14b2ddb16bac62b80d9d707a32268fd4b648e,11846,259,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/DualSlotScheduleTest.kt,3157d5f00d35399d1d8b2dd3e709e494149b2599bbaa1b51fdae48e4c13149af,62703,1266,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/GeneralizedCostAndNightRoutingTest.kt,137b91e04246083277d2c3f725bd77b5bc67e29fc47ca0ab336b55d6b773a78f,25313,510,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/OfflineFirstRouteSearchTest.kt,03ce59291f567067f49bee085714a0fcc12b5b616f07d2be1f2036f6a65839aa,21797,441,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/OriginStopSelectionRegressionTest.kt,f38b41e701174728af6fb0a28c6b8c21014dae661f01d8987451e1aefbfa2f58,41162,754,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/PedestrianAndTransferOptimizationTest.kt,fad481fa044b4c0ac86a44babab61c59c6344d5237abdebf29c4a74e0eaba0b2,12295,243,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/PoznanScaleRaptorBenchmarkTest.kt,93999c5f54eac976b77803b453a5c61360263e0adaa876330da3624728402c57,27676,605,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/RangeWindowAndLoadLaterStabilityTest.kt,aefc2154da07bae1ff8bb33951081250874feff7a3e7bc78772db97098056075,23604,444,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/RaptorBinaryStoreTest.kt,c5ddf779d181e72eb00d818bfb15af6e3fe74a87e939bad8d3d522a090ce7256,9066,224,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/RaptorComprehensiveUpgradeTest.kt,1d4f5a17a879767a9ffc02d21a6c3e76ad9f3cfe3d5b503d313bfbec420187c2,57968,1067,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/RaptorDataCacheBundleTest.kt,621f82524d2429a5c6314c2b335f539c53a74e6a882b7223abb12230c92b648e,18146,370,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/RaptorEngineTest.kt,eab33d3810876afa1c4ac62186f38871ed473b22ba137ac93830e9d8f92a0986,62186,1221,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/RecentPlaceRankerTest.kt,501639355301dd22ac9858cf281791d645849d839b47267ce22e58bf11e2e7fe,6054,174,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/ShapeSlicerTest.kt,8dcafff54286629630cf9e36ac7169beca51e2833a0f234ed87b3a4d31a0db34,6433,141,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/Stage1RangeRaptorEnhancementsTest.kt,699b511edb6acbebc19ea16359a91796e0a030a01f8caa0326f826ba6bdd32cd,64798,1346,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/Stage1RoutingOptimizationTest.kt,5f12071fa7f5fb7317760b115d7f6f10b10d96c6f522262e8e277cda2253e7e3,29331,679,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/Stage3BearingStopsAndPinsTest.kt,fb3161e8f724a6e9a6d07cd0c7cfe5cd59d9e3d6949e8b7bb56df8150fc3c9dd,12698,257,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/Stage4LocalizationAndScheduleSearchTest.kt,88399e5e9fd2d326e4e568d3a7d71b439cffb15e79cfbcf078872abfa9f31a3d,11298,215,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/Stage5RouteLatencyTest.kt,084a4d16787fd3978038cde5bb9d5cf2447b8d77ba369462b57340d7b7429180,14127,270,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/StopVirtualBoardAndAutoUpdateTest.kt,1278bf81d73a6dcfcfe5b04c3e93ff45fb0d41378bf703218f124d21dc31ee80,13701,248,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/TransferRetentionAndTimeRoundingTest.kt,f07e862252274db59e05e8eded401d70036610881b9fa36c96e57e57e4cdbd32,21312,430,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/routing/ViaAndFavoriteTransfersTest.kt,03af68765a118509eedbec3131e94f13b09b5ed5af4a6168f12aa2582541bb9c,20823,435,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/sales/SalesPointsTest.kt,2edf5cbf8bcd91dcc28cc76a7841d96de547029cf9bb9b1b0d8f2c202da74c36,18008,461,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/sales/VehicleDictionaryTest.kt,e6fd42f4afbae2d9da74b60204a6f35c07aaa7ae4590f8021e596d6902cc7d67,7195,156,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/tariff/ZtmTicketCalculatorTest.kt,8795b1535a3c047ca0cda5ef101c59ef477c5818fb41df02be23c525abd51a55,24441,509,Text scan
+app/src/test/java/pl/poznan/pyrtransit/domain/traffic/TrafficAnalyzerTest.kt,51ed2ad5ca592a2df40cbeccefa07214c986a481a0eb68cba36b320e15738872,15895,356,Text scan
+app/src/test/java/pl/poznan/pyrtransit/ui/designsystem/PyrDesignSystemAndMapStyleTest.kt,413c886ca5f4902b9497b6b26660fff8099936f0f69936c2015b8809c62a41a1,2834,56,Text scan
+app/src/test/java/pl/poznan/pyrtransit/ui/details/TransferTimingTest.kt,88771bfe87334a5f23556b50257ec4c088bb61f4161bbbd765dfd46d74e6368f,886,27,Text scan
+app/src/test/java/pl/poznan/pyrtransit/ui/map/Stage2MapPowerAndLifecycleTest.kt,31e950d07a0cea4788c3f64437ab85d37033161a2af1243b34352e5454bf987c,13827,306,Text scan
+app/src/test/java/pl/poznan/pyrtransit/ui/results/RouteResultsDateAndWalkConfigTest.kt,0a12fb1fbc7a7d8f28fb3349b05757c4d2f285e9dbb08c7764100493942de3bd,10936,256,Text scan
+build.gradle.kts,d74ae89b1c1e2b0b6bc466ec9565e847f0633ce25ade4bd2ee38b098e737e249,308,8,Text scan
+changelog.md,5139985c723e0b7a5f19aa9c51849768ffd8c10a772905cf028124932441f9fb,118031,662,Text scan
+docs/app.js,154f3909f92f110af119dc4087711fed17e3e34e2eee0d999dff700bd22ffaa2,30393,847,Text scan
+docs/assets/Untitled-1.png,a27e18c451bdf38cb12ff6ee2b423506eb9eec7d1624767b0f1339ea9ec4fbce,179938,,Graphic
+docs/assets/Untitled-1.psd,b0b6ee69a3d7c36d4bd808cb65a779cfa98f0814b0b13eb9fd475b955bdc2e6e,8411801,,Design source - layers unverified
+docs/assets/app-icon.png,13a5df6e2a95f567d9519b25e418b8b905eba479901d8ffebbe98d286f646273,602405,,Graphic
+docs/assets/banner.png,8f8868275df642266284e7e7a209f668ec68aee2a5ab5021d815c445bdc33d36,353238,,Graphic
+docs/assets/banner1.png,7ef0700982390e284ae2157b9544cfd763213cb33c36890a2db66400066996bb,750088,,Graphic
+docs/assets/banner1.psd,f3ecdfdad7a824611e533756669d1a87a74cfad2c273476c49640028497a6405,20335845,,Design source - layers unverified
+docs/assets/banner2.png,d58b42494acbc33081ca7d0fa3e91bb72a4104e912e2570c7ab4ee82b27969b4,808261,,Graphic
+docs/assets/banner2.psd,954b51c29f11a1fcb965eb8985ae09a4fcef6588208a430425dec31490f6f67d,20888743,,Design source - layers unverified
+docs/assets/banner3.png,a455720dfda1aa8d090ee66a38f4151cebd68d934513bd651e4d6a5cdaa7ebb8,1490249,,Graphic
+docs/assets/banner3.psd,a16118b5a26d34de9d3aeb80e4aabc4f2bfb612764c01bbe5cc70de588e7603e,23618871,,Design source - layers unverified
+docs/assets/logo.png,d8679c52d6900ee7ee685d1b1fd4188d55fcdca695ef51496b7c8c1353b1dff5,160457,,Graphic
+docs/github-api.js,6c9752443b4652e720f49481af0ca6143667b5f967802638dfaff94e8f3512fc,8284,292,Text scan
+docs/i18n.js,9d01528eb58b6da1a6b2c01bc775397d7a7d4513ee3f031579cc0f2c95b90bd4,92662,924,Text scan
+docs/index.html,bf620d7566096af452321af8891a02832ec09c5bad2a60450a35ab9b45011555,52094,877,Text scan
+docs/privacy-i18n.js,34f4be53ca49222c7c6277b72c062f7b6de286b7e424b13b5c4931721823deb4,77281,712,Text scan
+docs/privacy.html,9c48b5d222840b53daf9a2fd4304d87036aafd5a7a3ba61849d5065564b3967a,29374,432,Text scan
+docs/screenshots/details.jpg,4ca5b7c006e1e10de2398faec9ab4fe4a7897bf0bf424a95d091f1ff7ecad742,63561,,Screenshot
+docs/screenshots/home.jpg,884a8ae9fd1beb8303810c32701e9a8655bc25aed89fc130e38be9d48a5eb175,59019,,Screenshot
+docs/screenshots/live-map.jpg,5a09b81dc02dc63026ad25ab4bd03f280b0daf6e4a5153254cd9b9d7016d5315,110617,,Screenshot
+docs/screenshots/results.jpg,16e41447925d8de044db231eb07db1005cd328b7f0a2435c1879b8977f2dc74d,60541,,Screenshot
+docs/screenshots/route-map.jpg,fd291cc2747b32360b4e26eaaf146ef5576407cf5d9eea745a5964003ad16b84,69796,,Screenshot
+docs/screenshots/screen1.jpg,57856fdd4e88aa147f9df61246fbed10fc06131f253b06385cc28694f9d9140b,212731,,Screenshot
+docs/screenshots/screen2.jpg,ba9054cc0d2940337a22d6bd63fdbb021608ce98433088c3edbc998d8eb0e113,284891,,Screenshot
+docs/screenshots/screen3.jpg,5f582c4a330247dc97d7962d3fd4de4c94502db70ca50e7c3fab9beb6388e8f9,227619,,Screenshot
+docs/screenshots/screen4.jpg,e7fcc766d14f00ca2cb4f2c97d9f36d28ef0cdcc720fcc6d0e1170cf23b5bc84,194999,,Screenshot
+docs/screenshots/timetables.jpg,42a1512a91bd626d602ca08504bc36d29e706cc3ce0e995bc04412f84bbb392a,48203,,Screenshot
+docs/style.css,3b3bb107ae4a69b927e3094654a8af14ec3491f52efed94b473db504cd56efd6,45339,2322,Text scan
+docs/version.json,c9ed9825f7ba00ffa0b8d3474bac1d4de710a76cdaf22eb48925a3362fc15f31,2921,42,Text scan
+gradle.properties,ed0d7d9e531eb61a660926c44f3fd81dd71edf6e4b78ea1f07cb2d79a02a78e6,177,5,Text scan
+gradle/libs.versions.toml,17bc77eff905f1896d7300162180dd17b7489e0d36c3ffaeb49dc772628c624d,4083,67,Text scan
+gradle/wrapper/gradle-wrapper.jar,498495120a03b9a6ab5d155f5de3c8f0d986a449153702fb80fc80e134484f17,43504,,Gradle wrapper binary
+gradle/wrapper/gradle-wrapper.properties,3d91f0932da99885c41e9dc4e85c9f9a2d3bfef4f0ad87473014dc0827a94884,250,7,Text scan
+gradlew,a3648413b47ef77af21d5ebc36c687c7d103aaef3e17f33de7d4f080a6f300a3,8762,252,Text scan
+gradlew.bat,2209f919a22528af59a2af2ad97e8d056cca18e39f7d87aa3fd549a73b180150,2872,94,Text scan
+icon/pyricon.png,13a5df6e2a95f567d9519b25e418b8b905eba479901d8ffebbe98d286f646273,602405,,Graphic
+icon/pyriconnogreen.png,d8679c52d6900ee7ee685d1b1fd4188d55fcdca695ef51496b7c8c1353b1dff5,160457,,Graphic
+scripts/build_gtfs_db.py,49890b159bf5991f81390e334471fad9bbc2c9c389579e0a0930a9cca785da32,95686,2238,Text scan
+scripts/build_osm_offline_data.py,a9a4af72bff7d678a11561b2e99126a5bda75f24dd81c4cba662edd3ee5b7f79,32699,850,Text scan
+scripts/verify_licenses.py,f86a50e2c9963a5b3c100e73b18b44a26c6f088eda7827f1684c1ba7cfed267c,1781,54,Text scan
+settings.gradle.kts,35cb56c69ac710b978fb811e2628d1f7123f812dce4a8d56489e42815f6d26d9,535,24,Text scan
+version.json,116ca3ed39b46e8f72139753ec502f8b25c9646cee0c345ff3fcd81ede09f1dd,1420,42,Text scan

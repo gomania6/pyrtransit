@@ -27,26 +27,26 @@ class AppImprovementsTest {
         assertEquals(AppLanguage.SYSTEM, AppLanguage.fromCode("system"))
         assertEquals(AppLanguage.SYSTEM, AppLanguage.fromCode("unknown_lang"))
 
-        assertEquals(AppLanguage.PL, AppLanguage.SYSTEM.resolve(Locale("pl", "PL")))
-        assertEquals(AppLanguage.RU, AppLanguage.SYSTEM.resolve(Locale("ru", "RU")))
-        assertEquals(AppLanguage.UK, AppLanguage.SYSTEM.resolve(Locale("uk", "UA")))
-        assertEquals(AppLanguage.EN, AppLanguage.SYSTEM.resolve(Locale("en", "US")))
-        assertEquals(AppLanguage.DE, AppLanguage.SYSTEM.resolve(Locale("de", "DE")))
+        assertEquals(AppLanguage.PL, AppLanguage.SYSTEM.resolve(Locale.forLanguageTag("pl-PL")))
+        assertEquals(AppLanguage.RU, AppLanguage.SYSTEM.resolve(Locale.forLanguageTag("ru-RU")))
+        assertEquals(AppLanguage.UK, AppLanguage.SYSTEM.resolve(Locale.forLanguageTag("uk-UA")))
+        assertEquals(AppLanguage.EN, AppLanguage.SYSTEM.resolve(Locale.forLanguageTag("en-US")))
+        assertEquals(AppLanguage.DE, AppLanguage.SYSTEM.resolve(Locale.forLanguageTag("de-DE")))
 
         // Неподдерживаемый системный язык откатывается на язык по умолчанию (PL)
-        assertEquals(AppLanguage.DEFAULT_FALLBACK, AppLanguage.SYSTEM.resolve(Locale("fr", "FR")))
-        assertEquals(AppLanguage.DEFAULT_FALLBACK, AppLanguage.SYSTEM.resolve(Locale("es", "ES")))
+        assertEquals(AppLanguage.DEFAULT_FALLBACK, AppLanguage.SYSTEM.resolve(Locale.forLanguageTag("fr-FR")))
+        assertEquals(AppLanguage.DEFAULT_FALLBACK, AppLanguage.SYSTEM.resolve(Locale.forLanguageTag("es-ES")))
 
         // Ручной выбор жёстко фиксируется независимо от системной локали
-        assertEquals(AppLanguage.EN, AppLanguage.EN.resolve(Locale("ru", "RU")))
-        assertEquals(AppLanguage.DE, AppLanguage.DE.resolve(Locale("pl", "PL")))
+        assertEquals(AppLanguage.EN, AppLanguage.EN.resolve(Locale.forLanguageTag("ru-RU")))
+        assertEquals(AppLanguage.DE, AppLanguage.DE.resolve(Locale.forLanguageTag("pl-PL")))
 
         // Проверяем корректный выбор строк и отображение названия «Системный (по умолчанию)»
-        val ruStrings = stringsFor(AppLanguage.SYSTEM, Locale("ru", "RU"))
+        val ruStrings = stringsFor(AppLanguage.SYSTEM, Locale.forLanguageTag("ru-RU"))
         assertEquals("Системный (по умолчанию)", ruStrings.languageName(AppLanguage.SYSTEM))
         assertEquals("Polski", ruStrings.languageName(AppLanguage.PL))
 
-        val plFallback = stringsFor(AppLanguage.SYSTEM, Locale("ja", "JP"))
+        val plFallback = stringsFor(AppLanguage.SYSTEM, Locale.forLanguageTag("ja-JP"))
         assertEquals("pl", plFallback.localeTag)
         assertEquals("Systemowy (domyślny)", plFallback.languageName(AppLanguage.SYSTEM))
     }

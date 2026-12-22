@@ -230,22 +230,6 @@ class RaptorData(
         hasOvernightTrips
     }
 
-    private val latSortedIndices: IntArray by lazy {
-        Array(stopCount) { it }
-            .apply { sortWith(compareBy<Int>({ stopLats[it] }, { stopLons[it] }, { it })) }
-            .toIntArray()
-    }
-
-    private val latSortedLats: DoubleArray by lazy {
-        val idxs = latSortedIndices
-        DoubleArray(stopCount) { stopLats[idxs[it]] }
-    }
-
-    private val latSortedLons: DoubleArray by lazy {
-        val idxs = latSortedIndices
-        DoubleArray(stopCount) { stopLons[idxs[it]] }
-    }
-
     private val spatialGrid: StopSpatialGrid by lazy {
         StopSpatialGrid(stopLats, stopLons)
     }
@@ -275,15 +259,6 @@ class RaptorData(
         }
         nearbyStopsCache[key] = hits
         return hits
-    }
-
-    private fun isOnDemandByName(name: String): Boolean {
-        val lower = name.lowercase(java.util.Locale.ROOT)
-        return lower.contains("n/ż") ||
-            lower.contains("n/z") ||
-            lower.contains("(nż)") ||
-            lower.contains(" nż") ||
-            lower.contains("na żądanie")
     }
 
     /**
@@ -371,16 +346,26 @@ class RaptorData(
     }
 
     companion object {
+        internal fun isOnDemandByName(name: String): Boolean {
+            val lower = name.lowercase(java.util.Locale.ROOT)
+            return lower.contains("n/ż") ||
+                lower.contains("n/z") ||
+                lower.contains("(nż)") ||
+                lower.contains(" nż") ||
+                lower.contains("na żądanie")
+        }
+
         const val STOP_TIME_FLAG_ON_DEMAND = 0x01
         const val STOP_TIME_FLAG_NO_PICKUP = 0x02
         const val STOP_TIME_FLAG_NO_DROP_OFF = 0x04
 
         private val ON_DEMAND_SUFFIX_REGEX = Regex("\\s*(?:\\(n/?[zż]\\)|n/[zż]|na\\s+żądanie|na\\s+zadanie)\\s*$")
+        private val WHITESPACE_REGEX = Regex("\\s+")
 
         fun normalizeStopName(name: String): String {
             val folded = TextSearchUtils.foldDiacritics(name)
             return ON_DEMAND_SUFFIX_REGEX.replace(folded, "")
-                .replace(Regex("\\s+"), " ")
+                .replace(WHITESPACE_REGEX, " ")
                 .trim()
         }
     }

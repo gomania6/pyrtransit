@@ -12,6 +12,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.core.geo.GeoMath
+import pl.poznan.pyrtransit.core.time.TransitTime
+import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.gtfs.ServiceCalendarResolver
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.UiMetaDatabase
@@ -39,7 +42,8 @@ import java.time.temporal.TemporalAdjusters
 class TransitGraphRepository(
     private val databaseHolder: DatabaseHolder,
     private val uiMetaDatabase: UiMetaDatabase? = null,
-    private val realtimeRepository: RealtimeRepository? = null
+    private val realtimeRepository: RealtimeRepository? = null,
+    private val onUserSearch: suspend () -> Unit = {}
 ) {
     private val dao get() = databaseHolder.dao
     private val mutex = Mutex()
@@ -170,6 +174,18 @@ class TransitGraphRepository(
         // Не удаляем сессионный LRU-кэш (`routeCache` / `cachedRouteResults`) при возврате и повторном
         // выборе маршрута: актуальность и Stale-While-Revalidate управляются по TTL в `RaptorRouteCache`.
         _activeSearchRequest.value = request
+        recordUserSearch()
+    }
+
+    // Считаем намерение пользователя один раз, независимо от кэша и повторных расчётов движка.
+    fun recordUserSearch() {
+        cacheIoScope.launch {
+            try {
+                onUserSearch()
+            } catch (error: java.io.IOException) {
+                android.util.Log.w("PyrTransit", "Не удалось записать счётчик поисков", error)
+            }
+        }
     }
 
     private fun isHybridFilesPresent(): Boolean {
@@ -1083,13 +1099,7 @@ class TransitGraphRepository(
 
     private fun computeBearingRadians(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double? {
         if (kotlin.math.abs(lat1 - lat2) < 1e-6 && kotlin.math.abs(lon1 - lon2) < 1e-6) return null
-        val phi1 = Math.toRadians(lat1)
-        val phi2 = Math.toRadians(lat2)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val y = kotlin.math.sin(dLon) * kotlin.math.cos(phi2)
-        val x = kotlin.math.cos(phi1) * kotlin.math.sin(phi2) -
-            kotlin.math.sin(phi1) * kotlin.math.cos(phi2) * kotlin.math.cos(dLon)
-        return kotlin.math.atan2(y, x)
+        return GeoMath.bearingRadians(lat1, lon1, lat2, lon2)
     }
 
     /**
@@ -1121,7 +1131,7 @@ class TransitGraphRepository(
         }
 
     companion object {
-        private val WARSAW_ZONE: ZoneId = ZoneId.of("Europe/Warsaw")
+        private val WARSAW_ZONE: ZoneId = TransitTime.WARSAW_ZONE
         private const val RAIL_SERVICE_PREFIX = "rail_"
         private const val SKA_SERVICE_PREFIX = "ska_"
 
@@ -2434,19 +2444,8 @@ class TransitGraphRepository(
         )
     }
 
-    private fun findTripIdxInGraph(g: RaptorSchedule, tripId: String): Int {
-        val direct = g.findTripIndex(tripId)
-        if (direct >= 0) return direct
-        if (g is RaptorData) {
-            val core = tripId.substringAfter('_', "")
-            if (core.isNotEmpty()) {
-                for (i in 0 until g.tripCount) {
-                    if (g.tripIds[i].substringAfter('_', "") == core) return i
-                }
-            }
-        }
-        return -1
-    }
+    private fun findTripIdxInGraph(schedule: RaptorSchedule, tripId: String): Int =
+        VehicleUpcomingStopsResolver.findExactTripIndex(schedule, tripId)
 
     /**
      * Строит табло остановки (список обслуживающих маршрутов + виртуальное табло ближайших отправлений с GTFS-RT)
@@ -2471,7 +2470,7 @@ class TransitGraphRepository(
             val normTargetName = RaptorData.normalizeStopName(primary.stopName)
             allPlatforms.filter { cand ->
                 RaptorData.normalizeStopName(cand.stopName) == normTargetName &&
-                    pl.poznan.pyrtransit.data.gtfs.GeoUtils.haversineMeters(
+                    GeoUtils.haversineMeters(
                         primary.latitude, primary.longitude,
                         cand.latitude, cand.longitude
                     ) <= StopVirtualBoardBuilder.SAME_NAME_CLUSTER_RADIUS_METERS
@@ -2519,126 +2518,6 @@ class TransitGraphRepository(
         )
     }
 
-    private fun computeBearing(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val phi1 = Math.toRadians(lat1)
-        val phi2 = Math.toRadians(lat2)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val y = kotlin.math.sin(dLon) * kotlin.math.cos(phi2)
-        val x = kotlin.math.cos(phi1) * kotlin.math.sin(phi2) -
-            kotlin.math.sin(phi1) * kotlin.math.cos(phi2) * kotlin.math.cos(dLon)
-        return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
-    }
+    private fun computeBearing(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.bearingDegrees(lat1, lon1, lat2, lon2).toDouble()
 }
-
-data class LiveRouteStopPoint(
-    val stopId: String,
-    val stopName: String,
-    val latitude: Double,
-    val longitude: Double
-)
-
-data class VehicleRouteSnapshot(
-    val routeShortName: String,
-    val isTram: Boolean,
-    val headsign: String,
-    val shapeId: String,
-    val stops: List<LiveRouteStopPoint>,
-    val currentStopName: String?,
-    val nextStopName: String?
-)
-
-data class TransitLegInsight(
-    val alternativeLines: List<String> = emptyList(),
-    val approxHeadwayMinutes: Int? = null
-)
-
-enum class TimetableDayType {
-    TODAY,
-    WEEKDAY,
-    SATURDAY,
-    SUNDAY
-}
-
-enum class StaticVariantKind {
-    DETOUR_VIA,
-    VARIANT_DESTINATION
-}
-
-@Immutable
-data class StaticTimetableVariantNote(
-    val code: String,
-    val kind: StaticVariantKind,
-    val targetLabel: String
-)
-
-@Immutable
-data class StaticDepartureEntry(
-    val departureTimeSec: Int,
-    val isLowFloor: Boolean,
-    val headsign: String,
-    val variantCode: String? = null
-)
-
-@Immutable
-data class StaticStopTimetable(
-    val stopId: String,
-    val stopName: String,
-    val zoneId: String,
-    val platformCode: String,
-    val isTerminal: Boolean,
-    val departures: List<StaticDepartureEntry>,
-    val latitude: Double = 0.0,
-    val longitude: Double = 0.0,
-    val isOptionalDetour: Boolean = false,
-    val variantLegend: List<StaticTimetableVariantNote> = emptyList()
-)
-
-@Immutable
-data class StaticDirectionTimetable(
-    val directionId: Int,
-    val headsign: String,
-    val stops: List<StaticStopTimetable>,
-    val routeShapePoints: List<Pair<Double, Double>> = emptyList(),
-    val referenceStopPoints: List<Pair<Double, Double>> = emptyList()
-)
-
-data class ScheduleSlotStatus(
-    val isPresent: Boolean,
-    val isValid: Boolean,
-    val startDate: LocalDate? = null,
-    val endDate: LocalDate? = null,
-    val coversToday: Boolean = false
-)
-
-data class DualSlotStatusInfo(
-    val currentSlot: ScheduleSlotStatus,
-    val prevSlot: ScheduleSlotStatus,
-    val activeSlotForToday: ScheduleSlotKind?
-)
-
-data class LocalScheduleStatus(
-    val dbFileExists: Boolean,
-    val dbFileSizeBytes: Long,
-    val hasRows: Boolean,
-    val maxValidDateYyyymmdd: Int?,
-    val isCalendarCurrent: Boolean,
-    val isReady: Boolean
-)
-
-data class CachedRouteResults(
-    val request: RouteSearchRequest,
-    val tripSettings: pl.poznan.pyrtransit.domain.model.TripSettings,
-    val journeys: List<TransitJourney>,
-    val searchDurationMs: Long,
-    val referenceNowSec: Int,
-    val loadedDayOffset: Int,
-    val maxDayOffset: Int,
-    val noMoreEarlier: Boolean,
-    val noMoreLater: Boolean,
-    val originLat: Double,
-    val originLon: Double,
-    val gtfsGraphVersionHash: Long = 0L,
-    val cachedAtEpochMs: Long = System.currentTimeMillis(),
-    val realtimeFeedTimestampMs: Long = 0L,
-    val containsRealtimeData: Boolean = false
-)

@@ -1,6 +1,8 @@
 package pl.poznan.pyrtransit.domain.navigation
 
+import pl.poznan.pyrtransit.core.geo.GeoMath
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
+import pl.poznan.pyrtransit.domain.model.LegStop
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
@@ -163,7 +165,7 @@ class ScoutCorridorAnalyzer {
 
     private fun isOnUpcomingCorridorSegment(
         sample: PeerSample,
-        upcomingStops: List<pl.poznan.pyrtransit.domain.model.LegStop>
+        upcomingStops: List<LegStop>
     ): Boolean {
         for (i in 0 until upcomingStops.lastIndex) {
             val a = upcomingStops[i]
@@ -180,7 +182,7 @@ class ScoutCorridorAnalyzer {
                 val segBearing = VirtualRiderTracker.computeBearingDegrees(
                     a.latitude, a.longitude, b.latitude, b.longitude
                 ) ?: return true
-                val diff = abs(((peerBearing - segBearing) % 360f + 540f) % 360f - 180f)
+                val diff = GeoMath.angularDiffDegrees(peerBearing, segBearing)
                 if (diff <= MAX_SAME_DIR_BEARING_DIFF_DEG) return true
             }
         }

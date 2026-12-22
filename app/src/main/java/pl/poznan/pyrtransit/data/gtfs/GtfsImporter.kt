@@ -5,6 +5,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import pl.poznan.pyrtransit.config.AppConfig
@@ -87,6 +88,10 @@ class GtfsImporter(
     fun downloadAndImport(
         url: String = AppConfig.ZTM_GTFS_DIRECT_ZIP_URL
     ): Flow<GtfsImportProgress> = flow {
+        databaseHolder.scheduleWriteMutex.withLock { importDownload(url) }
+    }.flowOn(Dispatchers.IO)
+
+    private suspend fun kotlinx.coroutines.flow.FlowCollector<GtfsImportProgress>.importDownload(url: String) {
         emit(GtfsImportProgress("Подключение к ZTM Poznań…", 0.02f))
 
         val request = Request.Builder()
@@ -143,7 +148,7 @@ class GtfsImporter(
             runCatching { if (tmpZip.exists()) tmpZip.delete() }
             databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = false, includeTmpFiles = false)
         }
-    }.flowOn(Dispatchers.IO)
+    }
 
     /**
      * Потоковый импорт из произвольного `InputStream` с GTFS ZIP (используется и в тестах).

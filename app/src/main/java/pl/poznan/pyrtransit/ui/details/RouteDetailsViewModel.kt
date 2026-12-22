@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.details
 
+import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -21,7 +22,6 @@ import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
-import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
@@ -39,7 +39,6 @@ import pl.poznan.pyrtransit.domain.sales.JourneySalesPointHint
 import pl.poznan.pyrtransit.domain.sales.SalesPointFinder
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
-import java.io.File
 
 /**
  * Адаптивная высококонтрастная палитра сегментов маршрута PyrTransit:
@@ -102,7 +101,6 @@ data class RouteDetailsUiState(
     val walkPolylines: List<List<Pair<Double, Double>>> = emptyList(),
     /** Альтернативные линии и примерный интервал для каждого транзитного сегмента (ключ = tripId) */
     val legInsights: Map<String, TransitLegInsight> = emptyMap(),
-    val localMapFile: File? = null,
     /** Активные билетоматы и пункты продаж ZTM для слоя `sales-points-layer` */
     val salesPoints: List<SalesPoint> = emptyList(),
     /** Ближайший активный билетомат/пункт продаж у посадки (<=300 м) или пересадки (<=200 м) */
@@ -118,7 +116,6 @@ data class RouteDetailsUiState(
 class RouteDetailsViewModel(
     private val transitGraphRepository: TransitGraphRepository,
     private val realtimeRepository: RealtimeRepository,
-    private val mapDownloader: MapDownloader,
     private val pedestrianRouter: PedestrianRouter,
     private val preferencesRepository: PreferencesRepository,
     private val salesPointsRepository: SalesPointsRepository
@@ -169,7 +166,7 @@ class RouteDetailsViewModel(
         realtimeRefreshJob = viewModelScope.launch {
             if (!silent) _isRefreshingRealtime.value = true
             try {
-                runCatching { realtimeRepository.refreshOnce() }
+                suspendRunCatching { realtimeRepository.refreshOnce() }
                 applyLiveDelaysToCurrentJourney()
             } finally {
                 if (!silent) _isRefreshingRealtime.value = false
@@ -182,7 +179,7 @@ class RouteDetailsViewModel(
         // Сразу при входе в детали поездки обновляем живые опоздания GTFS-RT,
         // а затем автоматически подтягиваем свежие задержки на каждый цикл опроса
         viewModelScope.launch {
-            runCatching { realtimeRepository.refreshOnce() }
+            suspendRunCatching { realtimeRepository.refreshOnce() }
         }
         viewModelScope.launch {
             realtimeRepository.lastUpdatedTimestamp.collect {
@@ -191,7 +188,7 @@ class RouteDetailsViewModel(
         }
         viewModelScope.launch {
             if (salesPointsRepository.salesPoints.value.isEmpty()) {
-                runCatching { salesPointsRepository.syncIfStale(force = false) }
+                suspendRunCatching { salesPointsRepository.syncIfStale(force = false) }
             }
         }
         viewModelScope.launch {
@@ -226,10 +223,10 @@ class RouteDetailsViewModel(
             )
         }
         salesPointWalkJob = viewModelScope.launch {
-            val walkSpeed = runCatching {
+            val walkSpeed = suspendRunCatching {
                 preferencesRepository.getAppSettings().tripSettings.walkingPace.speedMps
             }.getOrDefault(PedestrianRouter.DEFAULT_WALKING_SPEED_MPS)
-            val routed = runCatching {
+            val routed = suspendRunCatching {
                 pedestrianRouter.findPath(
                     fromLat = hint.stopLat,
                     fromLon = hint.stopLon,
@@ -365,7 +362,6 @@ class RouteDetailsViewModel(
     private fun loadSelectedJourney() {
         viewModelScope.launch {
             val journey = transitGraphRepository.selectedJourney.value
-            val mapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
 
             val activeLines = ArrayList<RouteShapePolyline>()
             val outsideLines = ArrayList<RouteShapePolyline>()
@@ -464,7 +460,6 @@ class RouteDetailsViewModel(
                     outsidePolylines = outsideLines,
                     walkPolylines = walkLines,
                     legInsights = insights,
-                    localMapFile = mapFile,
                     salesPoints = currentPoints,
                     nearbySalesPoint = initialHint,
                     salesPointsByStopId = initialByStop
@@ -475,7 +470,7 @@ class RouteDetailsViewModel(
             // для каждого пешего подхода и каждой пересадки >= 15 м (если полилиния отсутствует
             // или была двухточечной прямой). Откат на прямую — только если < 15 м или путь не найден.
             val currentJourney = _uiState.value.journey
-            val walkSpeed = runCatching {
+            val walkSpeed = suspendRunCatching {
                 preferencesRepository.getAppSettings().tripSettings.walkingPace.speedMps
             }.getOrDefault(PedestrianRouter.DEFAULT_WALKING_SPEED_MPS)
             if (currentJourney != null) {

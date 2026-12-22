@@ -34,6 +34,7 @@ jobs:
         run: |
           LATEST_KEY=$(curl -s https://build-metadata.protomaps.dev/builds.json | jq -r '.[-1].key')
           SOURCE_URL="https://build.protomaps.com/${LATEST_KEY}"
+          echo "$SOURCE_URL" > pmtiles-source.txt
           echo "Extracting Poznań from: $SOURCE_URL"
           # Координаты Познани и агломерации (Коморники, Любонь, Сважендз, Сухы Ляс, Тарново-Подгурне)
           ./pmtiles extract "$SOURCE_URL" poznan.pmtiles --bbox=16.65,52.28,17.15,52.53 --maxzoom=15
@@ -63,6 +64,10 @@ jobs:
           ped_gz = Path("dist_osm/pedestrian_graph.bin.gz")
           addr_gz = Path("dist_osm/poznan_addresses.db.gz")
           meta = {
+              "attribution": "© OpenStreetMap contributors · https://www.openstreetmap.org/copyright",
+              "database_license": "https://opendatacommons.org/licenses/odbl/1-0/",
+              "pmtiles_source": Path("pmtiles-source.txt").read_text().strip(),
+              "osm_source": "https://download.geofabrik.de/europe/poland/wielkopolskie-latest.osm.pbf",
               "map_version": now.strftime("%Y%m%d.%H%M"),
               "build_date": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
               "filename": pmtiles.name,
@@ -83,18 +88,18 @@ jobs:
           REPO="${{ github.repository }}"
           if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
             gh release upload "$TAG" \
-              map_version.json \
+              licenses/MAP-NOTICE.txt map_version.json \
               poznan.pmtiles \
               dist_osm/pedestrian_graph.bin.gz \
               dist_osm/poznan_addresses.db.gz \
               --clobber -R "$REPO"
           else
             gh release create "$TAG" \
-              map_version.json \
+              licenses/MAP-NOTICE.txt map_version.json \
               poznan.pmtiles \
               dist_osm/pedestrian_graph.bin.gz \
               dist_osm/poznan_addresses.db.gz \
               --title "Poznań Offline Vector Map, Pedestrian Graph & Addresses" \
-              --notes "Офлайн-векторная карта (PMTiles), пешеходный граф OSM (A*) и адресная база FTS5 Познани и агломерации для PyrTransit." \
+              --notes-file licenses/MAP-NOTICE.txt \
               -R "$REPO"
           fi

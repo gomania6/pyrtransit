@@ -5,16 +5,27 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import pl.poznan.pyrtransit.config.AppConfig
+import pl.poznan.pyrtransit.data.common.AppJson
+import pl.poznan.pyrtransit.data.common.ReadOnlySqliteHelper
 import pl.poznan.pyrtransit.data.local.DatabaseHolder
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.domain.routing.RaptorBinaryStore
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import java.io.File
 import java.io.IOException
+
+@Serializable
+data class RailSource(
+    val url: String? = null,
+    @SerialName("retrieved_at") val retrievedAt: String? = null,
+    @SerialName("feed_version") val feedVersion: String? = null,
+    val publisher: String? = null
+)
 
 @Serializable
 data class PrebuiltScheduleVersion(
@@ -31,7 +42,8 @@ data class PrebuiltScheduleVersion(
     @SerialName("trips_count") val tripsCount: Int = 0,
     @SerialName("rail_stops_count") val railStopsCount: Int = 0,
     @SerialName("rail_trips_count") val railTripsCount: Int = 0,
-    @SerialName("feed_version") val feedVersion: String? = null
+    @SerialName("feed_version") val feedVersion: String? = null,
+    @SerialName("rail_source") val railSource: RailSource? = null
 )
 
 /**
@@ -58,7 +70,13 @@ class PrebuiltDbDownloader(
         versionUrl = AppConfig.SCHEDULE_VERSION_URL,
         releasesApiUrl = AppConfig.SCHEDULE_RELEASES_API_URL,
         uiMetaValidator = ::validateUiMetaSqlite,
-        beforeAtomicReplace = { transitGraphRepository?.closeBinaryStoreForAtomicReplace() },
+        replaceWhileClosed = { install ->
+            // The repository uses this monitor when opening either slot.
+            synchronized(transitGraphRepository ?: databaseHolder) {
+                transitGraphRepository?.closeBinaryStoreForAtomicReplace()
+                install()
+            }
+        },
         prevVersionUrl = AppConfig.SCHEDULE_PREV_VERSION_URL
     )
 
@@ -91,7 +109,17 @@ class PrebuiltDbDownloader(
     fun syncFromGitHubReleases(
         forceDownload: Boolean = false
     ): Flow<GtfsImportProgress> = flow {
-        emit(GtfsImportProgress("Проверка version.json на GitHub…", 0.05f))
+        sync(forceDownload) { emit(it) }
+    }.flowOn(Dispatchers.IO)
+
+    suspend fun syncInBackground(): DualSlotSyncResult =
+        kotlinx.coroutines.withContext(Dispatchers.IO) { sync(false) {} }
+
+    private suspend fun sync(
+        forceDownload: Boolean,
+        onProgress: suspend (GtfsImportProgress) -> Unit
+    ): DualSlotSyncResult = databaseHolder.scheduleWriteMutex.withLock {
+        onProgress(GtfsImportProgress("Проверка version.json на GitHub…", 0.05f))
 
         val remote = fetchRemoteVersion()
             ?: throw IOException("Не удалось получить version.json из GitHub Releases")
@@ -106,7 +134,7 @@ class PrebuiltDbDownloader(
 
         val binFile = databaseHolder.getRaptorBinFile()
         val uiFile = databaseHolder.getUiMetaDbFile()
-        val localHash = preferencesRepository.getSyncMetadata().prebuiltDbSha256
+        val metadata = preferencesRepository.getSyncMetadata()
         val localBinValid = binFile.exists() &&
             uiFile.exists() &&
             uiFile.length() > 0L &&
@@ -114,35 +142,39 @@ class PrebuiltDbDownloader(
 
         val result = updater.sync(
             remote = remote,
-            localSha256 = localHash,
+            localSha256 = metadata.prebuiltDbSha256,
+            localUiSha256 = metadata.prebuiltUiSha256,
             localBinValid = localBinValid,
             forceDownload = forceDownload,
-            onProgress = { progress -> emit(progress) }
+            onProgress = onProgress
         )
 
         if (result.primaryUpdated || result.prevDownloadedOnColdStart) {
             // Гарантированно удаляем старую Room-базу (~150 МБ) и legacy-кэши, НЕ трогая активные .tmp-файлы карты
             databaseHolder.cleanupTemporaryAndJunkFiles(hybridIsValid = true, includeTmpFiles = false)
+        }
+        if (result.primaryUpdated || result.prevDownloadedOnColdStart || metadata.prebuiltUiSha256 == null) {
             preferencesRepository.updatePrebuiltDbMetadata(
+                uiSha256 = remote.uiMetaSha256.orEmpty(),
                 sha256 = remote.raptorBinSha256.orEmpty(),
                 buildDate = remote.buildDate,
+                railSourceJson = remote.railSource?.let {
+                    AppJson.default.encodeToString(RailSource.serializer(), it)
+                },
                 feedVersion = remote.feedVersion
             )
         }
-    }.flowOn(Dispatchers.IO)
+        result
+    }
 
     private fun validateUiMetaSqlite(uiFile: File, expectedStopsCount: Int): Boolean {
         return runCatching {
-            android.database.sqlite.SQLiteDatabase.openDatabase(
-                uiFile.absolutePath,
-                null,
-                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
-            ).use { db ->
-                val cnt = db.rawQuery("SELECT COUNT(*) FROM stops_ui", null).use { c ->
-                    if (c.moveToFirst()) c.getInt(0) else 0
+            ReadOnlySqliteHelper.openReadOnly(uiFile)?.use { db ->
+                val count = db.rawQuery("SELECT COUNT(*) FROM stops_ui", null).use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getInt(0) else 0
                 }
-                cnt == expectedStopsCount && cnt > 0
-            }
+                count == expectedStopsCount && count > 0
+            } ?: false
         }.getOrDefault(false)
     }
 }

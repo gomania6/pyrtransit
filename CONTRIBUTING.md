@@ -19,6 +19,13 @@ Przesyłając dowolny wkład (kod źródłowy, poprawki, dokumentację, zasoby l
 
 > **Uwaga dotycząca marki:** Wkład w projekt nie daje prawa do używania nazwy **PyrTransit** ani oficjalnych ikon i elementów graficznych w projektach zewnętrznych.
 
+### Standardy kodu i architektury
+
+- **Formatowanie:** przestrzegaj `.editorconfig` (UTF-8, `LF`, 4 spacje, `kotlin.code.style=official`). Komentarze i KDoc w kodzie prowadzone są w jednolitym języku rosyjskim z polskimi terminami domenowymi (`Strefa A`, `pętla`, `Komunikaty`).
+- **Wspólne narzędzia:** zamiast duplikować kod, korzystaj z `core/` (`TransitTime`, `GeoMath`, `PolylineGeometry`, `SuspendCatching`, `AppLog`), `data/common/` (`AppJson`, `AtomicFiles`, `Sha256Utils`, `NetworkUtils`, `HttpUtils`, `ReadOnlySqliteHelper`) oraz `scripts/common.py`.
+- **Korutyny:** w funkcjach `suspend` używaj wyłącznie `suspendRunCatching` (nigdy surowego `runCatching`, aby nie tłumić `CancellationException`).
+- **Nazewnictwo:** w nowym kodzie nie używaj starszych nazw `OffDojade*` ani `Jakdojade*`, jednak **nie zmieniaj** identyfikatorów trwałych (`offdojade_prefs`, `offdojade_bg_sync`, `ODRC`/`ODRB`).
+
 ---
 
 ## English version
@@ -35,3 +42,10 @@ By submitting any contribution (source code, patches, documentation, assets, or 
 4. **Repository License:** Within the public **PyrTransit** repository, your Contribution will be distributed under the [PolyForm Noncommercial 1.0.0](LICENSE) license.
 
 > **Trademark Notice:** Contributing to the project does not grant permission to use the **PyrTransit** name, official icons, or branding assets in external or derivative projects.
+
+### Coding & Architecture Standards
+
+- **Formatting:** Follow `.editorconfig` (UTF-8, `LF`, 4 spaces, `kotlin.code.style=official`). Code comments and KDoc are written in unified Russian with Polish transit domain terms (`Strefa A`, `pętla`, `Komunikaty`).
+- **Shared utilities:** Reuse `core/` (`TransitTime`, `GeoMath`, `PolylineGeometry`, `SuspendCatching`, `AppLog`), `data/common/` (`AppJson`, `AtomicFiles`, `Sha256Utils`, `NetworkUtils`, `HttpUtils`, `ReadOnlySqliteHelper`), and `scripts/common.py` instead of duplicating helpers.
+- **Coroutines:** Inside `suspend` functions, always use `suspendRunCatching` (never bare `runCatching`, which swallows `CancellationException`).
+- **Naming:** Do not introduce legacy `OffDojade*` or `Jakdojade*` identifiers in new code, and **do not rename** persisted compatibility identifiers (`offdojade_prefs`, `offdojade_bg_sync`, `ODRC`/`ODRB`).

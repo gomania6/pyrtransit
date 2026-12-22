@@ -1,9 +1,13 @@
 package pl.poznan.pyrtransit.data.realtime
 
+import pl.poznan.pyrtransit.core.geo.GeoMath
+import pl.poznan.pyrtransit.core.time.TransitTime
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.routing.TransitGraphBuilder
+import java.time.Instant
 import kotlin.math.cos
+import kotlin.math.hypot
 
 sealed interface DepartureStatus {
     data class Upcoming(val minutesUntilDeparture: Int) : DepartureStatus
@@ -25,8 +29,7 @@ data class ResolvedDepartureInfo(
  */
 object DepartureStatusResolver {
 
-    /** Окно после прогнозного времени (7 минут), в течение которого GPS-позиция до остановки блокирует статус «Отъехал». */
-    /** Жёсткий верхний предел удержания статуса `Approaching` через Spatial Lock (6 мин после эффективного отправления). */
+    /** Верхний предел удержания статуса `Approaching` через Spatial Lock (6 мин после эффективного отправления). */
     const val MAX_SPATIAL_LOCK_HOLD_SEC = 6 * 60
     const val SPATIAL_LOCK_GRACE_SEC = MAX_SPATIAL_LOCK_HOLD_SEC
 
@@ -221,19 +224,11 @@ object DepartureStatusResolver {
         return s
     }
 
-    private fun computeBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val phi1 = Math.toRadians(lat1)
-        val phi2 = Math.toRadians(lat2)
-        val dLambda = Math.toRadians(lon2 - lon1)
-        val y = kotlin.math.sin(dLambda) * cos(phi2)
-        val x = cos(phi1) * kotlin.math.sin(phi2) - kotlin.math.sin(phi1) * cos(phi2) * cos(dLambda)
-        return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
-    }
+    private fun computeBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double =
+        GeoMath.bearingDegrees(lat1, lon1, lat2, lon2).toDouble()
 
-    private fun angularDiffDegrees(a: Double, b: Double): Double {
-        val diff = kotlin.math.abs(a - b) % 360.0
-        return if (diff > 180.0) 360.0 - diff else diff
-    }
+    private fun angularDiffDegrees(a: Double, b: Double): Double =
+        GeoMath.angularDiffDegrees(a, b)
 
     /**
      * Расчёт статуса отправления по разнице времени `deltaSec = predictedDepartureSec - referenceNowSec`
@@ -266,12 +261,12 @@ object DepartureStatusResolver {
         } ?: leg.stops.minByOrNull {
             GeoUtils.haversineMeters(vehicle.latitude, vehicle.longitude, it.latitude, it.longitude)
         } ?: return null
-        val localTime = java.time.Instant.ofEpochSecond(ts)
-            .atZone(java.time.ZoneId.of("Europe/Warsaw"))
+        val localTime = Instant.ofEpochSecond(ts)
+            .atZone(TransitTime.WARSAW_ZONE)
             .toLocalTime()
         var vehicleSec = localTime.toSecondOfDay()
-        if (matchedStop.scheduledTimeSec >= 86_400 && vehicleSec < 18_000) {
-            vehicleSec += 86_400
+        if (matchedStop.scheduledTimeSec >= TransitTime.SECONDS_PER_DAY && vehicleSec < 18_000) {
+            vehicleSec += TransitTime.SECONDS_PER_DAY
         }
         val diff = vehicleSec - matchedStop.scheduledTimeSec
         val isAtOriginTerminus = vehicle.currentStopSequence != null && vehicle.currentStopSequence <= 1
@@ -424,7 +419,7 @@ object DepartureStatusResolver {
             pointLat = vehicle.latitude,
             pointLon = vehicle.longitude
         )
-        // Если проекция <= +35 м вдоль вектора к следующей остановке, автобус ещё НЕ прошёл посадку
+        // Если проекция в пределах допуска вдоль вектора к следующей остановке, транспорт ещё не прошёл посадку
         return signedProgressMeters > STOP_PROXIMITY_TOLERANCE_METERS
     }
 
@@ -437,12 +432,12 @@ object DepartureStatusResolver {
         pointLon: Double
     ): Double {
         val cosLat = cos(Math.toRadians(originLat))
-        val mPerDegLat = 111_320.0
-        val mPerDegLon = 111_320.0 * cosLat
+        val mPerDegLat = GeoMath.METERS_PER_DEG_LAT
+        val mPerDegLon = GeoMath.METERS_PER_DEG_LAT * cosLat
 
         val dxSeg = (nextLon - originLon) * mPerDegLon
         val dySeg = (nextLat - originLat) * mPerDegLat
-        val segLen = kotlin.math.hypot(dxSeg, dySeg)
+        val segLen = hypot(dxSeg, dySeg)
         if (segLen < 1.0) return 0.0
 
         val dxPt = (pointLon - originLon) * mPerDegLon

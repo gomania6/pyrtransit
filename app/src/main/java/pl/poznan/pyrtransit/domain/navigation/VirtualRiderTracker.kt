@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.domain.navigation
 
+import pl.poznan.pyrtransit.core.geo.GeoMath
+import pl.poznan.pyrtransit.core.geo.PolylineGeometry
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
@@ -237,24 +239,11 @@ class VirtualRiderTracker {
             return diff <= AUTO_BOARDING_MAX_BEARING_DIFF_DEG
         }
 
-        fun angularDiffDegrees(a: Double, b: Double): Double {
-            val raw = abs((a - b) % 360.0)
-            return if (raw > 180.0) 360.0 - raw else raw
-        }
+        fun angularDiffDegrees(a: Double, b: Double): Double =
+            GeoMath.angularDiffDegrees(a, b)
 
-        fun buildCumulativeDistances(pts: List<Pair<Double, Double>>): DoubleArray {
-            if (pts.isEmpty()) return DoubleArray(0)
-            val cum = DoubleArray(pts.size)
-            var acc = 0.0
-            for (i in 1 until pts.size) {
-                acc += GeoUtils.haversineMeters(
-                    pts[i - 1].first, pts[i - 1].second,
-                    pts[i].first, pts[i].second
-                )
-                cum[i] = acc
-            }
-            return cum
-        }
+        fun buildCumulativeDistances(pts: List<Pair<Double, Double>>): DoubleArray =
+            if (pts.isEmpty()) DoubleArray(0) else PolylineGeometry.buildCumulativeDistances(pts)
 
         data class PolylineProjection(
             val sMeters: Double,
@@ -270,37 +259,29 @@ class VirtualRiderTracker {
             targetLon: Double
         ): PolylineProjection {
             if (pts.size < 2) {
-                val p = pts.firstOrNull() ?: (targetLat to targetLon)
+                val point = pts.firstOrNull() ?: (targetLat to targetLon)
                 return PolylineProjection(
                     sMeters = 0.0,
-                    distMeters = GeoUtils.haversineMeters(p.first, p.second, targetLat, targetLon),
-                    lat = p.first,
-                    lon = p.second
+                    distMeters = GeoUtils.haversineMeters(point.first, point.second, targetLat, targetLon),
+                    lat = point.first,
+                    lon = point.second
                 )
             }
             var best = PolylineProjection(0.0, Double.MAX_VALUE, pts[0].first, pts[0].second)
             for (i in 0 until pts.lastIndex) {
-                val a = pts[i]
-                val b = pts[i + 1]
-                val refLatRad = Math.toRadians((a.first + b.first) * 0.5)
-                val mLat = 111_132.92
-                val mLon = 111_412.84 * cos(refLatRad)
-                val bx = (b.second - a.second) * mLon
-                val by = (b.first - a.first) * mLat
-                val px = (targetLon - a.second) * mLon
-                val py = (targetLat - a.first) * mLat
-                val segLenSq = bx * bx + by * by
-                val segLen = hypot(bx, by)
-                val t = if (segLenSq <= 1e-9) 0.0 else ((px * bx + py * by) / segLenSq).coerceIn(0.0, 1.0)
-                val projLat = a.first + (b.first - a.first) * t
-                val projLon = a.second + (b.second - a.second) * t
-                val dist = GeoUtils.haversineMeters(projLat, projLon, targetLat, targetLon)
-                if (dist < best.distMeters) {
+                val projection = PolylineGeometry.projectOntoSegment(
+                    start = pts[i],
+                    end = pts[i + 1],
+                    segmentStartMeters = cumDist[i],
+                    targetLat = targetLat,
+                    targetLon = targetLon
+                )
+                if (projection.lateralDistanceMeters < best.distMeters) {
                     best = PolylineProjection(
-                        sMeters = cumDist[i] + segLen * t,
-                        distMeters = dist,
-                        lat = projLat,
-                        lon = projLon
+                        sMeters = projection.distanceAlongPolylineMeters,
+                        distMeters = projection.lateralDistanceMeters,
+                        lat = projection.lat,
+                        lon = projection.lon
                     )
                 }
             }
@@ -332,13 +313,7 @@ class VirtualRiderTracker {
 
         fun computeBearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Float? {
             if (abs(lat2 - lat1) < 1e-7 && abs(lon2 - lon1) < 1e-7) return null
-            val phi1 = Math.toRadians(lat1)
-            val phi2 = Math.toRadians(lat2)
-            val dLambda = Math.toRadians(lon2 - lon1)
-            val y = sin(dLambda) * cos(phi2)
-            val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLambda)
-            val theta = Math.toDegrees(atan2(y, x))
-            return ((theta + 360.0) % 360.0).toFloat()
+            return GeoMath.bearingDegrees(lat1, lon1, lat2, lon2)
         }
     }
 }
