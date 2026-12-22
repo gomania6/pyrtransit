@@ -2,6 +2,12 @@ package pl.poznan.pyrtransit.data.map
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -73,25 +79,55 @@ class MapDownloader(
     fun getLocalAddressesDbFile(): File =
         File(context.filesDir, AppConfig.LOCAL_ADDRESSES_DB_FILENAME)
 
-    fun isMapDownloaded(): Boolean {
-        val file = getLocalMapFile()
-        return file.exists() && file.length() > 0L
+    private fun hasGraph() = getLocalPedestrianGraphFile().let { it.isFile && it.length() >= 40L }
+    private fun hasAddresses() = getLocalAddressesDbFile().let { it.isFile && it.length() >= 4096L }
+
+    suspend fun installedPackCount(): Int = withContext(Dispatchers.IO) {
+        (if (hasGraph()) 1 else 0) + (if (hasAddresses()) 1 else 0)
     }
 
-    fun fetchRemoteMapVersion(
-        url: String = AppConfig.MAP_VERSION_URL
-    ): RemoteMapVersion? {
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "PyrTransit-Poznan/1.0")
-            .build()
-        return runCatching {
-            okHttpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@runCatching null
-                val body = resp.body?.string() ?: return@runCatching null
-                json.decodeFromString<RemoteMapVersion>(body)
-            }
-        }.getOrNull()
+    private val _revision = MutableStateFlow(0L)
+    val revision = _revision.asStateFlow()
+    @Volatile private var verifiedStamp: Pair<Long, Long>? = null
+
+    suspend fun isMapDownloaded(): Boolean = withContext(Dispatchers.IO) {
+        verifyLocalMap()
+    }
+
+    private suspend fun verifyLocalMap(): Boolean {
+        val file = getLocalMapFile()
+        if (!file.isFile) return false
+        val stamp = file.lastModified() to file.length()
+        if (stamp == verifiedStamp) return true
+        if (!hasMapHeader(file)) return false
+        val expected = preferencesRepository.getSyncMetadata().mapSha256
+        if (!expected.isNullOrBlank() && !computeSha256Hex(file).equals(expected, true)) return false
+        verifiedStamp = stamp
+        return true
+    }
+
+    private fun markInstalled(file: File) {
+        verifiedStamp = file.lastModified() to file.length()
+        _revision.value++
+    }
+
+    private fun fetchRemoteMapVersion(): RemoteMapVersion? {
+        fun get(url: String): String? {
+            val request = Request.Builder().url(url).header("User-Agent", "PyrTransit-Poznan/1.0").build()
+            return runCatching {
+                okHttpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) response.body?.string() else null
+                }
+            }.getOrNull()
+        }
+        val manifest = get(AppConfig.MAP_VERSION_URL)?.let {
+            runCatching { json.decodeFromString<RemoteMapVersion>(it) }.getOrNull()
+        }
+        if (!manifest?.sha256.isNullOrBlank()) return manifest
+        // Ранние выпуски map-v1 публиковались без map_version.json.
+        return get(AppConfig.MAP_RELEASE_API)?.let {
+            runCatching { mapVersionFromRelease(it) }.getOrNull()
+        } ?: manifest
     }
 
     /**
@@ -130,6 +166,7 @@ class MapDownloader(
         if (mapNeedsUpdate) {
             val expectedSha = remote?.sha256?.takeIf { it.isNotBlank() }
             if (downloadMapAtomicVerified(AppConfig.MAP_DOWNLOAD_URL, mapFile, expectedSha)) {
+                markInstalled(mapFile)
                 val updatedDate = remote?.buildDate?.take(10)?.ifBlank { LocalDate.now().toString() }
                     ?: LocalDate.now().toString()
                 val versionTag = remote?.mapVersion?.ifBlank { updatedDate } ?: updatedDate
@@ -148,12 +185,13 @@ class MapDownloader(
         val graphShaChanged = remote != null &&
             remote.pedestrianGraphSha256.isNotBlank() &&
             !remote.pedestrianGraphSha256.equals(localMeta.pedestrianGraphSha256, ignoreCase = true)
-        if (forceDownload || !graphFile.exists() || graphFile.length() < 40L || graphShaChanged) {
+        if (forceDownload || !hasGraph() || graphShaChanged) {
             val expectedPedSha = remote?.pedestrianGraphSha256?.takeIf { it.isNotBlank() }
             if (downloadAndGunzipAsset(AppConfig.PEDESTRIAN_GRAPH_GZ_URL, graphFile, expectedPedSha)) {
                 if (expectedPedSha != null) {
                     preferencesRepository.updateOsmPacksMetadata(pedestrianGraphSha256 = expectedPedSha)
                 }
+                _revision.value++
                 onGraphUpdated?.invoke()
                 anyUpdated = true
             }
@@ -163,12 +201,13 @@ class MapDownloader(
         val addrShaChanged = remote != null &&
             remote.addressesDbSha256.isNotBlank() &&
             !remote.addressesDbSha256.equals(localMeta.addressesDbSha256, ignoreCase = true)
-        if (forceDownload || !addrFile.exists() || addrFile.length() < 4096L || addrShaChanged) {
+        if (forceDownload || !hasAddresses() || addrShaChanged) {
             val expectedAddrSha = remote?.addressesDbSha256?.takeIf { it.isNotBlank() }
             if (downloadAndGunzipAsset(AppConfig.ADDRESSES_DB_GZ_URL, addrFile, expectedAddrSha)) {
                 if (expectedAddrSha != null) {
                     preferencesRepository.updateOsmPacksMetadata(addressesDbSha256 = expectedAddrSha)
                 }
+                _revision.value++
                 onAddressesUpdated?.invoke()
                 anyUpdated = true
             }
@@ -223,7 +262,7 @@ class MapDownloader(
                     }
                 }
             }
-            if (tmpFile.length() <= 0L) {
+            if (!hasMapHeader(tmpFile)) {
                 tmpFile.delete()
                 return@runCatching false
             }
@@ -304,7 +343,7 @@ class MapDownloader(
         forceRedownload: Boolean
     ) {
         val targetFile = getLocalMapFile()
-        if (!forceRedownload && targetFile.exists() && targetFile.length() > 0L) {
+        if (!forceRedownload && verifyLocalMap()) {
             val mb = targetFile.length() / BYTES_PER_MB
             emit(
                 MapDownloadProgress(
@@ -321,97 +360,114 @@ class MapDownloader(
 
         val remoteMeta = fetchRemoteMapVersion()
         targetFile.parentFile?.mkdirs()
-        val tmpFile = File(targetFile.parentFile, "${targetFile.name}.tmp")
-        if (tmpFile.exists()) {
-            tmpFile.delete()
-        }
-
+        val tmpFile = File(targetFile.parentFile, "${targetFile.name}.part")
+        val expectedSha = remoteMeta?.sha256?.takeIf { it.isNotBlank() }
+        // Докачиваем только при наличии хэша всего архива. Сервер может проигнорировать Range.
+        val offset = if (expectedSha != null && !forceRedownload) tmpFile.length() else 0L
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "PyrTransit-Poznan/1.0")
+            .header("Accept-Encoding", "identity")
+            .apply { if (offset > 0) header("Range", "bytes=$offset-") }
             .build()
 
-        try {
-            val digest = MessageDigest.getInstance("SHA-256")
-            okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("HTTP ${response.code} при скачивании карты")
+        val digest = MessageDigest.getInstance("SHA-256")
+        okHttpClient.newCall(request).execute().use { response ->
+            if (response.code == 416) tmpFile.delete()
+            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+            val body = response.body ?: throw IOException("Пустой ответ при загрузке карты")
+            val resume = response.code == 206 && offset > 0
+            if (resume) {
+                if (response.header("Content-Range")?.startsWith("bytes $offset-") != true) {
+                    tmpFile.delete()
+                    throw IOException("Неверное смещение карты")
                 }
-                val body = response.body ?: throw IOException("Пустой ответ при загрузке карты")
-                val totalBytes = body.contentLength()
-                val totalMb = if (totalBytes > 0) totalBytes / BYTES_PER_MB else 0.0
-
-                var downloaded = 0L
-                var lastEmitTime = 0L
-                val buffer = ByteArray(64 * 1024)
-
-                body.byteStream().use { input ->
-                    FileOutputStream(tmpFile).use { fos ->
-                        DigestOutputStream(fos, digest).use { output ->
-                            while (true) {
-                                val read = input.read(buffer)
-                                if (read == -1) break
-                                output.write(buffer, 0, read)
-                                downloaded += read
-
-                                val now = System.currentTimeMillis()
-                                if (now - lastEmitTime >= 150L) {
-                                    lastEmitTime = now
-                                    val percent = if (totalBytes > 0) {
-                                        ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
-                                    } else {
-                                        0
-                                    }
-                                    emit(
-                                        MapDownloadProgress(
-                                            downloadedBytes = downloaded,
-                                            totalBytes = totalBytes,
-                                            percent = percent,
-                                            downloadedMb = downloaded / BYTES_PER_MB,
-                                            totalMb = totalMb
-                                        )
-                                    )
-                                }
-                            }
-                            output.flush()
-                            fos.fd.sync()
-                        }
+                tmpFile.inputStream().use { input ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        digest.update(buffer, 0, count)
                     }
                 }
-
-                val actualSha = digest.digest().toLowerHexString()
-                val expectedSha = remoteMeta?.sha256?.takeIf { it.isNotBlank() }
-                if (expectedSha != null && !actualSha.equals(expectedSha, ignoreCase = true)) {
-                    tmpFile.delete()
-                    throw IOException("Контрольная сумма SHA-256 файла карты не совпала")
-                }
-
-                DatabaseHolder.atomicReplaceFile(tmpFile, targetFile)
-
-                val updatedDate = remoteMeta?.buildDate?.take(10)?.ifBlank { LocalDate.now().toString() }
-                    ?: LocalDate.now().toString()
-                val mapVer = remoteMeta?.mapVersion?.ifBlank { updatedDate } ?: updatedDate
-                preferencesRepository.updateMapMetadata(
-                    mapVersion = mapVer,
-                    mapSha256 = actualSha,
-                    mapUpdatedDate = updatedDate
-                )
-
-                val finalMb = targetFile.length() / BYTES_PER_MB
-                emit(
-                    MapDownloadProgress(
-                        downloadedBytes = targetFile.length(),
-                        totalBytes = targetFile.length(),
-                        percent = 100,
-                        downloadedMb = finalMb,
-                        totalMb = finalMb,
-                        isCompleted = true
-                    )
-                )
             }
-        } catch (e: Exception) {
-            if (tmpFile.exists()) tmpFile.delete()
-            throw e
+            var downloaded = if (resume) offset else 0L
+            val totalBytes = if (body.contentLength() > 0) body.contentLength() + downloaded
+                else remoteMeta?.sizeBytes ?: 0L
+            val totalMb = if (totalBytes > 0) totalBytes / BYTES_PER_MB else 0.0
+
+            var lastEmitTime = 0L
+            val buffer = ByteArray(64 * 1024)
+
+            body.byteStream().use { input ->
+                FileOutputStream(tmpFile, resume).use { fos ->
+                    DigestOutputStream(fos, digest).use { output ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read == -1) break
+                            output.write(buffer, 0, read)
+                            downloaded += read
+
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitTime >= 150L) {
+                                lastEmitTime = now
+                                val percent = if (totalBytes > 0) {
+                                    ((downloaded * 100L) / totalBytes).toInt().coerceIn(0, 99)
+                                } else {
+                                    0
+                                }
+                                emit(
+                                    MapDownloadProgress(
+                                        downloadedBytes = downloaded,
+                                        totalBytes = totalBytes,
+                                        percent = percent,
+                                        downloadedMb = downloaded / BYTES_PER_MB,
+                                        totalMb = totalMb
+                                    )
+                                )
+                            }
+                        }
+                        output.flush()
+                        fos.fd.sync()
+                    }
+                }
+            }
+
+            val actualSha = digest.digest().toLowerHexString()
+            if (!hasMapHeader(tmpFile) || (totalBytes > 0 && downloaded != totalBytes)) {
+                tmpFile.delete()
+                throw IOException("Некорректный архив PMTiles")
+            }
+            if (expectedSha != null && !actualSha.equals(expectedSha, ignoreCase = true)) {
+                tmpFile.delete()
+                throw IOException("Контрольная сумма SHA-256 файла карты не совпала")
+            }
+
+            DatabaseHolder.atomicReplaceFile(tmpFile, targetFile)
+
+            val updatedDate = remoteMeta?.buildDate?.take(10)?.ifBlank { LocalDate.now().toString() }
+                ?: LocalDate.now().toString()
+            val mapVer = remoteMeta?.mapVersion?.ifBlank { updatedDate } ?: updatedDate
+            preferencesRepository.updateMapMetadata(
+                mapVersion = mapVer,
+                mapSha256 = actualSha,
+                mapUpdatedDate = updatedDate
+            )
+
+            markInstalled(targetFile)
+            val finalMb = targetFile.length() / BYTES_PER_MB
+            emit(
+                MapDownloadProgress(
+                    downloadedBytes = targetFile.length(),
+                    totalBytes = targetFile.length(),
+                    percent = 100,
+                    downloadedMb = finalMb,
+                    totalMb = finalMb,
+                    isCompleted = true
+                )
+            )
         }
     }
 
@@ -420,4 +476,49 @@ class MapDownloader(
     companion object {
         private const val BYTES_PER_MB = 1024.0 * 1024.0
     }
+}
+
+// PMTiles v3: проверяем границы секций до передачи файла нативному движку.
+internal fun hasMapHeader(file: File): Boolean = try {
+    val size = file.length()
+    val header = ByteArray(127)
+    java.io.DataInputStream(file.inputStream()).use { it.readFully(header) }
+    val data = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+    String(header, 0, 7, Charsets.US_ASCII) == "PMTiles" && header[7].toInt() == 3 &&
+        data.getLong(16) > 0 && data.getLong(64) > 0 &&
+        listOf(8, 24, 40, 56).all { start ->
+            val offset = data.getLong(start)
+            val length = data.getLong(start + 8)
+            length == 0L || (offset in 127L..size && length in 1L..(size - offset))
+        }
+} catch (_: IOException) {
+    false
+}
+
+@Serializable
+private data class MapRelease(val assets: List<Asset>) {
+    @Serializable
+    data class Asset(
+        val name: String,
+        val size: Long,
+        val digest: String? = null,
+        @SerialName("updated_at") val updatedAt: String = ""
+    )
+}
+
+internal fun mapVersionFromRelease(body: String): RemoteMapVersion? {
+    val assets = AppJson.default.decodeFromString<MapRelease>(body).assets.associateBy { it.name }
+    fun sha(name: String): String = assets[name]?.digest
+        ?.takeIf { it.matches(Regex("sha256:[a-fA-F0-9]{64}")) }
+        ?.substringAfter(':').orEmpty()
+    val map = assets[AppConfig.LOCAL_MAP_FILENAME] ?: return null
+    val hash = sha(map.name).ifEmpty { return null }
+    return RemoteMapVersion(
+        mapVersion = map.updatedAt,
+        buildDate = map.updatedAt,
+        sizeBytes = map.size,
+        sha256 = hash,
+        pedestrianGraphSha256 = sha(AppConfig.LOCAL_PEDESTRIAN_GRAPH_FILENAME + ".gz"),
+        addressesDbSha256 = sha(AppConfig.LOCAL_ADDRESSES_DB_FILENAME + ".gz")
+    )
 }

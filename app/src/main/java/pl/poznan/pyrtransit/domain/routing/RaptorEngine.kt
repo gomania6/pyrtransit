@@ -279,6 +279,8 @@ class RaptorEngine(
         val targetLat: Double,
         val targetLon: Double,
         val targetName: String?,
+        /** Только платформы выбранной остановки, без соседних остановок для пешего подхода. */
+        val targetPlatforms: Set<Int> = emptySet(),
         /** Пеший доход от конечной остановки до адреса назначения (пусто, если цель — сама остановка) */
         val targetEgressMap: Map<Int, OriginAccess> = emptyMap(),
         /** Разрешать ли расширение пешими переходами из стартовых платформ в раунде 0 */
@@ -1040,10 +1042,10 @@ class RaptorEngine(
             )
             var added = false
             for (journey in batch) {
+                // Граница страницы — выход из дома. Посадка после пешего подхода может быть позже.
                 val sameOrEarlierDay = beforeDepartureSec > 86_400 || journey.transitDepartureTimeSec < 86_400
                 if (sameOrEarlierDay &&
                     journey.departureTimeSec < beforeDepartureSec &&
-                    journey.transitDepartureTimeSec < beforeDepartureSec &&
                     journey.id !in excludeIds
                 ) {
                     val tripSig = journey.tripSignature()
@@ -1105,7 +1107,6 @@ class RaptorEngine(
                     val sameOrEarlierDay = beforeDepartureSec > 86_400 || journey.transitDepartureTimeSec < 86_400
                     if (sameOrEarlierDay &&
                         journey.departureTimeSec < beforeDepartureSec &&
-                        journey.transitDepartureTimeSec < beforeDepartureSec &&
                         journey.id !in excludeIds
                     ) {
                         val tripSig = journey.tripSignature()
@@ -1537,7 +1538,7 @@ class RaptorEngine(
                         simpleOptions
                     }
                 }
-                RoutePreference.CONVENIENT -> {
+                RoutePreference.CONVENIENT, RoutePreference.FEWER_TRANSFERS -> {
                     if (!tripSettings.avoidTransfers) {
                         withoutMicroHops.filter { j ->
                             j.transferCount <= 1 ||
@@ -1656,6 +1657,13 @@ class RaptorEngine(
             cand.overshootPenaltySec / 60.0
 
         if (settings.avoidTransfers) base += cand.transferCount * 10.0
+        settings.preferredTransport?.let { mode ->
+            if (hasTransit && cand.legs.all {
+                    !it.isTransit || TransportMode.forRouteType(data.patternRouteType[it.patternIdx]) == mode
+                }) {
+                base -= GeneralizedCostRanker.MODE_PREFERENCE_MINUTES
+            }
+        }
         if (settings.preferredLines.isNotEmpty()) {
             var prefMatches = 0
             for (l in cand.legs) {
@@ -1835,10 +1843,15 @@ class RaptorEngine(
             data.stopLats[firstBoardIdx], data.stopLons[firstBoardIdx],
             query.targetLat, query.targetLon
         )
-        val distAlightToTarget = GeoUtils.fastFlatDistanceMeters(
-            data.stopLats[lastAlightIdx], data.stopLons[lastAlightIdx],
-            query.targetLat, query.targetLon
-        )
+        // Координаты узла принадлежат одной из платформ. На любой другой его платформе цель уже достигнута.
+        val distAlightToTarget = if (lastAlightIdx in query.targetPlatforms) {
+            0.0
+        } else {
+            GeoUtils.fastFlatDistanceMeters(
+                data.stopLats[lastAlightIdx], data.stopLons[lastAlightIdx],
+                query.targetLat, query.targetLon
+            )
+        }
         if (distAlightToTarget >= distBoardToTarget - MIN_PROGRESS_TOWARD_TARGET_METERS) return true
 
         val totalWalkMeters = cand.totalWalkMeters.toDouble()
@@ -2266,7 +2279,7 @@ class RaptorEngine(
 
     private fun maxTransferWalkMeters(preference: RoutePreference): Int = when (preference) {
         RoutePreference.FASTEST -> MAX_TRANSFER_WALK_FASTEST_METERS
-        RoutePreference.BEST -> MAX_TRANSFER_WALK_BEST_METERS
+        RoutePreference.BEST, RoutePreference.FEWER_TRANSFERS -> MAX_TRANSFER_WALK_BEST_METERS
         RoutePreference.CONVENIENT -> MAX_TRANSFER_WALK_CONVENIENT_METERS
     }
 
@@ -2620,6 +2633,11 @@ class RaptorEngine(
                     )
                 }
             }
+            // Если доступна только ближайшая резервная группа, проверяем и её встречные платформы.
+            if (kept.isEmpty() && allowOutOfRadiusFallback) {
+                kept.addAll(allAccesses.sortedWith(compareBy({ it.walkSeconds }, { it.distanceMeters })).take(6))
+                kept.forEach { keptGroupIds.add(data.stopGroupIds[it.stopIdx]) }
+            }
             // Также подтягиваем встречные платформы тех же групп, оказавшиеся чуть за границей прямого радиуса maxMeters
             if (kept.isNotEmpty() && !railOnly) {
                 val presentStops = HashSet<Int>(allAccesses.size * 2)
@@ -2654,14 +2672,7 @@ class RaptorEngine(
                     }
                 }
             }
-            if (kept.isNotEmpty()) {
-                kept
-            } else if (allowOutOfRadiusFallback) {
-                // Если все остановки в радиусе по прямой превысили пеший лимит, сохраняем ближайшие вместо пустого результата
-                allAccesses.sortedWith(compareBy<OriginAccess>({ it.walkSeconds }, { it.distanceMeters })).take(6)
-            } else {
-                emptyList()
-            }
+            kept
         } else {
             allAccesses
         }
@@ -2790,17 +2801,22 @@ class RaptorEngine(
         maxRoadWalkMeters: Double? = null,
         maxWalkSeconds: Int? = null
     ): List<OriginAccess> {
+        // Явно увеличенный подход действует и для выбранных остановок. Лимит перехода
+        // между рейсами внутри маршрута остаётся независимым.
+        val extended = tripSettings.maxAccessWalkMinutes > RoutingConfig.ACCESS_WALK_LIMIT_15_MIN
+        val radius = if (extended) tripSettings.effectiveAccessPrefilterRadiusMeters() else regularMaxMeters
+        val limit = if (extended) tripSettings.effectiveAccessWalkDurationLimitSec() else maxWalkSeconds
         val regular = if (allowRegularNearby) {
             findNearbyAccesses(
                 data = data,
                 lat = lat,
                 lon = lon,
-                maxMeters = regularMaxMeters,
+                maxMeters = radius,
                 tripSettings = tripSettings,
                 maxStopGroups = maxStopGroups,
                 allowOutOfRadiusFallback = false,
                 maxRoadWalkMeters = maxRoadWalkMeters,
-                maxWalkSeconds = maxWalkSeconds
+                maxWalkSeconds = limit
             ).filter { it.stopIdx !in ownStopSet && it.stopIdx !in excludeStopSet }
         } else {
             emptyList()
@@ -3226,6 +3242,7 @@ class RaptorEngine(
             targetLat = resolvedTargetLat,
             targetLon = resolvedTargetLon,
             targetName = resolvedTargetDisplayName,
+            targetPlatforms = if (targetStopId.isNullOrBlank()) emptySet() else ownTargetSet,
             targetEgressMap = targetEgressMap,
             allowOriginFootpathExpansion = allowOriginFootpathExpansion,
             diagnosticExcludedOrigins = diagExcluded.orEmpty(),
@@ -3333,6 +3350,7 @@ class RaptorEngine(
             targetLat = data.stopLats[firstTarget],
             targetLon = data.stopLons[firstTarget],
             targetName = data.stopNames[firstTarget],
+            targetPlatforms = ownTargetSet,
             targetEgressMap = nearbyEgress.associateBy { it.stopIdx },
             diagnosticExcludedOrigins = diagExcluded.orEmpty(),
             effectiveSearchRadiusMeters = effectiveWalkRadius,
@@ -3416,6 +3434,7 @@ class RaptorEngine(
             targetLat = targetLat,
             targetLon = targetLon,
             targetName = data.stopNames[firstTarget],
+            targetPlatforms = ownTargetSet,
             targetEgressMap = nearbyTargetEgress.associateBy { it.stopIdx },
             allowOriginFootpathExpansion = tripSettings.routePreference != RoutePreference.CONVENIENT || isEveningOrNight
         )

@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.ui.home
 
+import pl.poznan.pyrtransit.data.local.toTripEntry
 import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
 import pl.poznan.pyrtransit.core.time.TransitTime
 import androidx.compose.runtime.Immutable
@@ -32,9 +33,7 @@ import pl.poznan.pyrtransit.data.location.LocationProvider
 import pl.poznan.pyrtransit.data.location.ReverseGeocoder
 import pl.poznan.pyrtransit.data.location.StrictLocationResult
 import pl.poznan.pyrtransit.data.location.UserLocation
-import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
-import java.io.File
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.AddressResult
 import pl.poznan.pyrtransit.domain.model.NearbyStopBoard
@@ -63,6 +62,7 @@ data class HomeUiState(
     /** Выбранный Пункт А (`null` = текущее GPS-местоположение) */
     val fromEndpoint: RouteEndpoint? = null,
     val fromQuery: String = "",
+    val gpsSelected: Boolean = false,
     /** Показано ли поле промежуточной точки («Через» / `Via`) */
     val isViaVisible: Boolean = false,
     val viaEndpoint: RouteEndpoint? = null,
@@ -103,14 +103,11 @@ class HomeViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val addressSearchProvider: AddressSearchProvider,
     private val reverseGeocoder: ReverseGeocoder,
-    private val mapDownloader: MapDownloader,
     tripNavigationStateMachine: TripNavigationStateMachine = TripNavigationStateMachine()
 ) : ViewModel() {
 
     val activeNavigationState: StateFlow<NavigationState> = tripNavigationStateMachine.state
 
-    fun getLocalMapFile(): File? =
-        mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
 
     suspend fun getAllStopGroupsForMap(): List<StopGroup> =
         transitGraphRepository.searchStopGroups("", limit = 5_000)
@@ -150,6 +147,13 @@ class HomeViewModel(
     val favoriteStopIds: StateFlow<Set<String>> = preferencesRepository.favoriteStopIds
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    val favoriteRoutes = preferencesRepository.favoriteRoutes
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun removeFavoriteRoute(id: String) {
+        viewModelScope.launch { preferencesRepository.setFavoriteRoute(id, null) }
+    }
+
     val tripHistory: StateFlow<List<TripHistoryEntry>> = preferencesRepository.tripHistory
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -181,6 +185,7 @@ class HomeViewModel(
                 it.copy(
                     fromEndpoint = req.from,
                     fromQuery = req.from?.displayName.orEmpty(),
+                    gpsSelected = req.from == null,
                     isViaVisible = req.via != null,
                     viaEndpoint = req.via,
                     viaQuery = req.via?.displayName.orEmpty(),
@@ -396,6 +401,7 @@ class HomeViewModel(
             val matchesSelected = it.fromEndpoint?.displayName.equals(query.trim(), ignoreCase = true)
             it.copy(
                 fromQuery = query,
+                gpsSelected = false,
                 fromEndpoint = if (query.isBlank() || !matchesSelected) null else it.fromEndpoint,
                 activeField = ActiveStopField.FROM
             )
@@ -552,6 +558,7 @@ class HomeViewModel(
             it.copy(
                 fromEndpoint = RouteEndpoint.Stop(group),
                 fromQuery = group.displayName,
+                gpsSelected = false,
                 toQuery = if (shouldFocusTo) "" else it.toQuery,
                 activeField = when {
                     shouldFocusVia -> ActiveStopField.VIA
@@ -576,6 +583,7 @@ class HomeViewModel(
             it.copy(
                 fromEndpoint = RouteEndpoint.Address(address),
                 fromQuery = address.displayName,
+                gpsSelected = false,
                 toQuery = if (shouldFocusTo) "" else it.toQuery,
                 activeField = when {
                     shouldFocusVia -> ActiveStopField.VIA
@@ -600,6 +608,7 @@ class HomeViewModel(
             it.copy(
                 fromEndpoint = null,
                 fromQuery = "",
+                gpsSelected = true,
                 toQuery = if (shouldFocusTo) "" else it.toQuery,
                 activeField = when {
                     shouldFocusVia -> ActiveStopField.VIA
@@ -659,6 +668,7 @@ class HomeViewModel(
             it.copy(
                 fromEndpoint = null,
                 fromQuery = "",
+                gpsSelected = false,
                 isResolvingGpsFrom = false,
                 matchedFrequentPlaces = emptyList(),
                 searchResults = emptyList(),
@@ -689,6 +699,7 @@ class HomeViewModel(
                     it.copy(
                         fromEndpoint = null,
                         fromQuery = "",
+                        gpsSelected = false,
                         isResolvingGpsFrom = false
                     )
                 }
@@ -710,6 +721,7 @@ class HomeViewModel(
                 it.copy(
                     fromEndpoint = RouteEndpoint.Address(resolvedAddress),
                     fromQuery = resolvedAddress.displayName,
+                    gpsSelected = false,
                     isResolvingGpsFrom = false,
                     activeField = null
                 )
@@ -765,6 +777,7 @@ class HomeViewModel(
             state.copy(
                 fromEndpoint = oldTo,
                 fromQuery = oldTo?.displayName.orEmpty(),
+                gpsSelected = false,
                 toEndpoint = oldFrom,
                 toQuery = oldFrom?.displayName.orEmpty(),
                 activeField = null,
@@ -782,6 +795,7 @@ class HomeViewModel(
             it.copy(
                 fromEndpoint = from,
                 fromQuery = from?.displayName.orEmpty(),
+                gpsSelected = from == null,
                 toEndpoint = to,
                 toQuery = to.displayName,
                 activeField = null,
@@ -925,6 +939,7 @@ class HomeViewModel(
             it.copy(
                 fromEndpoint = from,
                 fromQuery = from?.displayName.orEmpty(),
+                gpsSelected = from == null,
                 isViaVisible = via != null,
                 viaEndpoint = via,
                 viaQuery = via?.displayName.orEmpty(),
@@ -940,7 +955,8 @@ class HomeViewModel(
                 from = from,
                 to = to,
                 plannedTime = _uiState.value.plannedTime,
-                via = via
+                via = via,
+                viaPauseSec = entry.viaPauseSec
             )
         )
         recordTripHistory(from, to, via)
@@ -1000,31 +1016,8 @@ class HomeViewModel(
     }
 
     private fun recordTripHistory(from: RouteEndpoint?, to: RouteEndpoint, via: RouteEndpoint? = null) {
-        val fromStopId = (from as? RouteEndpoint.Stop)?.group?.primaryStopId
-        val viaStopId = (via as? RouteEndpoint.Stop)?.group?.primaryStopId
-        val toStopId = (to as? RouteEndpoint.Stop)?.group?.primaryStopId
-        val viaPart = if (via != null) "->${viaStopId ?: via.displayName}" else ""
-        val key = "${fromStopId ?: from?.displayName ?: "GPS"}$viaPart->${toStopId ?: to.displayName}"
-        viewModelScope.launch {
-            preferencesRepository.addTripHistory(
-                TripHistoryEntry(
-                    id = key,
-                    fromStopId = fromStopId,
-                    fromName = from?.displayName,
-                    fromLat = from?.latitude,
-                    fromLon = from?.longitude,
-                    viaStopId = viaStopId,
-                    viaName = via?.displayName,
-                    viaLat = via?.latitude,
-                    viaLon = via?.longitude,
-                    toStopId = toStopId,
-                    toName = to.displayName,
-                    toLat = to.latitude,
-                    toLon = to.longitude,
-                    timestampMs = System.currentTimeMillis()
-                )
-            )
-        }
+        val entry = RouteSearchRequest(from = from, to = to, via = via).toTripEntry()
+        viewModelScope.launch { preferencesRepository.addTripHistory(entry) }
     }
 
     fun hasLocationPermission(): Boolean = locationProvider.hasLocationPermission()
@@ -1044,6 +1037,7 @@ class HomeViewModel(
                 userLocation = resolvedLoc,
                 fromEndpoint = null,
                 fromQuery = "",
+                gpsSelected = true,
                 toEndpoint = target,
                 toQuery = target.displayName,
                 activeField = null

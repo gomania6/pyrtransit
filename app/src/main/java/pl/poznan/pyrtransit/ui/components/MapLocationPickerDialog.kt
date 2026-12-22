@@ -91,7 +91,6 @@ import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
-import java.io.File
 import java.util.Locale
 
 private const val SOURCE_PICKER_STOPS = "pyrtransit-picker-stops-source"
@@ -108,7 +107,6 @@ private const val LAYER_TIMETABLE_STOPS = "pyrtransit-timetable-stops-layer"
 @Composable
 fun MapLocationPickerDialog(
     title: String,
-    localMapFile: File?,
     initialLat: Double,
     initialLon: Double,
     stopGroups: List<StopGroup>,
@@ -117,6 +115,11 @@ fun MapLocationPickerDialog(
     onPickLocation: (AddressResult) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val localMapFile = rememberOfflineMap()
+    if (localMapFile == null) {
+        MapRequiredDialog(onDismiss)
+        return
+    }
     val s = LocalStrings.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -194,7 +197,7 @@ fun MapLocationPickerDialog(
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current
     val latestMaxFps by rememberUpdatedState(maxMapFps)
-    val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
+    val styleJson = remember(localMapFile.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
     val density = LocalDensity.current
@@ -628,11 +631,15 @@ fun MapLocationPickerDialog(
 fun TimetableStopsMapView(
     stops: List<StaticStopTimetable>,
     lineColorHex: String,
-    localMapFile: File?,
     onSelectStop: (StaticStopTimetable) -> Unit,
     modifier: Modifier = Modifier,
     routePolyline: List<Pair<Double, Double>> = emptyList()
 ) {
+    val localMapFile = rememberOfflineMap()
+    if (localMapFile == null) {
+        MapInstallPanel(modifier)
+        return
+    }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -653,7 +660,7 @@ fun TimetableStopsMapView(
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current
     val latestMaxFps by rememberUpdatedState(maxMapFps)
-    val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
+    val styleJson = remember(localMapFile.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
     val styleKey = remember(styleJson, showLandmarks) { "$styleJson|$showLandmarks" }

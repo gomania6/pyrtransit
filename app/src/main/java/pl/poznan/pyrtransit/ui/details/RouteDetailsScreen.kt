@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.ui.details
 
+import pl.poznan.pyrtransit.ui.components.MapInstallPanel
+import pl.poznan.pyrtransit.ui.components.rememberOfflineMap
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -757,8 +759,10 @@ fun RouteDetailsScreen(
             }
 
             // 1. Полноэкранная карта MapLibre на заднем плане (адаптируется под светлую/тёмную тему)
-            OfflineRouteMapView(
-                localMapFile = state.localMapFile,
+            val mapFile = rememberOfflineMap()
+            if (mapFile == null) MapInstallPanel(Modifier.fillMaxSize())
+            else OfflineRouteMapView(
+                localMapFile = mapFile,
                 isDarkTheme = isDarkMap,
                 isCoveredByPanel = isPanelExpanded,
                 journey = journey,
@@ -824,7 +828,7 @@ fun RouteDetailsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        val hasOfflineMap = state.localMapFile != null
+                        val hasOfflineMap = mapFile != null
                         val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                         GlassSurface(
                             modifier = Modifier.weight(1f, fill = false),
@@ -1511,19 +1515,28 @@ private fun JourneyHeaderSummary(
                 val dark = colors.background.luminance() < 0.5f
                 SmallTimePill(
                     text = TimeFormatUtils.formatClock(busDepSec),
-                    offset = when {
-                        !showOffset -> null
-                        isEarlyDep -> "−${(-liveDelayMins).coerceAtLeast(1)} ${s.minShort}"
-                        isLateDep -> "+${liveDelayMins.coerceAtLeast(1)} ${s.minShort}"
-                        else -> null
-                    },
-                    offsetColor = if (isLateDep) DelayRed else earlyWarningAccentColor(),
                     bgColor = if (isEarlyDep) DelayAmber.copy(alpha = if (dark) 0.22f else 0.16f)
                         else colors.primaryContainer,
                     textColor = if (isEarlyDep) earlyWarningAccentColor() else colors.onPrimaryContainer,
                     borderColor = if (isEarlyDep) DelayAmber.copy(alpha = 0.72f)
                         else colors.primary.copy(alpha = 0.65f)
                 )
+                val offset = when {
+                    isLateDep -> "+${liveDelayMins.coerceAtLeast(1)} ${s.minShort}"
+                    isEarlyDep -> "−${(-liveDelayMins).coerceAtLeast(1)} ${s.minShort}"
+                    else -> null
+                }
+                if (showOffset && offset != null) {
+                    Text(
+                        text = offset,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isLateDep) DelayRed else earlyWarningAccentColor(),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
                 Text(
                     text = if (transitDurationMins > 0) {
                         "· ${TimeFormatUtils.formatDuration(transitDurationMins, s)} ·"
@@ -2944,47 +2957,29 @@ private fun SmallTimePill(
     text: String,
     bgColor: Color,
     textColor: Color,
-    borderColor: Color,
-    offset: String? = null,
-    offsetColor: Color = textColor
+    borderColor: Color
 ) {
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = bgColor,
         border = BorderStroke(0.8.dp, borderColor)
     ) {
-        Row(
+        Text(
+            text = text,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = text,
-                fontSize = 11.sp,
-                lineHeight = 13.sp,
-                fontWeight = FontWeight.Bold,
-                color = textColor,
-                maxLines = 1,
-                softWrap = false
-            )
-            if (offset != null) {
-                Text(
-                    text = offset,
-                    fontSize = 10.sp,
-                    lineHeight = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = offsetColor,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        }
+            fontSize = 11.sp,
+            lineHeight = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
 @Composable
 private fun OfflineRouteMapView(
-    localMapFile: File?,
+    localMapFile: File,
     isDarkTheme: Boolean,
     isCoveredByPanel: Boolean,
     journey: TransitJourney,
@@ -3059,7 +3054,7 @@ private fun OfflineRouteMapView(
     )
 
     val showLandmarks = LocalShowMapLandmarks.current
-    val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
+    val styleJson = remember(localMapFile.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
     val styleKey = remember(styleJson, showLandmarks) { "$styleJson|$showLandmarks" }

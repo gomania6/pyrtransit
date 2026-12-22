@@ -165,8 +165,13 @@ class MmapRaptorSchedule(
     override fun tripFirstDepartureSec(tripIdx: Int): Int = store.tripFirstDepartureSec(tripIdx)
     override fun tripArrivalAt(tripIdx: Int, pos: Int): Int = store.tripArrivalSec(tripIdx, pos)
     override fun tripDepartureAt(tripIdx: Int, pos: Int): Int = store.tripDepartureSec(tripIdx, pos)
-    override fun tripIsOnDemandAt(tripIdx: Int, pos: Int): Boolean =
-        store.stopIsOnDemand(store.patternStopAt(store.tripPatternIdx(tripIdx), pos))
+    override fun tripIsOnDemandAt(tripIdx: Int, pos: Int): Boolean {
+        val stopIdx = store.patternStopAt(store.tripPatternIdx(tripIdx), pos)
+        // В старых базах общий флаг смешивает дневные и ночные рейсы. Без RFL1 timeFlags вернёт 0.
+        return store.timeFlags(tripIdx, pos) and RaptorData.STOP_TIME_FLAG_ON_DEMAND != 0 ||
+            RaptorData.isOnDemandByName(stopNames[stopIdx])
+    }
+
     override fun tripCanBoardAt(tripIdx: Int, pos: Int): Boolean = store.timeFlags(tripIdx, pos) and 2 == 0
     override fun tripCanAlightAt(tripIdx: Int, pos: Int): Boolean = store.timeFlags(tripIdx, pos) and 4 == 0
 

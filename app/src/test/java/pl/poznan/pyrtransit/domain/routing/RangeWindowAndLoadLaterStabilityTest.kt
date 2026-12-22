@@ -316,6 +316,17 @@ class RangeWindowAndLoadLaterStabilityTest {
      * а новые уникальные варианты строго добавляются в конец.
      */
     @Test
+    fun waitingRefreshKeepsDistinctTripsAndUpdatesExistingCard() {
+        val today = LocalDate.of(2026, 12, 22)
+        val a = makeMultiLegJourney("a", sec(16, 0), sec(17, 0), listOf("703"), listOf("A"), today)
+        val b = makeMultiLegJourney("b", sec(16, 5), sec(16, 50), listOf("703"), listOf("B"), today)
+        val newer = b.copy(id = "updated")
+        val merged = RouteResultsViewModel.mergeWaitingJourneys(listOf(a, b), listOf(newer), today)
+        assertEquals(listOf(newer, a), merged)
+        assertEquals(merged, RouteResultsViewModel.mergeWaitingJourneys(merged, emptyList(), today))
+    }
+
+    @Test
     fun loadLaterAppendOnly_preservesAllExistingCardsUntouchedAndAppendsUniqueLaterJourneys() {
         val today = LocalDate.of(2026, 12, 10)
         val warsaw = ZoneId.of("Europe/Warsaw")

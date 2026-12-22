@@ -8,7 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -98,7 +99,8 @@ fun PyrButton(
             text = text,
             style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
+            maxLines = 2,
+            textAlign = TextAlign.Center,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -238,7 +240,7 @@ fun PyrChipButton(
         shape = PyrRadius.ChipShape,
         color = bgColor,
         border = BorderStroke(PyrSpacing.BorderWidth, borderColor),
-        modifier = modifier.height(height)
+        modifier = modifier.heightIn(min = height)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp),

@@ -20,11 +20,9 @@ import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.local.RecentTimetableLine
 import pl.poznan.pyrtransit.data.local.entity.RouteEntity
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
-import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmAlertsRepository
 import pl.poznan.pyrtransit.data.realtime.ZtmServiceAlert
-import java.io.File
 import pl.poznan.pyrtransit.domain.routing.ScheduleStopSearchItem
 import pl.poznan.pyrtransit.domain.routing.StaticDirectionTimetable
 import pl.poznan.pyrtransit.domain.routing.StaticStopTimetable
@@ -126,15 +124,12 @@ data class TimetablesUiState(
 
 class TimetablesViewModel(
     private val transitGraphRepository: TransitGraphRepository,
-    private val mapDownloader: MapDownloader,
     private val ztmAlertsRepository: ZtmAlertsRepository,
     private val preferencesRepository: PreferencesRepository,
     private val pedestrianRouter: PedestrianRouter,
     private val realtimeRepository: RealtimeRepository
 ) : ViewModel() {
 
-    fun getLocalMapFile(): File? =
-        mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
 
     private val _uiState = MutableStateFlow(TimetablesUiState())
     val uiState: StateFlow<TimetablesUiState> = _uiState.asStateFlow()

@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.data.local
 
+import pl.poznan.pyrtransit.domain.model.RouteSearchRequest
+import pl.poznan.pyrtransit.domain.model.RouteEndpoint
 import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
@@ -70,8 +72,43 @@ data class TripHistoryEntry(
     val toName: String,
     val toLat: Double = 0.0,
     val toLon: Double = 0.0,
-    val timestampMs: Long = 0L
+    val timestampMs: Long = 0L,
+    val viaPauseSec: Int = RouteSearchRequest.DEFAULT_VIA_PAUSE_SEC
 )
+
+internal fun RouteSearchRequest.toTripEntry(favorite: Boolean = false): TripHistoryEntry {
+    val fromStopId = (from as? RouteEndpoint.Stop)?.group?.primaryStopId
+    val viaStopId = (via as? RouteEndpoint.Stop)?.group?.primaryStopId
+    val toStopId = (to as? RouteEndpoint.Stop)?.group?.primaryStopId
+    // В избранном различаем одноимённые точки на карте. Старый формат ключей истории сохраняем.
+    fun RouteEndpoint.key(): String = when (this) {
+        is RouteEndpoint.Stop -> "stop:${group.primaryStopId}"
+        is RouteEndpoint.Address -> "geo:$latitude,$longitude"
+    }
+    val key = if (favorite) {
+        "${from?.key() ?: "GPS"}->${via?.key().orEmpty()}->${to.key()}"
+    } else {
+        val viaPart = if (via != null) "->${viaStopId ?: via?.displayName}" else ""
+        "${fromStopId ?: from?.displayName ?: "GPS"}$viaPart->${toStopId ?: to.displayName}"
+    }
+    return TripHistoryEntry(
+        id = key,
+        fromStopId = fromStopId,
+        fromName = from?.displayName,
+        fromLat = from?.latitude,
+        fromLon = from?.longitude,
+        viaStopId = viaStopId,
+        viaName = via?.displayName,
+        viaLat = via?.latitude,
+        viaLon = via?.longitude,
+        toStopId = toStopId,
+        toName = to.displayName,
+        toLat = to.latitude,
+        toLon = to.longitude,
+        viaPauseSec = viaPauseSec,
+        timestampMs = System.currentTimeMillis()
+    )
+}
 
 @Serializable
 enum class RecentPlaceType {

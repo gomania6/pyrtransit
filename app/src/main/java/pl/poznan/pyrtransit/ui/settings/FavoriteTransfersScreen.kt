@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.ui.settings
 
+import pl.poznan.pyrtransit.ui.components.MapRequiredDialog
+import pl.poznan.pyrtransit.ui.components.rememberOfflineMap
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -135,7 +137,6 @@ import pl.poznan.pyrtransit.ui.localization.LocalStrings
 import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
-import java.io.File
 import java.util.UUID
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -255,7 +256,6 @@ fun FavoriteTransfersSubpage(
 
     if (showMapBuilder) {
         FavoriteTransferMapBuilderDialog(
-            localMapFile = remember { viewModel.getLocalMapFile() },
             platforms = platforms,
             isLoadingPlatforms = isLoadingPlatforms,
             onComputeWalk = { from, to -> viewModel.computeWalkPreview(from, to) },
@@ -414,7 +414,6 @@ private enum class TransferBuilderStep {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FavoriteTransferMapBuilderDialog(
-    localMapFile: File?,
     platforms: List<StopPlatformInfo>,
     isLoadingPlatforms: Boolean,
     onComputeWalk: suspend (StopPlatformInfo, StopPlatformInfo) -> TransferWalkPreview,
@@ -422,6 +421,11 @@ private fun FavoriteTransferMapBuilderDialog(
     onSave: (StopPlatformInfo, PlatformLineDirection?, StopPlatformInfo, PlatformLineDirection?, Int) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val localMapFile = rememberOfflineMap()
+    if (localMapFile == null) {
+        MapRequiredDialog(onDismiss)
+        return
+    }
     val s = LocalStrings.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -486,7 +490,7 @@ private fun FavoriteTransferMapBuilderDialog(
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current
     val latestMaxFps by rememberUpdatedState(maxMapFps)
-    val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
+    val styleJson = remember(localMapFile.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
     val density = LocalDensity.current

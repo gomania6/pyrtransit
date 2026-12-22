@@ -364,6 +364,31 @@ class RaptorEngineTest {
     }
 
     @Test
+    fun earlierIncludesDelayedBusWhenWalkStartsBeforeBoundary() {
+        val graph = TransitGraphBuilder.build(
+            20261221,
+            listOf(
+                StopEntity("A", "A", "Komorniki/Magazynowa", 52.34, 16.81, "B", "1"),
+                StopEntity("B", "B", "Górczyn PKM", 52.382, 16.878, "A", "1")
+            ),
+            listOf(RouteEntity("R", "ztm", "703", "Komorniki - Górczyn", 3, "1565C0", "FFFFFF")),
+            listOf(TripEntity("T", "R", "WK", "Górczyn PKM", 0, "")),
+            listOf(
+                StopTimeEntity("T", 1, "A", sec(6, 43), sec(6, 43)),
+                StopTimeEntity("T", 2, "B", sec(6, 54), sec(6, 54))
+            ),
+            emptyList()
+        )
+        val earlier = engine.searchEarlierJourneys(
+            data = graph, originStopId = null, originLat = 52.336, originLon = 16.81,
+            targetStopId = "B", beforeDepartureSec = sec(6, 48), tripDelays = mapOf("T" to 300)
+        )
+        val journey = earlier.single()
+        assertTrue(journey.departureTimeSec < sec(6, 48))
+        assertEquals(sec(6, 48), journey.transitDepartureTimeSec)
+    }
+
+    @Test
     fun timelineSearch_returnsNearest5_andLoadsEarlierDepartedAndLaterRoutes() {
         val stops = listOf(
             StopEntity("A", "A", "Stop A", 52.40, 16.90, "A", "1"),
@@ -696,6 +721,59 @@ class RaptorEngineTest {
         assertTrue("Короткая поездка < 500 м должна находить транспорт", results.isNotEmpty())
         assertEquals(1, results.size)
         assertEquals("12", results.first().transitLegs.first().routeShortName)
+    }
+
+    private fun nightLoop226(firstDropOffAllowed: Boolean = true): RaptorData {
+        // MT71 задаёт координаты узла. От RKAP72 до MT71 около 186 м, от MT72 до MT71 ещё 88 м.
+        val stops = listOf(
+            StopEntity("RKAP06", "RKAP06", "Rondo Kaponiera", 52.406664, 16.913377, "A", "06"),
+            StopEntity("RKAP72", "RKAP72", "Rondo Kaponiera", 52.408373, 16.912745, "A", "72"),
+            StopEntity("MT71", "MT71", "Most Teatralny", 52.410022, 16.913185, "A", "71"),
+            StopEntity("MT02", "MT02", "Most Teatralny", 52.410050, 16.912905, "A", "02"),
+            StopEntity("MT72", "MT72", "Most Teatralny", 52.410737, 16.912647, "A", "72"),
+            StopEntity("RYNEK", "RYNEK", "Rynek Jeżycki", 52.4110, 16.8940, "A", "")
+        )
+        val flags = if (firstDropOffAllowed) 0 else RaptorData.STOP_TIME_FLAG_NO_DROP_OFF
+        val times = listOf(
+            StopTimeEntity("T226", 1, "RKAP06", sec(1, 25), sec(1, 25)),
+            StopTimeEntity("T226", 2, "RKAP72", sec(1, 26), sec(1, 30)),
+            StopTimeEntity("T226", 3, "MT72", sec(1, 31), sec(1, 31), isOnDemand = flags),
+            StopTimeEntity("T226", 4, "RYNEK", sec(1, 32), sec(1, 32)),
+            StopTimeEntity("T226", 55, "MT02", sec(2, 17), sec(2, 17))
+        )
+        return TransitGraphBuilder.build(
+            20261220, stops,
+            listOf(RouteEntity("R226", "ztm", "226", "226", 3, "1A237E", "FFFFFF")),
+            listOf(TripEntity("T226", "R226", "WK", "Poznań Główny", 0, "")),
+            times, emptyList()
+        )
+    }
+
+    @Test
+    fun nightLoop_firstArrivalAtDestinationPlatformCountsAsOneStop() {
+        val graph = nightLoop226()
+        for (start in listOf(sec(0, 33), sec(1, 29))) {
+            val results = engine.searchUpcomingJourneys(
+                graph, "RKAP06", 52.406664, 16.913377, "MT71", start, limit = 8
+            )
+            val journey = results.single()
+            val leg = journey.transitLegs.single()
+            assertEquals("RKAP72", leg.boardingStop.stopId)
+            assertEquals("MT72", leg.alightingStop.stopId)
+            assertEquals(sec(1, 30), journey.departureTimeSec)
+            assertEquals(sec(1, 31), journey.arrivalTimeSec)
+            assertEquals(1, leg.stopsPassed)
+            assertEquals(listOf(1), journey.ticketRecommendation.pekaStopGroups)
+        }
+    }
+
+    @Test
+    fun nightLoop_skipsFirstPlatformWhenDropOffIsForbidden() {
+        val journey = engine.searchFromStop(
+            nightLoop226(firstDropOffAllowed = false), "RKAP06", "MT71", sec(1, 29)
+        ).single()
+        assertEquals("MT02", journey.transitLegs.single().alightingStop.stopId)
+        assertEquals(sec(2, 17), journey.arrivalTimeSec)
     }
 
     @Test

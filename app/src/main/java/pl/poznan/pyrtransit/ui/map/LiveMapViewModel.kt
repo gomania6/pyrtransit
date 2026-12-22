@@ -22,7 +22,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.location.LocationProvider
 import pl.poznan.pyrtransit.data.location.UserLocation
-import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
@@ -37,7 +36,6 @@ import pl.poznan.pyrtransit.domain.routing.StopVirtualBoardBuilder
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.domain.routing.VehiclePositionHistoryTracker
 import pl.poznan.pyrtransit.domain.routing.VehicleUpcomingStop
-import java.io.File
 
 enum class LiveMapVehicleFilter {
     ALL,
@@ -90,7 +88,6 @@ data class LiveMapLineSuggestion(
 
 @Immutable
 data class LiveMapUiState(
-    val localMapFile: File? = null,
     val userLocation: UserLocation? = null,
     val filter: LiveMapVehicleFilter = LiveMapVehicleFilter.ALL,
     val lineQuery: String = "",
@@ -116,15 +113,12 @@ data class LiveMapUiState(
 class LiveMapViewModel(
     private val realtimeRepository: RealtimeRepository,
     private val transitGraphRepository: TransitGraphRepository,
-    private val mapDownloader: MapDownloader,
     private val locationProvider: LocationProvider,
     private val salesPointsRepository: SalesPointsRepository
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(
-        LiveMapUiState(
-            localMapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
-        )
+        LiveMapUiState()
     )
     val uiState: StateFlow<LiveMapUiState> = _uiState.asStateFlow()
 
@@ -376,8 +370,7 @@ class LiveMapViewModel(
 
     fun refreshNow() {
         viewModelScope.launch {
-            val latestMapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
-            _uiState.update { it.copy(isRefreshing = true, localMapFile = latestMapFile) }
+            _uiState.update { it.copy(isRefreshing = true) }
             suspendRunCatching { realtimeRepository.refreshOnce() }
             if (_uiState.value.selectedStopBoard != null) {
                 refreshSelectedStopBoard(silent = true)
@@ -386,10 +379,6 @@ class LiveMapViewModel(
         }
     }
 
-    fun refreshLocalMapFile() {
-        val latestMapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
-        _uiState.update { it.copy(localMapFile = latestMapFile) }
-    }
 
     fun refreshUserLocation(onLocated: (UserLocation) -> Unit = {}) {
         viewModelScope.launch {

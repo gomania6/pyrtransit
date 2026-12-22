@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`, отображаемое имя — **PyrTransit**, `versionCode = 65`, `versionName = "1.0.64.191226"`)
+- **Package / Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`, отображаемое имя — **PyrTransit**, `versionCode = 78`, `versionName = "1.0.77.221226"`)
 - **Changelog:** история изменений по версиям и датам ведётся в [changelog.md](changelog.md) — при каждом значимом изменении или обновлении версии ИИ обязан добавлять туда запись и обновлять `versionCode`/`versionName`.
 - **SDK:** `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`
 - **Сборка и среда (ВАЖНО):**
@@ -38,7 +38,7 @@
     - `schedule-latest`: `version.json`, `raptor_engine.bin.gz`, `ui_meta.db.gz`.
     - `map-v1`: `map_version.json`, `poznan.pmtiles`, `pedestrian_graph.bin.gz`, `poznan_addresses.db.gz`.
 - `RoutingConfig.kt`:
-  - Централизованный конфиг движка маршрутизации: пешие радиусы (`MAX_INITIAL_WALK_METERS = 800.0`, `MAX_FINAL_WALK_METERS = 800.0`, `WALK_SPEED_MPS = 1.35` (~4.86 км/ч), `STOP_CLUSTER_RADIUS_METERS = 350.0`, `RAIL_ENDPOINT_CLUSTER_RADIUS_METERS = 700.0`), раунды и пересадки (`MAX_ROUNDS = 4` до 3 пересадок, `RANGE_RAPTOR_WINDOW_SEC = 45 * 60`, `MAX_RANGE_PROBES = 10`, `PARETO_BAG_CAPACITY = 3`, `MAX_RESULTS_COUNT = 8`, `MAX_MODAL_ALT_DELAY_SEC = 90 * 60`), пороги анти-объезда и веса режимов `BEST` / `CONVENIENT` / `FASTEST`.
+  - Централизованный конфиг движка маршрутизации: пешие радиусы (`MAX_INITIAL_WALK_METERS = 1200.0`, `MAX_FINAL_WALK_METERS = 1200.0`, `WALK_SPEED_MPS = 1.12` (~4.03 км/ч), `STOP_CLUSTER_RADIUS_METERS = 350.0`, `RAIL_ENDPOINT_CLUSTER_RADIUS_METERS = 700.0`), раунды и пересадки (`MAX_ROUNDS = 4` до 3 пересадок, `RANGE_RAPTOR_WINDOW_SEC = 45 * 60`, `MAX_RANGE_PROBES = 10`, `PARETO_BAG_CAPACITY = 3`, `MAX_RESULTS_COUNT = 8`, `MAX_MODAL_ALT_DELAY_SEC = 90 * 60`), пороги анти-объезда и веса режимов `BEST` / `CONVENIENT` / `FASTEST` / `FEWER_TRANSFERS`.
 - `ZtmTariffConfig.kt` + `ZtmTicketCalculator.kt`:
   - Временные билеты ZTM (15 / 45 / 90 мин / 24 ч, Normalny и Ulgowy, буфер +5 мин и опоздания).
   - PEKA tPortmonetka с учётом правила продолжения тарифа при пересадке `≤ 20 мин` (`pekaStopGroups`).
@@ -76,28 +76,29 @@
 
 ### D. Движок маршрутизации RAPTOR (`domain/routing/` и `domain/traffic/`)
 - Единый интерфейс `RaptorSchedule` (`MmapRaptorSchedule` в продакшене, `RaptorData` в тестах/fallback), `RaptorEngine.kt` + вынесенный zero-allocation буфер `RaptorScratch.kt` (`FlatLabelArena`, `RaptorScratch`), 3-критериальная Парето-оптимальность `(время прибытия + пересадки + суммарное время пешком)`, 45-минутное окно Range-RAPTOR, ночные рейсы `24:00+` вчерашних суток (`prev_`).
-- **Stop Cluster & `PoznanHubTransferMatrix`:** кластеры 350 м / 700 м для ж/д станций, поиск от адреса/карты до 800 м по `PedestrianGraph`, буферы узлов Познани (`Rondo Kaponiera`, `Poznań Główny` / `Dworzec Zachodni`, `Rondo Rataje`, `Rondo Śródka`, `Górczyn PKM`, `Głogowska/Hetmańska`, `Most Teatralny`, `Ogrody`).
-- **Обобщённая стоимость и очистка выдачи (`GeneralizedCostRanker`):** режимы `BEST` / `CONVENIENT` / `FASTEST`, защита прямых рейсов, отсечение ушедших рейсов старше `-5 мин`, подавление микро-подскоков (`< 5 мин`) и лишних пересадок, анти-объезд, дедупликация цепочек, выдача по умолчанию **8 маршрутов**.
+- **Stop Cluster & `PoznanHubTransferMatrix`:** кластеры 350 м / 700 м для ж/д станций, настраиваемое время подхода от адреса/карты 5–30 мин по `PedestrianGraph`, буферы узлов Познани (`Rondo Kaponiera`, `Poznań Główny` / `Dworzec Zachodni`, `Rondo Rataje`, `Rondo Śródka`, `Górczyn PKM`, `Głogowska/Hetmańska`, `Most Teatralny`, `Ogrody`).
+- **Обобщённая стоимость и очистка выдачи (`GeneralizedCostRanker`):** режимы `BEST` / `CONVENIENT` / `FASTEST` / `FEWER_TRANSFERS`, защита прямых рейсов, отсечение ушедших рейсов старше `-5 мин`, подавление микро-подскоков (`< 5 мин`) и лишних пересадок, анти-объезд, дедупликация цепочек, выдача по умолчанию **8 маршрутов**.
 - **Прогнозирование пробок (`TrafficAnalyzer.kt`):** `CorridorTrafficAnalyzer` (медианная задержка попутных автобусов из GTFS-RT `>= 4 мин`) + `RushHourTrafficProfile` (утренние/вечерние часы пик Пн–Пт для пригородных/магистральных автобусных коридоров) + `JourneyTrafficEvaluator` (предупреждения на карточках и в деталях).
 
 ### E. UI (`ui/`) — 5 языков (`PL / EN / RU / UK / DE` в `AppStrings.kt`) + `AppLanguage.SYSTEM`
 - **Локализация:** `AppLanguage.SYSTEM` по умолчанию (считывает системную локаль Android с fallback на `PL`).
 - **Иконки:** адаптивная иконка лаунчера из `icon/pyricon.png` (`#0D3D27`) и логотип `ic_pyrtransit_logo.png` из `icon/pyriconnogreen.png`.
-- **`OnboardingScreen` / `OnboardingViewModel`:** загрузка гибридного расписания (`raptor_engine.bin` + `ui_meta.db`) и офлайн-карты (`poznan.pmtiles` + OSM-паки).
+- **`OnboardingScreen` / `OnboardingViewModel`:** на первом запуске расписание и карта загружаются параллельно. В одной карточке показан общий прогресс трёх этапов с равными весами. Третий этап учитывает два отдельных файла (адреса и пешеходный граф). Скорость и оценка времени относятся к PMTiles. По умолчанию карта ждёт безлимитную сеть, можно разово разрешить мобильную. После готовности расписания можно продолжить в фоне. Уведомления о ходе и результате используют канал offline_map_download. Скорость и оценку остатка считает MapDownloadMeter. Закрытый BroadcastReceiver MapDownloadControl обрабатывает паузу и возобновление с проверкой ID задачи и сохранением ограничения сети. Уникальная задача WorkManager `MapDownloadWorker` поддерживает докачку PMTiles и обновляет OSM-паки. При отсутствии `map_version.json` SHA-256 берётся из метаданных файлов релиза GitHub.
 - **`HomeScreen` / `HomeViewModel` / `RecentPlaceRanker`:** чистый режим поиска с разделителями, кнопка выбора на карте внутри поля ввода (`MapLocationPickerDialog` с примагничиванием к остановкам в радиусе 20 м и тактильным откликом), 3-барабанный выбор даты/времени, быстрые маршруты и история.
 - **`RouteResultsScreen` / `RouteResultsViewModel`:** 8 маршрутов, реверс маршрута (`⇅`) в шапке без возврата на главный экран, свайпы «ранее/позже», бейджи `Отъезжает` / `<1 мин`, `⚠ Пробки`, живые задержки.
 - **`RouteDetailsScreen` / `RouteDetailsViewModel`:** таймлайн на 90% ширины с видимой полоской карты слева, с переключением на карту и сохранением прокрутки, пересадка без отдельной карточки с пунктиром между временем прибытия и отправления, разбивка времени пересадки на переход и ожидание (`TransferTiming`), контрастная палитра сегментов (в т.ч. фиолетовый 4-й сегмент), `ShapeSlicer` (сплошной активный участок поверх полупрозрачных хвостов `alpha = 0.35`), оффлайн-карта `OfflineMapStyleHelper` (лимит 30/60 FPS), строго 1 маркер транспорта на сегмент, кнопка сопровождения в TopAppBar.
 - **`TimetablesScreen` / `TimetablesViewModel`:** вкладки «Трамваи | Автобусы | Поезда», «Список | Карта», *kursy wariantowe* (индексы `ᵃ`, `ᵇ` и легенда), до 4 недавних линий, шторка объявлений ZTM (*Komunikaty*) с кликабельными ссылками и линиями.
 - **`LiveMapScreen` / `LiveMapViewModel` / `StopBoardBottomSheet`:** живая оффлайн-карта транспорта из GTFS-RT с фильтрами, умным поиском линии (точное совпадение в приоритете, префиксный fallback и ряд кликабельных чипов-подсказок), слоем объединённых остановок (1 кружок на одно название в радиусе 650 м) и живым виртуальным табло с 15-секундным автообновлением, 30-секундным отсечением ушедших рейсов, кнопкой обновления, фильтром по линиям, значком зоны и отображением задержек / опережения (`-X min (przed czasem)`).
-- **`SettingsScreen` / `SettingsViewModel`:** двухуровневая структура (`AnimatedContent` + `BackHandler`): на верхнем уровне настройки поездок/тарифов/фильтров, ниже подэкраны уведомлений и смарт-часов, карты и геолокации, базы расписаний и данных, языка и оформления, информации о приложении.
+- **`SettingsScreen` / `SettingsViewModel`:** двухуровневая структура (`AnimatedContent` + `BackHandler`): отдельный экран поездок, тарифов и фильтров доступен из «Опций», результатов и настроек. Другие подэкраны для уведомлений и смарт-часов, карты и геолокации, базы расписаний и данных, языка и оформления, информации о приложении.
 
 ---
 
-## 3. Текущий статус (проверено 2026-12-19)
-- **Юнит-тесты:** **291/291 passed** (`.\gradlew.bat :app:testDebugUnitTest`, 45 тестовых классов; 0 failures, 0 errors, 0 skipped).
-- **Android Lint:** 0 ошибок (`lintDebug`).
-- **Python-сборщики:** `python -m py_compile scripts/*.py` + `python scripts/build_gtfs_db.py --self-test` + `python scripts/build_osm_offline_data.py --self-test` + `python -m unittest discover -s scripts -p "test_*.py"` прошли.
-- **Релизная сборка:** для версии `1.0.64.191226` (`versionCode = 65`) собраны `app/build/outputs/apk/release/app-release.apk` (`lintVitalRelease` + R8 + `verifyThirdPartyLicenses`, подпись v2 проверена).
+## 3. Текущий статус (2026-12-22)
+- **Юнит-тесты:** **316/316 passed** (`.\gradlew.bat :app:testDebugUnitTest`, 50 тестовых классов, 0 failures, 0 errors, 0 skipped).
+- **Android Lint (2026-12-19):** 0 ошибок (`lintDebug`).
+- **Python-сборщики (2026-12-19):** `python -m py_compile scripts/*.py` + `python scripts/build_gtfs_db.py --self-test` + `python scripts/build_osm_offline_data.py --self-test` + `python -m unittest discover -s scripts -p "test_*.py"` прошли.
+- **Релизная сборка:** для версии `1.0.77.221226` (`versionCode = 78`) собран `app/build/outputs/apk/release/app-release.apk`, подпись v2 проверена через apksigner.
+- **Предыдущий AAB:** для версии `1.0.73.221226` (`versionCode = 74`) собран `app/build/outputs/bundle/release/PyrTransit-1.0.73.221226-v74.aab` (`:app:bundleRelease`, R8, подпись проверена через jarsigner).
 
 ---
 

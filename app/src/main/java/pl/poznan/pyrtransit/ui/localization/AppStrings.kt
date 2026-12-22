@@ -565,11 +565,13 @@ data class AppStrings(
 
     fun routePreferenceName(pref: RoutePreference): String = when (pref) {
         RoutePreference.CONVENIENT -> routeConvenient
+        RoutePreference.FEWER_TRANSFERS -> fewerTransfers
         RoutePreference.BEST -> routeBest
         RoutePreference.FASTEST -> routeFastest
     }
 
     fun routePreferenceDesc(pref: RoutePreference): String = when (pref) {
+        RoutePreference.FEWER_TRANSFERS -> fewerTransfersDesc
         RoutePreference.CONVENIENT -> routeConvenientDesc
         RoutePreference.BEST -> routeBestDesc
         RoutePreference.FASTEST -> routeFastestDesc
@@ -660,16 +662,7 @@ private val RussianStrings = AppStrings(
     delayEarly = { "$it мин раньше" },
 
     routeSearchTitle = "Поиск маршрута",
-    foundVariantsMeta = { n ->
-        val mod100 = n % 100
-        val mod10 = n % 10
-        when {
-            mod100 in 11..14 -> "Найдено $n вариантов"
-            mod10 == 1 -> "Найден $n вариант"
-            mod10 in 2..4 -> "Найдено $n варианта"
-            else -> "Найдено $n вариантов"
-        }
-    },
+    foundVariantsMeta = { n -> "Маршруты: $n" },
     recalculate = "Пересчитать",
     tripFiltersTooltip = "Настройки поездки",
     loadEarlierDeparted = "Показать ранее (уже отъехавшие)",
@@ -1025,16 +1018,7 @@ private val UkrainianStrings = AppStrings(
     delayEarly = { "$it хв раніше" },
 
     routeSearchTitle = "Пошук маршруту",
-    foundVariantsMeta = { n ->
-        val mod100 = n % 100
-        val mod10 = n % 10
-        when {
-            mod100 in 11..14 -> "Знайдено $n варіантів"
-            mod10 == 1 -> "Знайдено $n варіант"
-            mod10 in 2..4 -> "Знайдено $n варіанти"
-            else -> "Знайдено $n варіантів"
-        }
-    },
+    foundVariantsMeta = { n -> "Маршрути: $n" },
     recalculate = "Перерахувати",
     tripFiltersTooltip = "Налаштування поїздки",
     loadEarlierDeparted = "Показати раніше (вже від'їхали)",
@@ -1436,16 +1420,7 @@ private val PolishStrings = AppStrings(
     delayEarly = { "$it min wcześniej" },
 
     routeSearchTitle = "Wyszukiwanie trasy",
-    foundVariantsMeta = { n ->
-        val mod100 = n % 100
-        val mod10 = n % 10
-        when {
-            n == 1 -> "Znaleziono 1 połączenie"
-            mod100 in 12..14 -> "Znaleziono $n połączeń"
-            mod10 in 2..4 -> "Znaleziono $n połączenia"
-            else -> "Znaleziono $n połączeń"
-        }
-    },
+    foundVariantsMeta = { n -> "Trasy: $n" },
     recalculate = "Przelicz",
     tripFiltersTooltip = "Ustawienia podróży",
     loadEarlierDeparted = "Pokaż wcześniejsze (już odjechały)",
@@ -1866,7 +1841,7 @@ private val EnglishStrings = AppStrings(
     delayEarly = { "$it min early" },
 
     routeSearchTitle = "Route search",
-    foundVariantsMeta = { n -> if (n == 1) "Found 1 route" else "Found $n routes" },
+    foundVariantsMeta = { n -> "Routes: $n" },
     recalculate = "Recalculate",
     tripFiltersTooltip = "Trip settings",
     loadEarlierDeparted = "Show earlier (already departed)",
@@ -2261,7 +2236,7 @@ private val GermanStrings = AppStrings(
     delayEarly = { "$it Min. früher" },
 
     routeSearchTitle = "Routensuche",
-    foundVariantsMeta = { n -> if (n == 1) "1 Verbindung gefunden" else "$n Verbindungen gefunden" },
+    foundVariantsMeta = { n -> "Routen: $n" },
     recalculate = "Neu berechnen",
     tripFiltersTooltip = "Fahrtoptionen",
     loadEarlierDeparted = "Frühere zeigen (bereits abgefahren)",
@@ -2608,20 +2583,20 @@ val AppStrings.onboardingSetupTitle: String
 
 val AppStrings.onboardingStepMap: String
     get() = when (localeTag) {
-        "ru" -> "Шаг 1/2: Загрузка офлайн-карты…"
-        "uk" -> "Крок 1/2: Завантаження офлайн-карти…"
-        "pl" -> "Krok 1/2: Pobieranie mapy offline…"
-        "de" -> "Schritt 1/2: Offline-Karte wird geladen…"
-        else -> "Step 1/2: Downloading offline map…"
+        "ru" -> "Шаг 2/2: Загрузка офлайн-карты…"
+        "uk" -> "Крок 2/2: Завантаження офлайн-карти…"
+        "pl" -> "Krok 2/2: Pobieranie mapy offline…"
+        "de" -> "Schritt 2/2: Offline-Karte wird geladen…"
+        else -> "Step 2/2: Downloading offline map…"
     }
 
 val AppStrings.onboardingStepGtfs: String
     get() = when (localeTag) {
-        "ru" -> "Шаг 2/2: Загрузка расписания ZTM…"
-        "uk" -> "Крок 2/2: Завантаження розкладу ZTM…"
-        "pl" -> "Krok 2/2: Pobieranie rozkładu ZTM…"
-        "de" -> "Schritt 2/2: ZTM-Fahrplan wird geladen…"
-        else -> "Step 2/2: Downloading ZTM schedule…"
+        "ru" -> "Шаг 1/2: Загрузка расписания ZTM…"
+        "uk" -> "Крок 1/2: Завантаження розкладу ZTM…"
+        "pl" -> "Krok 1/2: Pobieranie rozkładu ZTM…"
+        "de" -> "Schritt 1/2: ZTM-Fahrplan wird geladen…"
+        else -> "Step 1/2: Downloading ZTM schedule…"
     }
 
 val AppStrings.onboardingStepDone: String

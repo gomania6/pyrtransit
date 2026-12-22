@@ -63,6 +63,9 @@ class SettingsViewModel(
     private val salesPointsRepository: SalesPointsRepository
 ) : ViewModel() {
 
+    val routeSearchCount = preferencesRepository.routeSearchCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0L)
+
     val appSettings: StateFlow<AppSettings> = preferencesRepository.appSettings
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
@@ -112,12 +115,13 @@ class SettingsViewModel(
                 }
             val feedVersion = meta?.feedVersion.orEmpty()
             val mapFile = mapDownloader.getLocalMapFile()
-            val mapMb = if (mapFile.exists() && mapFile.length() > 0L) {
+            val validMap = suspendRunCatching { mapDownloader.isMapDownloaded() }.getOrDefault(false)
+            val mapMb = if (validMap) {
                 String.format(Locale.US, "%.1f", mapFile.length() / (1024.0 * 1024.0))
             } else {
                 null
             }
-            val mapDate = meta?.mapUpdatedDate?.take(10)?.ifBlank { null }
+            val mapDate = if (!validMap) "—" else meta?.mapUpdatedDate?.take(10)?.ifBlank { null }
                 ?: if (mapFile.exists() && mapFile.length() > 0L) {
                     java.time.Instant.ofEpochMilli(mapFile.lastModified())
                         .atZone(TransitTime.WARSAW_ZONE)
@@ -199,8 +203,8 @@ class SettingsViewModel(
         viewModelScope.launch { preferencesRepository.toggleTransportMode(mode) }
     }
 
-    fun setExcludeBuses(exclude: Boolean) {
-        viewModelScope.launch { preferencesRepository.setExcludeBuses(exclude) }
+    fun setPreferredTransport(mode: TransportMode?) {
+        viewModelScope.launch { preferencesRepository.setPreferredTransport(mode) }
     }
 
     fun addExcludedLine(line: String) {

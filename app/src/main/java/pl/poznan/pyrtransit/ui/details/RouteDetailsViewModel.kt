@@ -22,7 +22,6 @@ import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.gtfs.GeoUtils
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
-import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
@@ -40,7 +39,6 @@ import pl.poznan.pyrtransit.domain.sales.JourneySalesPointHint
 import pl.poznan.pyrtransit.domain.sales.SalesPointFinder
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import pl.poznan.pyrtransit.domain.traffic.CorridorTrafficSnapshot
-import java.io.File
 
 /**
  * Адаптивная высококонтрастная палитра сегментов маршрута PyrTransit:
@@ -103,7 +101,6 @@ data class RouteDetailsUiState(
     val walkPolylines: List<List<Pair<Double, Double>>> = emptyList(),
     /** Альтернативные линии и примерный интервал для каждого транзитного сегмента (ключ = tripId) */
     val legInsights: Map<String, TransitLegInsight> = emptyMap(),
-    val localMapFile: File? = null,
     /** Активные билетоматы и пункты продаж ZTM для слоя `sales-points-layer` */
     val salesPoints: List<SalesPoint> = emptyList(),
     /** Ближайший активный билетомат/пункт продаж у посадки (<=300 м) или пересадки (<=200 м) */
@@ -119,7 +116,6 @@ data class RouteDetailsUiState(
 class RouteDetailsViewModel(
     private val transitGraphRepository: TransitGraphRepository,
     private val realtimeRepository: RealtimeRepository,
-    private val mapDownloader: MapDownloader,
     private val pedestrianRouter: PedestrianRouter,
     private val preferencesRepository: PreferencesRepository,
     private val salesPointsRepository: SalesPointsRepository
@@ -366,7 +362,6 @@ class RouteDetailsViewModel(
     private fun loadSelectedJourney() {
         viewModelScope.launch {
             val journey = transitGraphRepository.selectedJourney.value
-            val mapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
 
             val activeLines = ArrayList<RouteShapePolyline>()
             val outsideLines = ArrayList<RouteShapePolyline>()
@@ -465,7 +460,6 @@ class RouteDetailsViewModel(
                     outsidePolylines = outsideLines,
                     walkPolylines = walkLines,
                     legInsights = insights,
-                    localMapFile = mapFile,
                     salesPoints = currentPoints,
                     nearbySalesPoint = initialHint,
                     salesPointsByStopId = initialByStop

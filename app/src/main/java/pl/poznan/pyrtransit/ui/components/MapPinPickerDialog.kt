@@ -117,7 +117,6 @@ import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
 import pl.poznan.pyrtransit.ui.map.MapLibrePowerHelper
 import pl.poznan.pyrtransit.ui.map.PyrMapMarkerHelper
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
-import java.io.File
 import java.util.Locale
 
 private const val SOURCE_PIN_PICKER_STOPS = "pyrtransit-pin-picker-stops-source"
@@ -142,7 +141,6 @@ data class MapPinSelection(
 @Composable
 fun MapPinPickerDialog(
     title: String,
-    localMapFile: File?,
     initialLat: Double,
     initialLon: Double,
     initialName: String = "",
@@ -155,6 +153,11 @@ fun MapPinPickerDialog(
     onDelete: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    val localMapFile = rememberOfflineMap()
+    if (localMapFile == null) {
+        MapRequiredDialog(onDismiss)
+        return
+    }
     val s = LocalStrings.current
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -298,7 +301,7 @@ fun MapPinPickerDialog(
     val showLandmarks = LocalShowMapLandmarks.current
     val maxMapFps = LocalMapMaxFps.current
     val latestMaxFps by rememberUpdatedState(maxMapFps)
-    val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
+    val styleJson = remember(localMapFile.absolutePath, isDarkTheme) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
     }
     val density = LocalDensity.current

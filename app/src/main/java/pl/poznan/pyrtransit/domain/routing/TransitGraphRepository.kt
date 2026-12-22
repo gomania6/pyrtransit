@@ -42,7 +42,8 @@ import java.time.temporal.TemporalAdjusters
 class TransitGraphRepository(
     private val databaseHolder: DatabaseHolder,
     private val uiMetaDatabase: UiMetaDatabase? = null,
-    private val realtimeRepository: RealtimeRepository? = null
+    private val realtimeRepository: RealtimeRepository? = null,
+    private val onUserSearch: suspend () -> Unit = {}
 ) {
     private val dao get() = databaseHolder.dao
     private val mutex = Mutex()
@@ -173,6 +174,18 @@ class TransitGraphRepository(
         // Не удаляем сессионный LRU-кэш (`routeCache` / `cachedRouteResults`) при возврате и повторном
         // выборе маршрута: актуальность и Stale-While-Revalidate управляются по TTL в `RaptorRouteCache`.
         _activeSearchRequest.value = request
+        recordUserSearch()
+    }
+
+    // Считаем намерение пользователя один раз, независимо от кэша и повторных расчётов движка.
+    fun recordUserSearch() {
+        cacheIoScope.launch {
+            try {
+                onUserSearch()
+            } catch (error: java.io.IOException) {
+                android.util.Log.w("PyrTransit", "Не удалось записать счётчик поисков", error)
+            }
+        }
     }
 
     private fun isHybridFilesPresent(): Boolean {

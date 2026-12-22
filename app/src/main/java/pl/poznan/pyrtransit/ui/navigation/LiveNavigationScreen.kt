@@ -1,5 +1,7 @@
 package pl.poznan.pyrtransit.ui.navigation
 
+import pl.poznan.pyrtransit.ui.components.MapInstallPanel
+import pl.poznan.pyrtransit.ui.components.rememberOfflineMap
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -1389,6 +1391,11 @@ private fun LiveNavigationMapView(
     followCamera: Boolean,
     onUserDragMap: () -> Unit
 ) {
+    val localMapFile = rememberOfflineMap()
+    if (localMapFile == null) {
+        MapInstallPanel(Modifier.fillMaxSize())
+        return
+    }
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val showLandmarks = LocalShowMapLandmarks.current
@@ -1425,9 +1432,9 @@ private fun LiveNavigationMapView(
         }
     )
 
-    val styleJson = remember(mapData.localMapFile?.absolutePath, isDark) {
+    val styleJson = remember(localMapFile.absolutePath, isDark) {
         OfflineMapStyleHelper.buildOfflineMapStyleJson(
-            localMapFile = mapData.localMapFile,
+            localMapFile = localMapFile,
             isDarkTheme = isDark
         )
     }

@@ -142,7 +142,6 @@ import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.NightBusOnWhite
 import pl.poznan.pyrtransit.ui.theme.NightBusWhite
 import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
-import java.io.File
 import java.time.LocalTime
 import java.util.Locale
 
@@ -323,7 +322,6 @@ fun TimetablesScreen(
                     if (state.selectedRoute != null) {
                         RouteStopsView(
                             state = state,
-                            localMapFile = remember(state.selectedRoute?.routeId) { viewModel.getLocalMapFile() },
                             onSelectDayType = viewModel::selectDayType,
                             onSelectDirection = viewModel::selectDirection,
                             onSelectStop = viewModel::selectStop,
@@ -693,7 +691,6 @@ private fun ScheduleStopSearchCard(
 @Composable
 private fun RouteStopsView(
     state: TimetablesUiState,
-    localMapFile: File?,
     onSelectDayType: (TimetableDayType) -> Unit,
     onSelectDirection: (Int) -> Unit,
     onSelectStop: (StaticStopTimetable) -> Unit,
@@ -874,7 +871,6 @@ private fun RouteStopsView(
                 stops = currentDir.stops,
                 routePolyline = currentDir.routeShapePoints,
                 lineColorHex = lineColorHex,
-                localMapFile = localMapFile,
                 onSelectStop = onSelectStop,
                 modifier = Modifier.fillMaxSize()
             )

@@ -10,6 +10,7 @@ import pl.poznan.pyrtransit.domain.model.JourneyAlternativeTag
 import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.RoutePreference
 import pl.poznan.pyrtransit.domain.model.TransitJourney
+import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.model.TripSettings
 import pl.poznan.pyrtransit.domain.tariff.ZtmTicketCalculator
 import java.time.LocalDate
@@ -38,6 +39,9 @@ object GeneralizedCostRanker {
         val transferPenaltyMinutes: Double
     )
 
+    // Бонус один на весь маршрут, чтобы пересадки не увеличивали приоритет.
+    internal const val MODE_PREFERENCE_MINUTES = 2.0
+
     fun coefficientsFor(preference: RoutePreference): CostCoefficients = when (preference) {
         RoutePreference.BEST -> CostCoefficients(
             walkMultiplier = RoutingConfig.INITIAL_WALK_WEIGHT,
@@ -47,6 +51,7 @@ object GeneralizedCostRanker {
             walkMultiplier = RoutingConfig.WALK_WEIGHT_CONVENIENT,
             transferPenaltyMinutes = RoutingConfig.TRANSFER_PENALTY_CONVENIENT_SEC / 60.0
         )
+        RoutePreference.FEWER_TRANSFERS -> CostCoefficients(walkMultiplier = 1.0, transferPenaltyMinutes = 12.0)
         RoutePreference.FASTEST -> CostCoefficients(
             walkMultiplier = RoutingConfig.WALK_WEIGHT_FASTEST,
             transferPenaltyMinutes = RoutingConfig.TRANSFER_PENALTY_FASTEST_SEC / 60.0
@@ -214,6 +219,11 @@ object GeneralizedCostRanker {
             base -= preferredMatches * 1.5
         }
         val transit = journey.transitLegs
+        settings.preferredTransport?.let { mode ->
+            if (transit.isNotEmpty() && transit.all { TransportMode.forRouteType(it.routeType) == mode }) {
+                base -= MODE_PREFERENCE_MINUTES
+            }
+        }
         if (transit.any { it.isRail } && RoutingConfig.RAIL_MODE_BONUS_SEC > 0) {
             base -= RoutingConfig.RAIL_MODE_BONUS_SEC / 60.0
         } else if (transit.isNotEmpty() && transit.all { it.isTram } && RoutingConfig.TRAM_MODE_BONUS_SEC > 0) {
@@ -1034,7 +1044,9 @@ object GeneralizedCostRanker {
                     val bestWindowNearbyArrivalSec = nearbyInWindow.minOf { it.arrivalTimeSec }
                     val savesEnoughTime = j.arrivalTimeSec < bestWindowNearbyArrivalSec - RoutingConfig.LONG_WALK_MIN_ARRIVAL_GAIN_SEC
                     val beatsByGeneralizedCost = score(j, settings) < nearbyInWindow.minOf { score(it, settings) }
-                    savesEnoughTime || beatsByGeneralizedCost
+                    val avoidsTransfer = settings.routePreference == RoutePreference.FEWER_TRANSFERS &&
+                        nearbyInWindow.all { it.transferCount > j.transferCount }
+                    avoidsTransfer || savesEnoughTime || beatsByGeneralizedCost
                 }
             }
             if (!keep) {

@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.data.local.PreferencesRepository
-import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeRepository
@@ -36,7 +35,6 @@ import pl.poznan.pyrtransit.domain.routing.ShapeSlicer
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
 import pl.poznan.pyrtransit.ui.details.RouteLegColors
 import pl.poznan.pyrtransit.ui.details.RouteShapePolyline
-import java.io.File
 import java.time.LocalTime
 import java.time.ZoneId
 
@@ -54,7 +52,6 @@ data class LiveNavigationMapData(
     val walkPolylines: List<List<Pair<Double, Double>>> = emptyList(),
     val corridorPolylines: List<RouteShapePolyline> = emptyList(),
     val corridorLineNames: List<String> = emptyList(),
-    val localMapFile: File? = null
 )
 
 @Immutable
@@ -71,7 +68,6 @@ class LiveNavigationViewModel(
     private val transitGraphRepository: TransitGraphRepository,
     private val realtimeRepository: RealtimeRepository,
     private val preferencesRepository: PreferencesRepository,
-    private val mapDownloader: MapDownloader
 ) : ViewModel() {
 
     val navigationState: StateFlow<NavigationState> = stateMachine.state
@@ -89,9 +85,7 @@ class LiveNavigationViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AppSettings())
 
     private val _mapData = MutableStateFlow(
-        LiveNavigationMapData(
-            localMapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
-        )
+        LiveNavigationMapData()
     )
     val mapData: StateFlow<LiveNavigationMapData> = _mapData.asStateFlow()
 
@@ -281,7 +275,6 @@ class LiveNavigationViewModel(
     }
 
     private suspend fun loadMapPolylinesForJourney(journey: TransitJourney) {
-        val mapFile = mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
         val activeLines = ArrayList<RouteShapePolyline>()
         val fullShapes = HashMap<Int, List<Pair<Double, Double>>>()
         val walkLines = ArrayList<List<Pair<Double, Double>>>()
@@ -339,7 +332,6 @@ class LiveNavigationViewModel(
             walkPolylines = walkLines,
             corridorPolylines = emptyList(),
             corridorLineNames = emptyList(),
-            localMapFile = mapFile
         )
     }
 

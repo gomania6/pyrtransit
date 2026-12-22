@@ -1,7 +1,10 @@
 package pl.poznan.pyrtransit
 
+import kotlinx.coroutines.flow.first
 import android.Manifest
 import android.content.Context
+import pl.poznan.pyrtransit.widget.QuickWidget
+import pl.poznan.pyrtransit.data.local.QuickDestinationSlot
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
@@ -35,7 +38,10 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Map
@@ -138,11 +144,18 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var realtimeIntervalMs: Long = AppConfig.GTFS_RT_POLL_INTERVAL_MS
 
+    private val widgetSlot = MutableStateFlow<QuickDestinationSlot?>(null)
+
+    private fun readWidgetAction(intent: Intent) {
+        widgetSlot.value = QuickWidget.slotFor(intent.action)
+    }
+
     private val openLiveNavigationNonce = MutableStateFlow(0L)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        readWidgetAction(intent)
         if (intent.getBooleanExtra(TripNotificationManager.EXTRA_OPEN_LIVE_NAVIGATION, false)) {
             openLiveNavigationNonce.value += 1L
         }
@@ -151,6 +164,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (savedInstanceState == null) readWidgetAction(intent)
         if (intent?.getBooleanExtra(TripNotificationManager.EXTRA_OPEN_LIVE_NAVIGATION, false) == true) {
             openLiveNavigationNonce.value += 1L
         }
@@ -171,6 +185,8 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
+            // До завершения первого запуска расписанием управляет OnboardingViewModel.
+            if (!preferencesRepository.onboardingCompleted.first()) return@launch
             val status = transitGraphRepository.verifyLocalScheduleStatus()
             val loaded = if (status.isReady) transitGraphRepository.ensureLoadedForToday() else null
             if (status.isReady && loaded != null && loaded.stopCount > 0) {
@@ -192,7 +208,11 @@ class MainActivity : ComponentActivity() {
         // и сети билетоматов ZTM Poznań (раз в 7 дней) с учётом настройки «Автообновление только по Wi-Fi»
         lifecycleScope.launch(Dispatchers.IO) {
             val settings = preferencesRepository.getAppSettings()
-            if (settings.autoUpdateSchedule && isAutoUpdateNetworkAllowed(settings.autoUpdateWifiOnly)) {
+            // При первом запуске MapDownloadWorker сам обновит OSM после карты.
+            // Иначе загрузка адресов займёт общий mutex раньше основной карты.
+            if (settings.autoUpdateSchedule && isAutoUpdateNetworkAllowed(settings.autoUpdateWifiOnly) &&
+                preferencesRepository.onboardingCompleted.first()
+            ) {
                 mapDownloader.syncMapAndOsmPacksIfUpdated(
                     forceDownload = false,
                     onGraphUpdated = { pedestrianRouter.reloadGraphIfPresent() },
@@ -303,7 +323,9 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    RequestLocationPermissionOnce()
+                    if (onboardingDone != null) {
+                        RequestStartupPermissionsOnce(firstLaunch = onboardingDone == false)
+                    }
 
                     val readyToShowApp = hasEnteredApp ||
                         onboardingDone == false ||
@@ -317,9 +339,12 @@ class MainActivity : ComponentActivity() {
                         val initialDestination = remember {
                             if (onboardingDone == true) Routes.HOME else Routes.ONBOARDING
                         }
+                        val quickSlot by widgetSlot.collectAsStateWithLifecycle()
                         val openNavNonce by openLiveNavigationNonce.collectAsStateWithLifecycle()
                         PyrTransitNavGraph(
                             startDestination = initialDestination,
+                            widgetSlot = quickSlot,
+                            consumeWidget = { widgetSlot.value = null },
                             openLiveNavigationNonce = openNavNonce,
                             onConsumedOpenLiveNavigation = { openLiveNavigationNonce.value = 0L }
                         )
@@ -428,18 +453,21 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun RequestLocationPermissionOnce() {
+private fun RequestStartupPermissionsOnce(firstLaunch: Boolean) {
     val launcher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions(),
         onResult = { }
     )
     LaunchedEffect(Unit) {
-        launcher.launch(
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION
-            )
-        )
+        // Раздельные запросы при старте могут конфликтовать и вернуть пустой результат.
+        val permissions = buildList {
+            if (firstLaunch && android.os.Build.VERSION.SDK_INT >= 33) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            add(Manifest.permission.ACCESS_FINE_LOCATION)
+            add(Manifest.permission.ACCESS_COARSE_LOCATION)
+        }
+        launcher.launch(permissions.toTypedArray())
     }
 }
 
@@ -458,6 +486,8 @@ private object Routes {
 @Composable
 private fun PyrTransitNavGraph(
     startDestination: String,
+    widgetSlot: QuickDestinationSlot?,
+    consumeWidget: () -> Unit,
     openLiveNavigationNonce: Long = 0L,
     onConsumedOpenLiveNavigation: () -> Unit = {}
 ) {
@@ -465,6 +495,15 @@ private fun PyrTransitNavGraph(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
     val s = LocalStrings.current
+
+    LaunchedEffect(widgetSlot) {
+        if (widgetSlot != null && currentRoute != null && currentRoute != Routes.ONBOARDING && currentRoute != Routes.HOME) {
+            navController.navigate(Routes.HOME) {
+                popUpTo(Routes.HOME)
+                launchSingleTop = true
+            }
+        }
+    }
 
     LaunchedEffect(openLiveNavigationNonce) {
         if (openLiveNavigationNonce > 0L) {
@@ -491,17 +530,27 @@ private fun PyrTransitNavGraph(
         }
     }
 
-    if (isGlass) {
-        val navItems = remember(s) {
-            listOf(
-                LiquidGlassNavItem(Routes.HOME, s.navRoute, Icons.Default.Directions),
-                LiquidGlassNavItem(Routes.LIVE_MAP, s.navMap, Icons.Default.Map),
-                LiquidGlassNavItem(Routes.TIMETABLES, s.timetables, Icons.Default.Schedule),
-                LiquidGlassNavItem(Routes.SETTINGS_TAB, s.settings, Icons.Default.Tune)
-            )
-        }
-        val selectedIndex = navItems.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val navItems = remember(s) {
+        listOf(
+            LiquidGlassNavItem(Routes.HOME, s.navRoute, Icons.Default.Directions),
+            LiquidGlassNavItem(Routes.LIVE_MAP, s.navMap, Icons.Default.Map),
+            LiquidGlassNavItem(Routes.TIMETABLES, s.timetables, Icons.Default.Schedule),
+            LiquidGlassNavItem(Routes.SETTINGS_TAB, s.settings, Icons.Default.Tune)
+        )
+    }
+    val selectedIndex = navItems.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
 
+    val density = LocalDensity.current
+    val measurer = rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+    val widthDp = LocalConfiguration.current.screenWidthDp
+    val compactNav = remember(measurer, labelStyle, navItems, widthDp, density, isGlass) {
+        val tabWidth = (widthDp - if (isGlass) 44 else 0) / navItems.size
+        val available = with(density) { (tabWidth - 8).dp.roundToPx() }
+        navItems.any { measurer.measure(it.label, labelStyle, softWrap = false).size.width > available }
+    }
+
+    if (isGlass && !compactNav) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -514,6 +563,8 @@ private fun PyrTransitNavGraph(
                 PyrTransitNavHost(
                     navController = navController,
                     startDestination = startDestination,
+                    widgetSlot = widgetSlot,
+                    consumeWidget = consumeWidget,
                     tabRoutes = tabRoutes
                 )
             }
@@ -550,6 +601,14 @@ private fun PyrTransitNavGraph(
                     } else {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
+                    if (compactNav) {
+                        Text(
+                            text = navItems[selectedIndex].label,
+                            style = labelStyle,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        )
+                    }
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
                         tonalElevation = 0.dp
@@ -571,62 +630,15 @@ private fun PyrTransitNavGraph(
                                 indicatorColor = MaterialTheme.colorScheme.surfaceVariant
                             )
                         }
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.HOME,
-                            onClick = { navigateToTab(Routes.HOME) },
-                            icon = { Icon(Icons.Default.Directions, contentDescription = s.navRoute) },
-                            label = {
-                                Text(
-                                    text = s.navRoute,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.LIVE_MAP,
-                            onClick = { navigateToTab(Routes.LIVE_MAP) },
-                            icon = { Icon(Icons.Default.Map, contentDescription = s.navMap) },
-                            label = {
-                                Text(
-                                    text = s.navMap,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.TIMETABLES,
-                            onClick = { navigateToTab(Routes.TIMETABLES) },
-                            icon = { Icon(Icons.Default.Schedule, contentDescription = s.timetables) },
-                            label = {
-                                Text(
-                                    text = s.timetables,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors
-                        )
-                        NavigationBarItem(
-                            selected = currentRoute == Routes.SETTINGS_TAB,
-                            onClick = { navigateToTab(Routes.SETTINGS_TAB) },
-                            icon = { Icon(Icons.Default.Tune, contentDescription = s.settings) },
-                            label = {
-                                Text(
-                                    text = s.settings,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = navColors
-                        )
+                        navItems.forEach { item ->
+                            NavigationBarItem(
+                                selected = item.route == currentRoute,
+                                onClick = { navigateToTab(item.route) },
+                                icon = { Icon(item.icon, contentDescription = if (compactNav) item.label else null) },
+                                label = if (compactNav) null else { { Text(item.label) } },
+                                colors = navColors
+                            )
+                        }
                     }
                 }
             }
@@ -642,6 +654,8 @@ private fun PyrTransitNavGraph(
             PyrTransitNavHost(
                 navController = navController,
                 startDestination = startDestination,
+                widgetSlot = widgetSlot,
+                consumeWidget = consumeWidget,
                 tabRoutes = tabRoutes
             )
         }
@@ -652,6 +666,8 @@ private fun PyrTransitNavGraph(
 private fun PyrTransitNavHost(
     navController: androidx.navigation.NavHostController,
     startDestination: String,
+    widgetSlot: QuickDestinationSlot?,
+    consumeWidget: () -> Unit,
     tabRoutes: Set<String>
 ) {
     NavHost(
@@ -713,6 +729,8 @@ private fun PyrTransitNavHost(
 
                 composable(Routes.HOME) {
                     HomeScreen(
+                        widgetSlot = widgetSlot,
+                        consumeWidget = consumeWidget,
                         onOpenRouteResults = {
                             navController.navigate(Routes.RESULTS)
                         },
@@ -765,7 +783,7 @@ private fun PyrTransitNavHost(
 
                 composable(Routes.SETTINGS_PUSH) {
                     SettingsScreen(
-                        showBackButton = true,
+                        openTripSettings = true,
                         onBack = { navController.popBackStack() },
                         onOpenSyncAndMap = { navController.navigate(Routes.ONBOARDING) }
                     )

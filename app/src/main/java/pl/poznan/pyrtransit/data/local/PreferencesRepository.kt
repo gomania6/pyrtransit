@@ -33,6 +33,15 @@ import java.time.LocalTime
 // Персистентное имя DataStore сохраняем без изменений для миграции настроек пользователей.
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "offdojade_prefs")
 
+internal class RouteSearchCounter(private val store: DataStore<Preferences>) {
+    private val key = longPreferencesKey("route_search_count")
+    val count = store.data.map { it[key] ?: 0L }
+
+    suspend fun increment() {
+        store.edit { prefs -> prefs[key] = (prefs[key] ?: 0L) + 1L }
+    }
+}
+
 class PreferencesRepository(private val context: Context) {
 
     private val json = AppJson.default
@@ -104,6 +113,7 @@ class PreferencesRepository(private val context: Context) {
         val ROUTE_PREFERENCE = stringPreferencesKey("route_preference")
         val AVOID_TRANSFERS = booleanPreferencesKey("avoid_transfers")
         val ENABLED_TRANSPORT_MODES = stringSetPreferencesKey("enabled_transport_modes")
+        val PREFERRED_TRANSPORT = stringPreferencesKey("preferred_transport")
         val EXCLUDE_BUSES = booleanPreferencesKey("exclude_buses")
         val EXCLUDED_LINES = stringSetPreferencesKey("excluded_lines")
         val PREFERRED_LINES = stringSetPreferencesKey("preferred_lines")
@@ -134,6 +144,7 @@ class PreferencesRepository(private val context: Context) {
         val TRIP_ALERT_STOPS_BEFORE = intPreferencesKey("trip_alert_stops_before")
 
         // History
+        val FAVORITE_ROUTES = stringPreferencesKey("favorite_routes_json")
         val TRIP_HISTORY_JSON = stringPreferencesKey("trip_history_json")
         val RECENT_STOPS_JSON = stringPreferencesKey("recent_stops_json")
         val RECENT_PLACES_JSON = stringPreferencesKey("recent_places_json")
@@ -218,6 +229,21 @@ class PreferencesRepository(private val context: Context) {
 
     val favoriteStopIds: Flow<Set<String>> = context.dataStore.data.map { prefs ->
         prefs[Keys.FAVORITE_STOP_IDS] ?: emptySet()
+    }
+
+    private val searches = RouteSearchCounter(context.dataStore)
+    val routeSearchCount = searches.count
+    suspend fun recordRouteSearch() = searches.increment()
+
+    val favoriteRoutes: Flow<List<TripHistoryEntry>> = context.dataStore.data.map { prefs ->
+        prefs.decodeJsonList<TripHistoryEntry>(Keys.FAVORITE_ROUTES)
+    }
+
+    suspend fun setFavoriteRoute(id: String, entry: TripHistoryEntry?) {
+        context.dataStore.edit { prefs ->
+            val others = prefs.decodeJsonList<TripHistoryEntry>(Keys.FAVORITE_ROUTES).filterNot { it.id == id }
+            prefs[Keys.FAVORITE_ROUTES] = json.encodeToString(listOfNotNull(entry) + others)
+        }
     }
 
     val tripHistory: Flow<List<TripHistoryEntry>> = context.dataStore.data.map { prefs ->
@@ -376,6 +402,7 @@ class PreferencesRepository(private val context: Context) {
                 enabledTransportModes = enabledModes,
                 excludeBuses = prefs[Keys.EXCLUDE_BUSES] ?: false,
                 excludedLines = prefs[Keys.EXCLUDED_LINES] ?: emptySet(),
+                preferredTransport = prefs[Keys.PREFERRED_TRANSPORT]?.let { TransportMode.fromKey(it) },
                 preferredLines = prefs[Keys.PREFERRED_LINES] ?: emptySet(),
                 excludedZones = prefs[Keys.EXCLUDED_ZONES] ?: emptySet(),
                 excludedAgencies = prefs[Keys.EXCLUDED_AGENCIES] ?: emptySet(),
@@ -444,27 +471,17 @@ class PreferencesRepository(private val context: Context) {
                 }
             }
             prefs[Keys.ENABLED_TRANSPORT_MODES] = current.map { it.key }.toSet()
+            if (mode !in current && prefs[Keys.PREFERRED_TRANSPORT] == mode.key) prefs.remove(Keys.PREFERRED_TRANSPORT)
             if (mode == TransportMode.BUS) {
                 prefs[Keys.EXCLUDE_BUSES] = TransportMode.BUS !in current
             }
         }
     }
 
-    suspend fun setExcludeBuses(exclude: Boolean) {
+    suspend fun setPreferredTransport(mode: TransportMode?) {
         context.dataStore.edit { prefs ->
-            val current = prefs[Keys.ENABLED_TRANSPORT_MODES]
-                ?.mapNotNull { TransportMode.fromKey(it) }
-                ?.toMutableSet()
-                ?: TransportMode.ALL.toMutableSet()
-            if (exclude) {
-                if (current.size > 1) {
-                    current.remove(TransportMode.BUS)
-                }
-            } else {
-                current.add(TransportMode.BUS)
-            }
-            prefs[Keys.EXCLUDE_BUSES] = TransportMode.BUS !in current
-            prefs[Keys.ENABLED_TRANSPORT_MODES] = current.map { it.key }.toSet()
+            if (mode == null) prefs.remove(Keys.PREFERRED_TRANSPORT)
+            else prefs[Keys.PREFERRED_TRANSPORT] = mode.key
         }
     }
 
@@ -573,13 +590,9 @@ class PreferencesRepository(private val context: Context) {
     }
 
     suspend fun setMaxAccessWalkMinutes(minutes: Int) {
-        val snapped = when {
-            minutes <= 7 -> RoutingConfig.ACCESS_WALK_LIMIT_5_MIN
-            minutes <= 12 -> RoutingConfig.ACCESS_WALK_LIMIT_10_MIN
-            else -> RoutingConfig.ACCESS_WALK_LIMIT_15_MIN
-        }
+        val limit = minutes.coerceIn(RoutingConfig.MIN_ACCESS_WALK_MINUTES, RoutingConfig.MAX_ACCESS_WALK_MINUTES)
         context.dataStore.edit {
-            it[Keys.MAX_ACCESS_WALK_MINUTES] = snapped
+            it[Keys.MAX_ACCESS_WALK_MINUTES] = limit
             it[Keys.MAX_ORIGIN_WALK_METERS] = RoutingConfig.MAX_INITIAL_WALK_METERS.toInt()
         }
     }
@@ -645,6 +658,7 @@ class PreferencesRepository(private val context: Context) {
             prefs[Keys.ROUTE_PREFERENCE] = RoutePreference.BEST.key
             prefs[Keys.AVOID_TRANSFERS] = false
             prefs[Keys.ENABLED_TRANSPORT_MODES] = TransportMode.ALL.map { it.key }.toSet()
+            prefs.remove(Keys.PREFERRED_TRANSPORT)
             prefs[Keys.EXCLUDE_BUSES] = false
             prefs[Keys.EXCLUDED_LINES] = emptySet()
             prefs[Keys.PREFERRED_LINES] = emptySet()
@@ -675,9 +689,6 @@ class PreferencesRepository(private val context: Context) {
         fallbackSyncEpochMs: Long = System.currentTimeMillis()
     ) {
         context.dataStore.edit { prefs ->
-            if (prefs[Keys.ONBOARDING_COMPLETED] != true) {
-                prefs[Keys.ONBOARDING_COMPLETED] = true
-            }
             if ((prefs[Keys.LAST_GTFS_SYNC_MS] ?: 0L) <= 0L) {
                 prefs[Keys.LAST_GTFS_SYNC_MS] = if (dbLastModifiedMs > 0L) dbLastModifiedMs else fallbackSyncEpochMs
             }

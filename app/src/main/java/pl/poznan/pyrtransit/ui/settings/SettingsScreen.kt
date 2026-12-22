@@ -80,11 +80,17 @@ import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import pl.poznan.pyrtransit.ui.localization.preferredTransportLabel
+import pl.poznan.pyrtransit.ui.localization.anyTransport
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -138,7 +144,6 @@ import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.designsystem.PyrButton
 import pl.poznan.pyrtransit.ui.designsystem.PyrButtonVariant
-import pl.poznan.pyrtransit.ui.designsystem.PyrCard
 import pl.poznan.pyrtransit.ui.designsystem.PyrDialog
 import pl.poznan.pyrtransit.ui.designsystem.PyrDropdownOption
 import pl.poznan.pyrtransit.ui.designsystem.PyrDropdownSelector
@@ -205,6 +210,7 @@ import kotlin.math.roundToInt
 
 private enum class SettingsSubpage {
     ROOT,
+    TRIP,
     FAVORITE_TRANSFERS,
     NOTIFICATIONS,
     MAP_AND_LOCATION,
@@ -221,6 +227,7 @@ fun SettingsScreen(
     onBack: () -> Unit,
     onOpenSyncAndMap: () -> Unit,
     showBackButton: Boolean = true,
+    openTripSettings: Boolean = false,
     viewModel: SettingsViewModel = appViewModel()
 ) {
     val settings by viewModel.appSettings.collectAsStateWithLifecycle()
@@ -229,10 +236,11 @@ fun SettingsScreen(
     val s = LocalStrings.current
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
-    var currentSubpage by rememberSaveable { mutableStateOf(SettingsSubpage.ROOT) }
+    val startPage = if (openTripSettings) SettingsSubpage.TRIP else SettingsSubpage.ROOT
+    var currentSubpage by rememberSaveable(startPage) { mutableStateOf(startPage) }
     var toastMessage by remember { mutableStateOf<PyrToastMessage?>(null) }
 
-    BackHandler(enabled = currentSubpage != SettingsSubpage.ROOT) {
+    BackHandler(enabled = currentSubpage != startPage) {
         currentSubpage = if (currentSubpage == SettingsSubpage.OPEN_SOURCE_LICENSES) {
             SettingsSubpage.ABOUT
         } else {
@@ -242,6 +250,7 @@ fun SettingsScreen(
 
     val topBarTitle = when (currentSubpage) {
         SettingsSubpage.ROOT -> s.settingsTitle
+        SettingsSubpage.TRIP -> s.tripSettingsSection
         SettingsSubpage.FAVORITE_TRANSFERS -> s.favoriteTransfersTitle
         SettingsSubpage.NOTIFICATIONS -> s.settingsNotificationsCategoryTitle
         SettingsSubpage.MAP_AND_LOCATION -> s.settingsMapLocationCategoryTitle
@@ -282,7 +291,7 @@ fun SettingsScreen(
                                     onClick = {
                                         if (currentSubpage == SettingsSubpage.OPEN_SOURCE_LICENSES) {
                                             currentSubpage = SettingsSubpage.ABOUT
-                                        } else if (currentSubpage != SettingsSubpage.ROOT) {
+                                        } else if (currentSubpage != startPage) {
                                             currentSubpage = SettingsSubpage.ROOT
                                         } else {
                                             onBack()
@@ -325,9 +334,10 @@ fun SettingsScreen(
             when (page) {
                 SettingsSubpage.ROOT -> SettingsRootContent(
                     settings = settings,
-                    viewModel = viewModel,
                     onOpenSubpage = { currentSubpage = it }
                 )
+
+                SettingsSubpage.TRIP -> TripSettingsSubpage(settings, viewModel)
 
                 SettingsSubpage.FAVORITE_TRANSFERS -> FavoriteTransfersSubpage()
 
@@ -378,6 +388,7 @@ fun SettingsScreen(
                 SettingsSubpage.DEVELOPER -> DeveloperSubpage(
                     storage = storage,
                     recentTimelines = recentTimelines,
+                    searchCount = viewModel.routeSearchCount.collectAsStateWithLifecycle().value,
                     isDeveloperModeEnabled = settings.isDeveloperModeEnabled,
                     onSetDeveloperModeEnabled = { enabled ->
                         viewModel.setDeveloperModeEnabled(enabled)
@@ -410,366 +421,378 @@ fun SettingsScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+private fun TripSettingsSubpage(settings: AppSettings, viewModel: SettingsViewModel) {
+    val trip = settings.tripSettings
+    val s = LocalStrings.current
+    val floatingBottom = LocalFloatingNavBarBottomPadding.current
+    var excludeLineInput by rememberSaveable { mutableStateOf("") }
+    var preferredLineInput by rememberSaveable { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp + floatingBottom),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item(key = "route_type") {
+            TripSettingsCard {
+                Text(s.routeTypeLabel, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    RoutePreference.entries.forEach { preference ->
+                        FilterChip(
+                            selected = trip.routePreference == preference,
+                            onClick = { viewModel.setRoutePreference(preference) },
+                            label = { Text(s.routePreferenceName(preference)) }
+                        )
+                    }
+                }
+                Text(
+                    text = s.routePreferenceDesc(trip.routePreference),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = PyrTokens.current.textSecondary
+                )
+            }
+        }
+        item(key = "transfers") {
+            TripSettingsCard {
+                // Приоритет пересадок: избегать пересадок + минимальное время пересадки
+                SettingsSwitchRow(
+                    title = s.avoidTransfers,
+                    subtitle = s.avoidTransfersDesc,
+                    checked = trip.avoidTransfers,
+                    onCheckedChange = viewModel::setAvoidTransfers
+                )
+
+                TransferTimeSlider(trip.minTransferMinutes, viewModel::setMinTransferMinutes)
+
+                SettingsSwitchRow(
+                    title = s.allowRiskyTransfersTitle,
+                    subtitle = s.allowRiskyTransfersDesc,
+                    checked = trip.allowRiskyTransfers,
+                    onCheckedChange = viewModel::setAllowRiskyTransfers
+                )
+
+                SettingsSwitchRow(
+                    title = s.considerRushHourTrafficTitle,
+                    subtitle = s.considerRushHourTrafficDesc,
+                    checked = trip.considerRushHourTraffic,
+                    onCheckedChange = viewModel::setConsiderRushHourTraffic,
+                    leadingIcon = {
+                        Icon(Icons.Default.Traffic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                )
+            }
+        }
+        item(key = "walk") {
+            TripSettingsCard {
+                // Скорость (темп) и радиус пеших подходов (`PyrSegmentedRow`)
+                Text(
+                    text = s.walkingPaceLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                PyrSegmentedRow(
+                    options = WalkingPace.entries.map { pace ->
+                        val label = when (pace) {
+                            WalkingPace.SLOW -> s.paceSlow
+                            WalkingPace.NORMAL -> s.paceNormal
+                            WalkingPace.FAST -> s.paceFast
+                        }
+                        PyrSegmentOption(pace, label)
+                    },
+                    selected = trip.walkingPace,
+                    onSelect = viewModel::setWalkingPace,
+                    equalWidth = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                var minutes by remember(trip.maxAccessWalkMinutes) {
+                    mutableStateOf(trip.maxAccessWalkMinutes.toFloat())
+                }
+                val approxMeters = kotlin.math.round(minutes * 60 * trip.walkingPace.speedMps).toInt()
+                Text(s.maxWalkDistanceLabel, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "${minutes.toInt()} ${s.minShort} (~$approxMeters ${s.metersShort})",
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Slider(
+                    value = minutes,
+                    onValueChange = { minutes = kotlin.math.round(it) },
+                    onValueChangeFinished = { viewModel.setMaxAccessWalkMinutes(minutes.toInt()) },
+                    valueRange = 5f..30f,
+                    steps = 24
+                )
+            }
+        }
+        item(key = "modes") {
+            TripSettingsCard {
+                // Виды транспорта, зоны и фильтры линий
+                Text(
+                    text = s.transportModesLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        TransportMode.TRAM,
+                        TransportMode.BUS,
+                        TransportMode.NIGHT,
+                        TransportMode.RAIL
+                    ).forEach { mode ->
+                        val isSelected = mode in trip.enabledTransportModes &&
+                            !(mode == TransportMode.BUS && trip.excludeBuses)
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { viewModel.toggleTransportMode(mode) },
+                            label = { Text(s.transportModeName(mode)) }
+                        )
+                    }
+                }
+
+                Text(s.preferredTransportLabel, style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(null, TransportMode.TRAM, TransportMode.BUS, TransportMode.RAIL).forEach { mode ->
+                        FilterChip(
+                            selected = mode == trip.preferredTransport,
+                            enabled = mode == null || (mode in trip.enabledTransportModes &&
+                                !(mode == TransportMode.BUS && trip.excludeBuses)),
+                            onClick = { viewModel.setPreferredTransport(mode) },
+                            label = { Text(if (mode == null) s.anyTransport else s.transportModeName(mode)) }
+                        )
+                    }
+                }
+
+                SettingsSwitchRow(
+                    title = s.lowFloorOnly,
+                    subtitle = s.lowFloorOnlyDesc,
+                    checked = trip.lowFloorOnly,
+                    onCheckedChange = viewModel::setLowFloorOnly,
+                    leadingIcon = {
+                        Icon(Icons.AutoMirrored.Filled.Accessible, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                )
+            }
+        }
+        item(key = "zones") {
+            TripSettingsCard {
+                Text(
+                    text = s.excludeZonesLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("A", "B", "C", "D").forEach { zone ->
+                        FilterChip(
+                            selected = zone in trip.excludedZones,
+                            onClick = { viewModel.toggleExcludedZone(zone) },
+                            label = { Text("${s.zonePrefix} $zone") }
+                        )
+                    }
+                }
+
+                Text(
+                    text = s.excludeCarriersTitle(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = s.excludeCarriersSubtitle(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CarrierGroup.entries.forEach { group ->
+                        val isBlocked = group.key in trip.excludedAgencies
+                        FilterChip(
+                            selected = isBlocked,
+                            onClick = { viewModel.toggleExcludedAgency(group.key) },
+                            leadingIcon = if (isBlocked) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            label = { Text(s.carrierGroupLabel(group)) }
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "lines") {
+            TripSettingsCard {
+                LineChipEditor(
+                    title = s.excludeLinesLabel,
+                    placeholder = s.linesInputHint,
+                    addLabel = s.addAction,
+                    value = excludeLineInput,
+                    onValueChange = { excludeLineInput = it },
+                    lines = trip.excludedLines.sorted(),
+                    onAdd = {
+                        if (excludeLineInput.isNotBlank()) {
+                            excludeLineInput.split(",", " ", ";")
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .forEach { viewModel.addExcludedLine(it) }
+                            excludeLineInput = ""
+                        }
+                    },
+                    onRemove = viewModel::removeExcludedLine
+                )
+
+                LineChipEditor(
+                    title = s.preferredLinesLabel,
+                    placeholder = s.linesInputHint,
+                    addLabel = s.addAction,
+                    value = preferredLineInput,
+                    onValueChange = { preferredLineInput = it },
+                    lines = trip.preferredLines.sorted(),
+                    onAdd = {
+                        if (preferredLineInput.isNotBlank()) {
+                            preferredLineInput.split(",", " ", ";")
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                                .forEach { viewModel.addPreferredLine(it) }
+                            preferredLineInput = ""
+                        }
+                    },
+                    onRemove = viewModel::removePreferredLine
+                )
+            }
+        }
+        item(key = "fare") {
+            TripSettingsCard {
+                SettingsSwitchRow(
+                    title = s.ulgowyTicketTitle,
+                    subtitle = s.ulgowyTicketDesc,
+                    checked = trip.isUlgowyTicket,
+                    onCheckedChange = viewModel::setUlgowyTicket
+                )
+            }
+        }
+        item(key = "reset") {
+            OutlinedButton(
+                onClick = viewModel::resetTripSettings,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(s.resetTripSettings)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TransferTimeSlider(minutes: Int, onChange: (Int) -> Unit) {
+    val s = LocalStrings.current
+    val tokens = PyrTokens.current
+    val interaction = remember { MutableInteractionSource() }
+    val maxMinutes = 15
+    val label = s.minTransferValue(minutes)
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = s.minTransferTimeLabel,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = tokens.onAccentPrimaryContainer,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .background(tokens.accentPrimaryContainer, CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
+        Slider(
+            modifier = Modifier.fillMaxWidth().semantics {
+                contentDescription = s.minTransferTimeLabel
+                stateDescription = label
+            },
+            value = minutes.toFloat(),
+            onValueChange = { onChange(it.roundToInt()) },
+            valueRange = 0f..maxMinutes.toFloat(),
+            steps = maxMinutes - 1,
+            interactionSource = interaction,
+            thumb = {
+                Box(
+                    Modifier.size(22.dp)
+                        .background(tokens.onAccentPrimary, CircleShape)
+                        .border(5.dp, tokens.accentPrimary, CircleShape)
+                )
+            },
+            track = { state ->
+                Canvas(Modifier.fillMaxWidth().height(8.dp)) {
+                    val y = center.y
+                    val start = Offset(0f, y)
+                    val end = Offset(size.width, y)
+                    val activeEnd = Offset(size.width * state.value / maxMinutes, y)
+                    drawLine(tokens.borderSubtle, start, end, size.height, StrokeCap.Round)
+                    drawLine(tokens.accentPrimary, start, activeEnd, size.height, StrokeCap.Round)
+                    for (minute in 0..maxMinutes) {
+                        val color = if (minute <= state.value) tokens.onAccentPrimary else tokens.textSecondary
+                        drawCircle(
+                            color = color.copy(alpha = 0.65f),
+                            radius = if (minute % 5 == 0) 2.dp.toPx() else 1.dp.toPx(),
+                            center = Offset(size.width * minute / maxMinutes, y)
+                        )
+                    }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun TripSettingsCard(content: @Composable () -> Unit) {
+    PyrCard(modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    }
+}
+
+@Composable
 private fun SettingsRootContent(
     settings: AppSettings,
-    viewModel: SettingsViewModel,
     onOpenSubpage: (SettingsSubpage) -> Unit
 ) {
     val trip = settings.tripSettings
     val s = LocalStrings.current
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
-    var excludeLineInput by remember { mutableStateOf("") }
-    var preferredLineInput by remember { mutableStateOf("") }
-
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 16.dp,
-            bottom = 16.dp + floatingBottom
-        ),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp + floatingBottom),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // === Стиль оформления: Оригинальная / Жидкое стекло / Bimba & Bus ===
-        item(key = "visual_style_selector") {
-            VisualStyleSelectorSection(
-                selectedStyle = settings.visualStyle,
-                onSelectStyle = viewModel::setVisualStyle
+        item(key = "trip_settings") {
+            SettingsCategoryCard(
+                icon = Icons.Default.Tune,
+                title = s.tripSettingsSection,
+                subtitle = "${s.routePreferenceName(trip.routePreference)} · " +
+                    "${s.maxWalkDistanceLabel} ${trip.maxAccessWalkMinutes} ${s.minShort}",
+                onClick = { onOpenSubpage(SettingsSubpage.TRIP) }
             )
-        }
-
-        // === Верхний уровень: Настройки поездок и маршрутов ===
-        item(key = "trip_settings_card") {
-            SectionHeader(s.tripSettingsSection)
-            Spacer(Modifier.height(8.dp))
-            GlassSurface(
-                originalShape = RoundedCornerShape(16.dp),
-                glassShape = RoundedCornerShape(24.dp),
-                originalColor = MaterialTheme.colorScheme.surface
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // Льготный билет / тариф PEKA (Ulgowy 50%)
-                    SettingsSwitchRow(
-                        title = s.ulgowyTicketTitle,
-                        subtitle = s.ulgowyTicketDesc,
-                        checked = trip.isUlgowyTicket,
-                        onCheckedChange = viewModel::setUlgowyTicket
-                    )
-
-                    HorizontalDivider()
-
-                    // Приоритет маршрута: Удобно / Лучшее / Быстрое
-                    Text(
-                        text = s.routeTypeLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        RoutePreference.entries.forEach { pref ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { viewModel.setRoutePreference(pref) }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                RadioButton(
-                                    selected = trip.routePreference == pref,
-                                    onClick = { viewModel.setRoutePreference(pref) }
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = s.routePreferenceName(pref),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Text(
-                                        text = s.routePreferenceDesc(pref),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    HorizontalDivider()
-
-                    // Приоритет пересадок: избегать пересадок + минимальное время пересадки
-                    SettingsSwitchRow(
-                        title = s.avoidTransfers,
-                        subtitle = s.avoidTransfersDesc,
-                        checked = trip.avoidTransfers,
-                        onCheckedChange = viewModel::setAvoidTransfers
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = s.minTransferTimeLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = s.minTransferValue(trip.minTransferMinutes),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    Slider(
-                        value = trip.minTransferMinutes.toFloat(),
-                        onValueChange = { viewModel.setMinTransferMinutes(it.roundToInt()) },
-                        valueRange = 0f..15f,
-                        steps = 14
-                    )
-
-                    SettingsSwitchRow(
-                        title = s.allowRiskyTransfersTitle,
-                        subtitle = s.allowRiskyTransfersDesc,
-                        checked = trip.allowRiskyTransfers,
-                        onCheckedChange = viewModel::setAllowRiskyTransfers
-                    )
-
-                    SettingsSwitchRow(
-                        title = s.considerRushHourTrafficTitle,
-                        subtitle = s.considerRushHourTrafficDesc,
-                        checked = trip.considerRushHourTraffic,
-                        onCheckedChange = viewModel::setConsiderRushHourTraffic,
-                        leadingIcon = {
-                            Icon(Icons.Default.Traffic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                    )
-
-                    HorizontalDivider()
-
-                    // Скорость (темп) и радиус пеших подходов (`PyrSegmentedRow`)
-                    Text(
-                        text = s.walkingPaceLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    PyrSegmentedRow(
-                        options = WalkingPace.entries.map { pace ->
-                            val label = when (pace) {
-                                WalkingPace.SLOW -> s.paceSlow
-                                WalkingPace.NORMAL -> s.paceNormal
-                                WalkingPace.FAST -> s.paceFast
-                            }
-                            PyrSegmentOption(pace, label)
-                        },
-                        selected = trip.walkingPace,
-                        onSelect = viewModel::setWalkingPace,
-                        equalWidth = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = s.maxWalkDistanceLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        val approxMeters = kotlin.math.round(
-                            trip.maxAccessWalkMinutes * 60.0 * pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_REF_SPEED_MPS
-                        ).toInt()
-                        Text(
-                            text = "${trip.maxAccessWalkMinutes} ${s.minShort} (~$approxMeters ${s.metersShort})",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                    PyrSegmentedRow(
-                        options = listOf(
-                            pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_5_MIN,
-                            pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_10_MIN,
-                            pl.poznan.pyrtransit.config.RoutingConfig.ACCESS_WALK_LIMIT_15_MIN
-                        ).map { limitMin ->
-                            PyrSegmentOption(limitMin, "$limitMin ${s.minShort}")
-                        },
-                        selected = trip.maxAccessWalkMinutes,
-                        onSelect = viewModel::setMaxAccessWalkMinutes,
-                        equalWidth = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    HorizontalDivider()
-
-                    // Виды транспорта, зоны и фильтры линий
-                    Text(
-                        text = s.transportModesLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf(
-                            TransportMode.TRAM,
-                            TransportMode.BUS,
-                            TransportMode.NIGHT,
-                            TransportMode.RAIL
-                        ).forEach { mode ->
-                            val isSelected = mode in trip.enabledTransportModes &&
-                                !(mode == TransportMode.BUS && trip.excludeBuses)
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = { viewModel.toggleTransportMode(mode) },
-                                label = { Text(s.transportModeName(mode)) }
-                            )
-                        }
-                    }
-
-                    SettingsSwitchRow(
-                        title = s.excludeBuses,
-                        subtitle = s.excludeBusesDesc,
-                        checked = trip.excludeBuses,
-                        onCheckedChange = viewModel::setExcludeBuses,
-                        leadingIcon = {
-                            Icon(Icons.Default.DirectionsBus, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                    )
-
-                    SettingsSwitchRow(
-                        title = s.lowFloorOnly,
-                        subtitle = s.lowFloorOnlyDesc,
-                        checked = trip.lowFloorOnly,
-                        onCheckedChange = viewModel::setLowFloorOnly,
-                        leadingIcon = {
-                            Icon(Icons.AutoMirrored.Filled.Accessible, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        }
-                    )
-
-                    Text(
-                        text = s.excludeZonesLabel,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf("A", "B", "C", "D").forEach { zone ->
-                            FilterChip(
-                                selected = zone in trip.excludedZones,
-                                onClick = { viewModel.toggleExcludedZone(zone) },
-                                label = { Text("${s.zonePrefix} $zone") }
-                            )
-                        }
-                    }
-
-                    Text(
-                        text = s.excludeCarriersTitle(),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = s.excludeCarriersSubtitle(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        CarrierGroup.entries.forEach { group ->
-                            val isBlocked = group.key in trip.excludedAgencies
-                            FilterChip(
-                                selected = isBlocked,
-                                onClick = { viewModel.toggleExcludedAgency(group.key) },
-                                leadingIcon = if (isBlocked) {
-                                    {
-                                        Icon(
-                                            imageVector = Icons.Default.Close,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
-                                } else {
-                                    null
-                                },
-                                label = { Text(s.carrierGroupLabel(group)) }
-                            )
-                        }
-                    }
-
-                    LineChipEditor(
-                        title = s.excludeLinesLabel,
-                        placeholder = s.linesInputHint,
-                        addLabel = s.addAction,
-                        value = excludeLineInput,
-                        onValueChange = { excludeLineInput = it },
-                        lines = trip.excludedLines.sorted(),
-                        onAdd = {
-                            if (excludeLineInput.isNotBlank()) {
-                                excludeLineInput.split(",", " ", ";")
-                                    .map { it.trim() }
-                                    .filter { it.isNotEmpty() }
-                                    .forEach { viewModel.addExcludedLine(it) }
-                                excludeLineInput = ""
-                            }
-                        },
-                        onRemove = viewModel::removeExcludedLine
-                    )
-
-                    LineChipEditor(
-                        title = s.preferredLinesLabel,
-                        placeholder = s.linesInputHint,
-                        addLabel = s.addAction,
-                        value = preferredLineInput,
-                        onValueChange = { preferredLineInput = it },
-                        lines = trip.preferredLines.sorted(),
-                        onAdd = {
-                            if (preferredLineInput.isNotBlank()) {
-                                preferredLineInput.split(",", " ", ";")
-                                    .map { it.trim() }
-                                    .filter { it.isNotEmpty() }
-                                    .forEach { viewModel.addPreferredLine(it) }
-                                preferredLineInput = ""
-                            }
-                        },
-                        onRemove = viewModel::removePreferredLine
-                    )
-
-                    OutlinedButton(
-                        onClick = viewModel::resetTripSettings,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(s.resetTripSettings)
-                    }
-                }
-            }
         }
 
         // === Любимые пересадки ===
@@ -852,7 +875,7 @@ private fun SettingsCategoryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -878,16 +901,12 @@ private fun SettingsCategoryCard(
                     text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             if (!badgeText.isNullOrBlank()) {
@@ -1658,12 +1677,20 @@ private fun AboutSubpage(
 private fun DeveloperSubpage(
     storage: StorageStatusInfo,
     recentTimelines: List<RouteTimelineSnapshot>,
+    searchCount: Long,
     isDeveloperModeEnabled: Boolean,
     onSetDeveloperModeEnabled: (Boolean) -> Unit,
     onClearRouteCache: () -> Unit,
     onShowToast: (String, PyrToastTone) -> Unit
 ) {
     val s = LocalStrings.current
+    val searches = when (s.localeTag) {
+        "ru" -> "Поисков маршрутов"
+        "uk" -> "Пошуків маршрутів"
+        "pl" -> "Wyszukiwania tras"
+        "de" -> "Routensuchen"
+        else -> "Route searches"
+    }
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
     val clipboardManager = LocalClipboardManager.current
 
@@ -1686,6 +1713,15 @@ private fun DeveloperSubpage(
                         checked = isDeveloperModeEnabled,
                         onCheckedChange = onSetDeveloperModeEnabled
                     )
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(searches, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            searchCount.toString(),
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     HorizontalDivider()
                     PyrButton(
                         text = s.devModeClearRouteCacheButton(),
@@ -1748,6 +1784,7 @@ private fun DeveloperSubpage(
                                 onClick = {
                                     val fullText = buildString {
                                         appendLine("=== PyrTransit Developer Report ===")
+                                        appendLine("$searches: $searchCount")
                                         appendLine("App: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
                                         appendLine(s.devModeGtfsLabel(storage.buildDate, storage.feedVersion))
                                         appendLine(s.devModeStopsCountLabel(storage.stopsCount))

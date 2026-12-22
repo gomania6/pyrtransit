@@ -17,12 +17,10 @@ import pl.poznan.pyrtransit.data.local.PreferencesRepository
 import pl.poznan.pyrtransit.data.location.LocationProvider
 import pl.poznan.pyrtransit.data.location.PedestrianRouter
 import pl.poznan.pyrtransit.data.location.StrictLocationResult
-import pl.poznan.pyrtransit.data.map.MapDownloader
 import pl.poznan.pyrtransit.domain.model.CustomTransfer
 import pl.poznan.pyrtransit.domain.model.PlatformLineDirection
 import pl.poznan.pyrtransit.domain.model.StopPlatformInfo
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
-import java.io.File
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -37,7 +35,6 @@ class FavoriteTransfersViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val transitGraphRepository: TransitGraphRepository,
     private val pedestrianRouter: PedestrianRouter,
-    private val mapDownloader: MapDownloader,
     private val locationProvider: LocationProvider
 ) : ViewModel() {
 
@@ -50,8 +47,6 @@ class FavoriteTransfersViewModel(
     private val _isLoadingPlatforms = MutableStateFlow(false)
     val isLoadingPlatforms: StateFlow<Boolean> = _isLoadingPlatforms.asStateFlow()
 
-    fun getLocalMapFile(): File? =
-        mapDownloader.getLocalMapFile().takeIf { it.exists() && it.length() > 0L }
 
     fun ensurePlatformsLoaded() {
         if (_platforms.value.isNotEmpty() || _isLoadingPlatforms.value) return

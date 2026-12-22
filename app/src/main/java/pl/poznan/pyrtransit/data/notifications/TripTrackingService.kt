@@ -1,5 +1,6 @@
 package pl.poznan.pyrtransit.data.notifications
 
+import pl.poznan.pyrtransit.widget.updateTripWidgets
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
@@ -193,6 +194,7 @@ class TripTrackingService : Service() {
         val initialNav = stateMachine.state.value
         startForegroundCompat(buildActiveNotification(initialNav))
         syncGpsWithState(initialNav)
+        updateTripWidgets(initialNav)
 
         trackingJob?.cancel()
         trackingJob = serviceScope.launch {
@@ -496,13 +498,21 @@ class TripTrackingService : Service() {
 
     override fun onDestroy() {
         stopLocationUpdates()
+        updateTripWidgets(null)
         TripNotificationManager.cancelExitAlert(this)
         _trackedJourneyId.value = null
         serviceScope.cancel()
         super.onDestroy()
     }
 
+    private var widgetProgress: List<Any?>? = null
+
     private fun postActiveNotification(nav: NavigationState) {
+        val progress = listOf(nav.journey?.id, nav.phase, nav.currentTransitLegIndex, nav.currentStopIndex, nav.stopsRemaining)
+        if (widgetProgress != progress) {
+            widgetProgress = progress
+            updateTripWidgets(nav)
+        }
         if (!PyrTransitNotifications.canPostNotifications(this)) return
         runCatching {
             PyrTransitNotifications.post(this, TripNotificationManager.NOTIFICATION_ID_ACTIVE_TRIP, buildActiveNotification(nav))

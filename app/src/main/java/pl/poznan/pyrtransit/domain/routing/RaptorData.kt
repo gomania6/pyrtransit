@@ -261,15 +261,6 @@ class RaptorData(
         return hits
     }
 
-    private fun isOnDemandByName(name: String): Boolean {
-        val lower = name.lowercase(java.util.Locale.ROOT)
-        return lower.contains("n/ż") ||
-            lower.contains("n/z") ||
-            lower.contains("(nż)") ||
-            lower.contains(" nż") ||
-            lower.contains("na żądanie")
-    }
-
     /**
      * Группировка всех платформ с одинаковым названием (например, все перроны "Rondo Kaponiera")
      * в один массив индексов для бесшовного поиска Пункт А -> Пункт Б.
@@ -355,6 +346,15 @@ class RaptorData(
     }
 
     companion object {
+        internal fun isOnDemandByName(name: String): Boolean {
+            val lower = name.lowercase(java.util.Locale.ROOT)
+            return lower.contains("n/ż") ||
+                lower.contains("n/z") ||
+                lower.contains("(nż)") ||
+                lower.contains(" nż") ||
+                lower.contains("na żądanie")
+        }
+
         const val STOP_TIME_FLAG_ON_DEMAND = 0x01
         const val STOP_TIME_FLAG_NO_PICKUP = 0x02
         const val STOP_TIME_FLAG_NO_DROP_OFF = 0x04

@@ -106,14 +106,15 @@ internal class AppContainer(context: Context) {
     private val ztmAlertsRepository by lazy { ZtmAlertsRepository(context, http, gtfsRtClient) }
     val salesPointsRepository by lazy { SalesPointsRepository(context, http) }
     val walkShortcutRepository by lazy { WalkShortcutRepository(navigationDb.walkShortcutDao()) }
-    private val raptorEngine by lazy { RaptorEngine(pedestrianRouter, walkShortcutRepository) }
+    val raptorEngine by lazy { RaptorEngine(pedestrianRouter, walkShortcutRepository) }
     val stateMachine by lazy { TripNavigationStateMachine() }
     val liveRerouteEngine by lazy { LiveRerouteEngine(raptorEngine) }
     val transitGraphRepository by lazy {
         TransitGraphRepository(
             databaseHolder = databaseHolder,
             uiMetaDatabase = uiMetaDatabase,
-            realtimeRepository = realtimeRepository
+            realtimeRepository = realtimeRepository,
+            onUserSearch = preferencesRepository::recordRouteSearch
         )
     }
 
@@ -124,7 +125,6 @@ internal class AppContainer(context: Context) {
                     preferencesRepository,
                     transitGraphRepository,
                     pedestrianRouter,
-                    mapDownloader,
                     locationProvider
                 )
             }
@@ -132,7 +132,6 @@ internal class AppContainer(context: Context) {
                 RouteDetailsViewModel(
                     transitGraphRepository,
                     realtimeRepository,
-                    mapDownloader,
                     pedestrianRouter,
                     preferencesRepository,
                     salesPointsRepository
@@ -147,7 +146,6 @@ internal class AppContainer(context: Context) {
                     preferencesRepository,
                     addressSearchProvider,
                     reverseGeocoder,
-                    mapDownloader,
                     stateMachine
                 )
             }
@@ -155,7 +153,6 @@ internal class AppContainer(context: Context) {
                 LiveMapViewModel(
                     realtimeRepository,
                     transitGraphRepository,
-                    mapDownloader,
                     locationProvider,
                     salesPointsRepository
                 )
@@ -167,7 +164,6 @@ internal class AppContainer(context: Context) {
                     transitGraphRepository,
                     realtimeRepository,
                     preferencesRepository,
-                    mapDownloader
                 )
             }
             initializer {
@@ -176,10 +172,7 @@ internal class AppContainer(context: Context) {
                     prebuiltDbDownloader,
                     gtfsImporter,
                     transitGraphRepository,
-                    preferencesRepository,
-                    pedestrianRouter,
-                    offlineAddressDatabase,
-                    addressSearchProvider
+                    preferencesRepository
                 )
             }
             initializer {
@@ -205,7 +198,6 @@ internal class AppContainer(context: Context) {
             initializer {
                 TimetablesViewModel(
                     transitGraphRepository,
-                    mapDownloader,
                     ztmAlertsRepository,
                     preferencesRepository,
                     pedestrianRouter,

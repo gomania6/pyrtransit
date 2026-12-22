@@ -16,7 +16,7 @@ object RoutingConfig {
     const val ACCESS_WALK_LIMIT_15_MIN: Int = 15
     const val DEFAULT_ACCESS_WALK_MINUTES: Int = ACCESS_WALK_LIMIT_10_MIN
     const val MIN_ACCESS_WALK_MINUTES: Int = ACCESS_WALK_LIMIT_5_MIN
-    const val MAX_ACCESS_WALK_MINUTES: Int = ACCESS_WALK_LIMIT_15_MIN
+    const val MAX_ACCESS_WALK_MINUTES: Int = 30
 
     /** Опорная скорость (~5 км/ч) для перевода 5/10/15 мин в предфильтр радиуса. */
     const val ACCESS_WALK_REF_SPEED_MPS: Double = 5_000.0 / 3_600.0

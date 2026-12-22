@@ -89,6 +89,7 @@ data class RouteCacheKey(
             h = 31 * h + s.enabledTransportModes.hashCode()
             h = 31 * h + s.excludeBuses.hashCode()
             h = 31 * h + s.excludedLines.hashCode()
+            h = 31 * h + s.preferredTransport.hashCode()
             h = 31 * h + s.preferredLines.hashCode()
             h = 31 * h + s.excludedZones.hashCode()
             h = 31 * h + s.lowFloorOnly.hashCode()
