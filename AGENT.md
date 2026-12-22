@@ -98,6 +98,7 @@
 - **Android Lint (2026-12-19):** 0 ошибок (`lintDebug`).
 - **Python-сборщики (2026-12-19):** `python -m py_compile scripts/*.py` + `python scripts/build_gtfs_db.py --self-test` + `python scripts/build_osm_offline_data.py --self-test` + `python -m unittest discover -s scripts -p "test_*.py"` прошли.
 - **Релизная сборка:** для версии `1.0.77.221226` (`versionCode = 78`) собран `app/build/outputs/apk/release/app-release.apk`, подпись v2 проверена через apksigner.
+- **Google Play:** для того же релиза собран `app/build/outputs/bundle/release/PyrTransit-1.0.77.221226-v78.aab`. Подпись проверена через jarsigner, сертификат совпадает с AAB v74.
 - **Предыдущий AAB:** для версии `1.0.73.221226` (`versionCode = 74`) собран `app/build/outputs/bundle/release/PyrTransit-1.0.73.221226-v74.aab` (`:app:bundleRelease`, R8, подпись проверена через jarsigner).
 
 ---
