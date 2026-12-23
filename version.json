@@ -1,30 +1,36 @@
 {
-  "build_date": "2026-12-22T17:08:00Z",
-  "base_epoch_day": 20809,
+  "build_date": "2026-12-23T07:31:23Z",
+  "base_epoch_day": 20810,
   "format_version": 2,
-  "ztm_zip_sha256": "88e6401577034c89abfabe84c46b3680bbb69e60748af06d0f9544a2d00966c7",
+  "ztm_zip_sha256": "b7ed6759d76ac9e47db9a1bbf35d3ca3c1e49da31a073bfa7615fb04c2d8a63f",
+  "source_hashes": {
+    "routing_schema": "RFL1",
+    "rail": "d466149121172d3ba3ffaf9bc3a010dc76e80ad9a08aaae0e17c4d3f7e06be86",
+    "ska": null,
+    "pedestrian": "7bc08185b5873bfcfc2d8112ba1fe53cdc2c4e5000d229acc8e33d142b09e86a"
+  },
   "ztm_etag": null,
   "ztm_last_modified": null,
-  "feed_version": "20261225",
+  "feed_version": "20261223_20261224.zip+20261225_20261225.zip",
   "raptor_bin_filename": "raptor_engine.bin.gz",
-  "raptor_bin_sha256": "a5bf1964a010a0abe5d24cf18587ff3cc5dd07d52c2abca789a7be4deac8eed9",
-  "raptor_bin_size_bytes": 802568,
-  "raptor_bin_gz_size_bytes": 180071,
+  "raptor_bin_sha256": "cece888b919fbee25b3ae31e0314765806a9b0b69b537e6c6560a36ce6af0e2d",
+  "raptor_bin_size_bytes": 3438816,
+  "raptor_bin_gz_size_bytes": 501696,
   "ui_meta_filename": "ui_meta.db.gz",
-  "ui_meta_sha256": "5f4be63d285fd2519deb2630d1959870cadb112f04964335b61c7164152a609e",
-  "ui_meta_size_bytes": 741376,
-  "ui_meta_gz_size_bytes": 228588,
-  "stops_count": 2660,
-  "patterns_count": 807,
-  "trips_count": 4249,
-  "stop_times_count": 106391,
-  "transfers_count": 10756,
-  "ztm_trips_count": 3473,
+  "ui_meta_sha256": "18ba8e99d444785545c63425d4e2523d633a3784480ccaae292a54a4df44f00c",
+  "ui_meta_size_bytes": 1167360,
+  "ui_meta_gz_size_bytes": 337049,
+  "stops_count": 3435,
+  "patterns_count": 1494,
+  "trips_count": 18954,
+  "stop_times_count": 461517,
+  "transfers_count": 14048,
+  "ztm_trips_count": 18172,
   "rail_stops_count": 189,
-  "rail_trips_count": 776,
-  "ska_stops_count": 196,
-  "ska_routes_count": 12,
-  "ska_trips_count": 315,
+  "rail_trips_count": 782,
+  "ska_stops_count": 240,
+  "ska_routes_count": 18,
+  "ska_trips_count": 1311,
   "attributions": [
     {
       "source": "rail",
@@ -38,5 +44,11 @@
       "organization_name": "Data: PKP Polskie linie Kolejowe S.A.",
       "attribution_url": "https://www.plk-sa.pl/klienci-i-kontrahenci/api-otwarte-dane"
     }
-  ]
+  ],
+  "rail_source": {
+    "url": "https://mkuran.pl/gtfs/polish_trains.zip",
+    "retrieved_at": "2026-12-23T07:31:09+00:00",
+    "feed_version": "2026-12-23T02:45:26.425282+01:00",
+    "publisher": "Mikołaj Kuranowski"
+  }
 }
