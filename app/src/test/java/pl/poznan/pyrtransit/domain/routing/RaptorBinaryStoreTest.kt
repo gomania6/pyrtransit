@@ -48,7 +48,7 @@ class RaptorBinaryStoreTest {
      *   - P1 (line "12"): S1 -> S2, 1 trip:
      *     - T2 ("T_CONN"): dayOffset=0, 08:10 -> 08:16
      */
-    private fun createSamplePyrtFile(baseEpochDay: Int, withRules: Boolean = false): File {
+    private fun createSamplePyrtFile(baseEpochDay: Int, withRules: Boolean = false, reuseId: Boolean = false): File {
         val out = ByteArrayOutputStream()
         out.write(ByteArray(64)) // header placeholder
 
@@ -77,7 +77,7 @@ class RaptorBinaryStoreTest {
 
         val offTrips = out.size()
         // tripServiceMasks (3 trips, active on dayOffset=0)
-        for (v in longArrayOf(1L, 1L, 1L)) writeLong(out, v)
+        for (v in longArrayOf(1L, 1L, if (reuseId) 2L else 1L)) writeLong(out, v)
         // tripFirstDepartureSec: T0=28800 (08:00), T1=90000 (25:00), T2=29400 (08:10)
         for (v in intArrayOf(28800, 90000, 29400)) writeInt(out, v)
         // tripStopTimeOffsets: [0, 2, 4, 6]
@@ -107,7 +107,7 @@ class RaptorBinaryStoreTest {
         val rtPairs = listOf(
             RaptorBinaryStore.fnv1a64("T_DAY") to 0,
             RaptorBinaryStore.fnv1a64("T_OVERNIGHT") to 1,
-            RaptorBinaryStore.fnv1a64("T_CONN") to 2
+            RaptorBinaryStore.fnv1a64(if (reuseId) "T_DAY" else "T_CONN") to 2
         ).sortedBy { it.first }
         for ((h, _) in rtPairs) writeLong(out, h)
         for ((_, idx) in rtPairs) writeInt(out, idx)
@@ -160,6 +160,16 @@ class RaptorBinaryStoreTest {
             RouteUiRow(1, "12", "12", "Line 12", 0, "0066CC", "FFFFFF", "ZTM", "Pestka", "SH2")
         )
         return UiMetaCache(stops, routesUi)
+    }
+
+    @Test
+    fun repeatedTripIdUsesServiceDate() {
+        val file = createSamplePyrtFile(20000, reuseId = true)
+        RaptorBinaryStore.open(file, verifyCrc = true, todayEpochDay = 20000L).use { store ->
+            assertEquals(0, store.findTripIndexByGtfsId("T_DAY", 0))
+            assertEquals(2, store.findTripIndexByGtfsId("T_DAY", 1))
+            assertEquals(2, store.findTripIndexByGtfsId("T_DAY", 2))
+        }
     }
 
     @Test

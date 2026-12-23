@@ -22,8 +22,8 @@ android {
         applicationId = "com.gomania.pyrtransit"
         minSdk = 26
         targetSdk = 36
-        versionCode = 78
-        versionName = "1.0.77.221226"
+        versionCode = 80
+        versionName = "1.0.79.231226"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         resourceConfigurations += listOf("ru", "uk", "pl", "en", "de")

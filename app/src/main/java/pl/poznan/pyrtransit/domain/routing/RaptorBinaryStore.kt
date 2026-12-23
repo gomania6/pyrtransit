@@ -327,9 +327,9 @@ class RaptorBinaryStore private constructor(
     fun transferWalkSec(k: Int): Int = transferData.get(k).toInt()
 
     // --- GTFS-RT Fast Hash Lookup ---
-    fun findTripIndexByGtfsId(gtfsTripId: String): Int {
+    fun findTripIndexByGtfsId(gtfsTripId: String, serviceDayOffset: Int? = null): Int {
         if (closed || numTrips == 0 || gtfsTripId.isBlank()) return -1
-        val exact = findTripIndexByExactHash(fnv1a64(gtfsTripId))
+        val exact = findTripIndexByExactHash(fnv1a64(gtfsTripId), serviceDayOffset)
         if (exact >= 0) return exact
         // Поддержка склеенного расписания переходных дней (префиксы cur_ / next_ в build_gtfs_db.py)
         if (!gtfsTripId.startsWith("cur_") && !gtfsTripId.startsWith("next_")) {
@@ -347,7 +347,7 @@ class RaptorBinaryStore private constructor(
         return -1
     }
 
-    private fun findTripIndexByExactHash(targetHash: Long): Int {
+    private fun findTripIndexByExactHash(targetHash: Long, serviceDayOffset: Int? = null): Int {
         var lo = 0
         var hi = numTrips - 1
         while (lo <= hi) {
@@ -356,7 +356,22 @@ class RaptorBinaryStore private constructor(
             when {
                 midVal < targetHash -> lo = mid + 1
                 midVal > targetHash -> hi = mid - 1
-                else -> return rtTripIdx.get(mid)
+                else -> {
+                    // ZTM повторно использует trip_id в разных выпусках с непересекающимися календарями.
+                    var first = mid
+                    while (first > 0 && rtTripHashSorted.get(first - 1) == targetHash) first--
+                    var last = mid
+                    while (last + 1 < numTrips && rtTripHashSorted.get(last + 1) == targetHash) last++
+                    if (first == last) return rtTripIdx.get(mid)
+                    val day = serviceDayOffset ?: dayOffsetFor(LocalDate.now(WARSAW_ZONE))
+                    var overnight = -1
+                    for (i in first..last) {
+                        val idx = rtTripIdx.get(i)
+                        if (isTripActiveOnDayOffset(idx, day)) return idx
+                        if (isTripActiveOnDayOffset(idx, day - 1)) overnight = idx
+                    }
+                    return overnight
+                }
             }
         }
         return -1

@@ -230,7 +230,7 @@ class MmapRaptorSchedule(
         if (tripId.startsWith(TRIP_IDX_PREFIX)) {
             return tripId.substring(TRIP_IDX_PREFIX.length).toIntOrNull() ?: -1
         }
-        return store.findTripIndexByGtfsId(tripId)
+        return store.findTripIndexByGtfsId(tripId, dayOffset)
     }
 
     override fun findSiblingStopIndices(stopId: String): IntArray {
