@@ -19,7 +19,7 @@ object AppConfig {
         "https://protomaps.github.io/basemaps-assets/fonts/{fontstack}/{range}.pbf"
 
     // ZTM Poznań — статический GTFS
-    const val ZTM_GTFS_CATALOG_URL = "https://www.ztm.poznan.pl/pl/dla-deweloperow/gtfsFiles"
+    const val ZTM_GTFS_CATALOG_URL = "https://www.ztm.poznan.pl/otwarte-dane/gtfsfiles/"
     const val ZTM_OPEN_DATA_URL = "https://www.ztm.poznan.pl/otwarte-dane"
     const val ZTM_GTFS_DIRECT_ZIP_URL = "https://www.ztm.poznan.pl/pl/dla-deweloperow/getGTFSFile"
 
