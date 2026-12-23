@@ -35,8 +35,7 @@
       expectedAssets: [
         'poznan.pmtiles',
         'pedestrian_graph.bin.gz',
-        'poznan_addresses.db.gz',
-        'map_version.json'
+        'poznan_addresses.db.gz'
       ]
     }
   ];

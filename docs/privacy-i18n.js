@@ -27,7 +27,7 @@
       'meta.appLabel': 'Aplikacja',
       'meta.devLabel': 'Twórca / Administrator',
       'meta.updatedLabel': 'Data wejścia w życie',
-      'meta.updatedValue': '17 grudnia 2026',
+      'meta.updatedValue': '23 grudnia 2026',
       'meta.contactLabel': 'Kontakt',
 
       'summary.kicker': 'Podsumowanie',
@@ -83,7 +83,7 @@
       's4.l1': 'pobieranie publicznych plików GTFS-RT (pozycje pojazdów, opóźnienia, komunikaty), wykazu punktów sprzedaży biletów oraz słownika wyposażenia taboru. Aplikacja nie wysyła Twojej lokalizacji GPS do serwerów ZTM.',
       's4.l2': 'pobieranie skompilowanych paczek rozkładu jazdy, mapy wektorowej PMTiles, grafu pieszego oraz bazy adresowej offline. Przetwarzanie danych technicznych podlega polityce prywatności GitHub:',
       's4.l3': 'jednorazowe pobieranie glifów czcionek (.pbf) do wyświetlania nazw ulic i przystanków na mapie wektorowej (pliki są następnie zapisywane w pamięci podręcznej urządzenia).',
-      's4.l4': 'aplikacja korzysta z systemowego API lokalizacji (FusedLocationProviderClient) w celu energooszczędnego odczytu pozycji na urządzeniu oraz opcjonalnie z systemowego geokodera Android jako rezerwy, jeśli adresu nie ma w lokalnej bazie offline. Jeśli w ustawieniach telefonu włączona jest funkcja kopii zapasowej Android (Android Auto Backup), system może automatycznie archiwizować Twoje lokalne ustawienia aplikacji na Twoim prywatnym Dysku Google zgodnie z polityką prywatności Google:',
+      's4.l4': 'aplikacja korzysta z systemowego API lokalizacji (LocationManager) w celu energooszczędnego odczytu pozycji na urządzeniu oraz opcjonalnie z systemowego geokodera Android jako rezerwy, jeśli adresu nie ma w lokalnej bazie offline. Jeśli w ustawieniach telefonu włączona jest funkcja kopii zapasowej Android (Android Auto Backup), system może automatycznie archiwizować Twoje lokalne ustawienia aplikacji na Twoim prywatnym Dysku Google zgodnie z polityką prywatności Google:',
 
       's5.title': '5. Dane przechowywane lokalnie i sposób ich usuwania',
       's5.p1': 'Następujące dane są zapisywane wyłącznie lokalnie w prywatnej pamięci aplikacji na Twoim urządzeniu (DataStore, SQLite oraz pamięć wewnętrzna):',
@@ -146,7 +146,7 @@
       'meta.appLabel': 'Application',
       'meta.devLabel': 'Developer / Data Controller',
       'meta.updatedLabel': 'Effective Date',
-      'meta.updatedValue': 'December 17, 2026',
+      'meta.updatedValue': 'December 23, 2026',
       'meta.contactLabel': 'Contact',
 
       'summary.kicker': 'At a Glance',
@@ -202,7 +202,7 @@
       's4.l1': 'fetches public GTFS-RT feeds (vehicle positions, trip delays, service alerts), ticket sales points, and the vehicle equipment dictionary. Your GPS coordinates are never sent to ZTM servers.',
       's4.l2': 'downloads prebuilt offline schedule graphs, the PMTiles vector map, the pedestrian graph, and the offline address database. Technical request handling is governed by the GitHub Privacy Statement:',
       's4.l3': 'downloads map font glyphs (.pbf) for rendering street and stop labels on the vector map (cached locally on your device afterward).',
-      's4.l4': 'uses Android’s location API (FusedLocationProviderClient) for power-efficient on-device location fixes, and optionally the Android system Geocoder as a fallback when an address is not found in the local offline database. If Android Auto Backup is enabled in your device settings, Android may automatically back up local app preferences to your personal Google Drive under Google’s Privacy Policy:',
+      's4.l4': 'uses Android’s location API (LocationManager) for power-efficient on-device location fixes, and optionally the Android system Geocoder as a fallback when an address is not found in the local offline database. If Android Auto Backup is enabled in your device settings, Android may automatically back up local app preferences to your personal Google Drive under Google’s Privacy Policy:',
 
       's5.title': '5. Locally Stored Data & Deletion',
       's5.p1': 'The following data is stored exclusively locally in private app storage on your device (DataStore, SQLite, and internal storage):',
@@ -265,7 +265,7 @@
       'meta.appLabel': 'Приложение',
       'meta.devLabel': 'Разработчик / Оператор',
       'meta.updatedLabel': 'Дата вступления в силу',
-      'meta.updatedValue': '17 декабря 2026',
+      'meta.updatedValue': '23 декабря 2026',
       'meta.contactLabel': 'Контакт',
 
       'summary.kicker': 'Краткое резюме',
@@ -321,7 +321,7 @@
       's4.l1': 'загрузка открытых фидов GTFS-RT (позиции транспорта, задержки, объявления), списка пунктов продажи билетов и словаря оснащения бортов. Ваши GPS-координаты никогда не отправляются на серверы ZTM.',
       's4.l2': 'загрузка скомпилированных пакетов расписания, векторной карты PMTiles, пешеходного графа и офлайн-базы адресов. Обработка технических запросов регулируется политикой конфиденциальности GitHub:',
       's4.l3': 'загрузка шрифтовых глифов карты (.pbf) для отображения подписей улиц и остановок (впоследствии файлы кэшируются локально на устройстве).',
-      's4.l4': 'приложение использует системный API геолокации (FusedLocationProviderClient) для энергоэффективного определения координат на устройстве и, опционально, системный геокодер Android как резерв, если адреса нет в локальной офлайн-базе. Если на телефоне включено резервное копирование Android (Android Auto Backup), система может сохранять локальные настройки приложения на вашем личном Google Диске в соответствии с политикой конфиденциальности Google:',
+      's4.l4': 'приложение использует системный API геолокации (LocationManager) для энергоэффективного определения координат на устройстве и, опционально, системный геокодер Android как резерв, если адреса нет в локальной офлайн-базе. Если на телефоне включено резервное копирование Android (Android Auto Backup), система может сохранять локальные настройки приложения на вашем личном Google Диске в соответствии с политикой конфиденциальности Google:',
 
       's5.title': '5. Локально хранимые данные и их удаление',
       's5.p1': 'Следующие данные хранятся исключительно локально в защищённой памяти приложения на вашем устройстве (DataStore, SQLite и внутренняя память):',
@@ -384,7 +384,7 @@
       'meta.appLabel': 'Застосунок',
       'meta.devLabel': 'Розробник / Оператор',
       'meta.updatedLabel': 'Дата набуття чинності',
-      'meta.updatedValue': '17 грудня 2026',
+      'meta.updatedValue': '23 грудня 2026',
       'meta.contactLabel': 'Контакт',
 
       'summary.kicker': 'Короткий підсумок',
@@ -440,7 +440,7 @@
       's4.l1': 'завантаження відкритих фідів GTFS-RT (позиції транспорту, затримки, повідомлення), списку пунктів продажу квитків і словника оснащення транспорту. Ваші GPS-координати ніколи не надсилаються на сервери ZTM.',
       's4.l2': 'завантаження скомпільованих пакетів розкладу, векторної мапи PMTiles, пішохідного графа та офлайн-бази адрес. Обробка технічних запитів регулюється політикою конфіденційності GitHub:',
       's4.l3': 'завантаження шрифтових гліфів мапи (.pbf) для відображення підписів вулиць і зупинок (надалі файли кешуються локально на пристрої).',
-      's4.l4': 'застосунок використовує системний API геолокації (FusedLocationProviderClient) для енергоефективного визначення позиції на пристрої та, опціонально, системний геокодер Android як резерв, якщо адреси немає в локальній офлайн-базі. Якщо на телефоні увімкнено резервне копіювання Android (Android Auto Backup), система може зберігати локальні налаштування застосунку на вашому особистому Google Диску відповідно до політики конфіденційності Google:',
+      's4.l4': 'застосунок використовує системний API геолокації (LocationManager) для енергоефективного визначення позиції на пристрої та, опціонально, системний геокодер Android як резерв, якщо адреси немає в локальній офлайн-базі. Якщо на телефоні увімкнено резервне копіювання Android (Android Auto Backup), система може зберігати локальні налаштування застосунку на вашому особистому Google Диску відповідно до політики конфіденційності Google:',
 
       's5.title': '5. Локально збережені дані та їх видалення',
       's5.p1': 'Наступні дані зберігаються виключно локально в захищеній пам’яті застосунку на вашому пристрої (DataStore, SQLite та внутрішня пам’ять):',
@@ -503,7 +503,7 @@
       'meta.appLabel': 'App',
       'meta.devLabel': 'Entwickler / Verantwortlicher',
       'meta.updatedLabel': 'Stand / Gültig ab',
-      'meta.updatedValue': '17. Dezember 2026',
+      'meta.updatedValue': '23. Dezember 2026',
       'meta.contactLabel': 'Kontakt',
 
       'summary.kicker': 'Auf einen Blick',
@@ -559,7 +559,7 @@
       's4.l1': 'Abruf öffentlicher GTFS-RT-Daten (Fahrzeugpositionen, Verspätungen, Meldungen), Verkaufsstellen und Fahrzeugausstattungslisten. Ihre GPS-Koordinaten werden niemals an ZTM-Server übermittelt.',
       's4.l2': 'Herunterladen vorkompilierter Fahrplanpakete, der PMTiles-Vektorkarte, des Fußgängernetzes und der Offline-Adressdatenbank. Die technische Verarbeitung unterliegt der GitHub-Datenschutzerklärung:',
       's4.l3': 'Abruf von Kartenschrift-Glyphen (.pbf) zur Darstellung von Straßen- und Haltestellennamen auf der Vektorkarte (anschließend lokal zwischengespeichert).',
-      's4.l4': 'Die App nutzt die Android-Standort-API (FusedLocationProviderClient) für eine energieeffiziente lokale Standortbestimmung sowie optional den Android-System-Geocoder als Reserve, falls eine Adresse nicht in der lokalen Offline-Datenbank enthalten ist. Ist in Ihren Geräteeinstellungen Android Auto Backup aktiviert, kann das System lokale App-Einstellungen gemäß der Google-Datenschutzerklärung in Ihrem persönlichen Google Drive sichern:',
+      's4.l4': 'Die App nutzt die Android-Standort-API (LocationManager) für eine energieeffiziente lokale Standortbestimmung sowie optional den Android-System-Geocoder als Reserve, falls eine Adresse nicht in der lokalen Offline-Datenbank enthalten ist. Ist in Ihren Geräteeinstellungen Android Auto Backup aktiviert, kann das System lokale App-Einstellungen gemäß der Google-Datenschutzerklärung in Ihrem persönlichen Google Drive sichern:',
 
       's5.title': '5. Lokal gespeicherte Daten & Löschung',
       's5.p1': 'Folgende Daten werden ausschließlich lokal im privaten App-Speicher Ihres Geräts abgelegt (DataStore, SQLite und interner Speicher):',

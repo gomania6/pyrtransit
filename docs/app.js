@@ -14,6 +14,7 @@
     'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
   const state = {
+    appInfo: null,
     releasesResult: null,
     runsResult: null,
     activeChangelogTab: 'app',
@@ -136,6 +137,14 @@
      Hero Release Metadata Hydration
      ========================================================================== */
 
+  // Тег app постоянный, поэтому привязываем описание версии к содержимому APK.
+  function matchingAppInfo(release) {
+    if (release?.tag_name !== 'app' || !state.appInfo?.sha256) return null;
+    const apk = release.assets?.find((asset) => asset.name === 'PyrTransit.apk');
+    const sha = window.PyrGitHub.extractSha256(apk?.digest);
+    return sha?.toLowerCase() === state.appInfo.sha256 ? state.appInfo : null;
+  }
+
   function renderHeroRelease() {
     const i18n = window.PyrI18n;
     const gh = window.PyrGitHub;
@@ -159,7 +168,7 @@
 
     const appRelease = res.data.find((r) => r && r.tag_name === 'app');
     const apkAsset = appRelease && Array.isArray(appRelease.assets)
-      ? appRelease.assets.find((a) => a.name && a.name.toLowerCase().endsWith('.apk'))
+      ? appRelease.assets.find((a) => a.name === 'PyrTransit.apk')
       : null;
 
     if (apkAsset) {
@@ -173,7 +182,9 @@
       const updatedDate = i18n.formatDate(apkAsset.updated_at || appRelease.published_at);
       const sizeStr = i18n.formatBytes(apkAsset.size);
       if (summaryEl) {
-        summaryEl.textContent = `${apkAsset.name} • ${sizeStr} • ${updatedDate} • Android 8.0+`;
+        const info = matchingAppInfo(appRelease);
+        const label = info ? `PyrTransit ${info.version}` : apkAsset.name;
+        summaryEl.textContent = `${label} • ${sizeStr} • ${updatedDate} • Android 8.0+`;
       }
 
       const sha = gh.extractSha256(apkAsset.digest);
@@ -303,6 +314,17 @@
       titleGroup.appendChild(tagRow);
       titleGroup.appendChild(el('h3', '', i18n.t(entry.category.titleKey)));
       titleGroup.appendChild(el('p', 'dc-card-desc', i18n.t(entry.category.descKey)));
+      if (entry.category.id === 'scheduleLatest' && state.appInfo?.scheduleSha256) {
+        const manifest = entry.expected.find((file) => file.name === 'version.json');
+        const { scheduleSha256, stopsCount, tripsCount } = state.appInfo;
+        if (manifest?.sha256 === scheduleSha256) {
+          const format = new Intl.NumberFormat(i18n.getLocale());
+          const stats = i18n.t('datacenter.scheduleStats')
+            .replace('{stops}', format.format(stopsCount))
+            .replace('{trips}', format.format(tripsCount));
+          titleGroup.appendChild(el('p', 'dc-card-desc', stats));
+        }
+      }
       header.appendChild(titleGroup);
 
       header.appendChild(
@@ -356,7 +378,8 @@
 
       // Footer
       const footer = el('div', 'dc-card-footer');
-      const releaseName = entry.release && entry.release.name ? entry.release.name : entry.category.tag;
+      const info = matchingAppInfo(entry.release);
+      const releaseName = info ? `PyrTransit ${info.version}` : entry.release?.name || entry.category.tag;
       footer.appendChild(el('span', 'mono-meta', releaseName));
 
       const ghLink = el('a', 'dc-gh-link', i18n.t('common.viewOnGithub'));
@@ -508,16 +531,16 @@
 
       const titleWrap = el('div', 'changelog-entry-title');
       titleWrap.appendChild(el('span', 'tag-pill', rel.tag_name || 'release'));
-      titleWrap.appendChild(el('h3', '', rel.name || rel.tag_name));
+      const info = matchingAppInfo(rel);
+      titleWrap.appendChild(el('h3', '', info ? `PyrTransit ${info.version}` : rel.name || rel.tag_name));
       top.appendChild(titleWrap);
 
       const latestDate = gh.getLatestAssetTimestamp(rel) || rel.published_at;
       top.appendChild(el('span', 'run-time', i18n.formatDateTime(latestDate)));
       entry.appendChild(top);
 
-      const bodyText = typeof rel.body === 'string' && rel.body.trim()
-        ? rel.body.trim()
-        : i18n.t('changelog.noDescription');
+      const notes = info?.changelogI18n?.[i18n.getLang()] || info?.changelog;
+      const bodyText = notes?.join('\n') || rel.body?.trim() || i18n.t('changelog.noDescription');
       entry.appendChild(el('p', 'changelog-body', bodyText));
 
       const downloads = el('div', 'changelog-downloads');
@@ -664,9 +687,26 @@
     if (label) label.textContent = i18n.t(isLoading ? 'datacenter.refreshing' : idleKey);
   }
 
+  async function loadAppInfo() {
+    try {
+      const response = await fetch('./version.json', { cache: 'no-cache' });
+      if (!response.ok) return;
+      state.appInfo = await response.json();
+    } catch {
+      // Данные GitHub доступны и без локального описания версии.
+      return;
+    }
+    if (state.releasesResult) {
+      renderHeroRelease();
+      renderDataCenter();
+      renderChangelog();
+    }
+  }
+
   async function loadReleases(force = false) {
     if (state.isRefreshingReleases) return;
     state.isRefreshingReleases = true;
+    loadAppInfo();
     setButtonLoading('dc-refresh-btn', true, 'datacenter.refresh');
 
     try {

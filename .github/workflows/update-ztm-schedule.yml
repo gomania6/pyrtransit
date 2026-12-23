@@ -189,9 +189,29 @@ jobs:
         if: steps.build_schedule.outputs.updated == 'true'
         run: |
           cp dist/version.json version.json
+          python - <<'PY'
+          import hashlib
+          import json
+          from datetime import datetime
+          from pathlib import Path
+          from zoneinfo import ZoneInfo
+
+          raw = Path("version.json").read_bytes()
+          schedule = json.loads(raw)
+          site = Path("docs/version.json")
+          info = json.loads(site.read_text(encoding="utf-8"))
+          built = datetime.fromisoformat(schedule["build_date"]).astimezone(ZoneInfo("Europe/Warsaw"))
+          info.update(
+              scheduleUpdated=built.strftime("%d.%m.%Y"),
+              scheduleSha256=hashlib.sha256(raw).hexdigest(),
+              stopsCount=schedule["stops_count"],
+              tripsCount=schedule["trips_count"],
+          )
+          site.write_text(json.dumps(info, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          PY
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add version.json
+          git add version.json docs/version.json
           if ! git diff --cached --quiet; then
             git commit -m "chore(schedule): update ZTM version.json (${{ steps.build_schedule.outputs.feed_version }})"
             git push

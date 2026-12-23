@@ -1,42 +1,35 @@
 {
-  "version": "v1.0.6.111226",
-  "releaseDate": "11.12.2026",
-  "apkSizeMb": 25.1,
-  "sha256": "520b847c6b6bb3f23e2215efa123177017da62d311d44fdc28f2a08ef54f5a60",
-  "apkUrl": "https://github.com/gomania6/pyrtransit/releases/latest/download/PyrTransit.apk",
-  "releasesUrl": "https://github.com/gomania6/pyrtransit/releases/latest",
-  "scheduleUpdated": "10.12.2026",
-  "stopsCount": 3556,
+  "version": "v1.0.79.231226",
+  "versionCode": 80,
+  "releaseDate": "23.12.2026",
+  "apkSizeMb": 25.0,
+  "sha256": "c99d8aea9fe03960e945798073cafd9d641d949e7d7e1476364c9c0632db11c5",
+  "apkUrl": "https://github.com/gomania6/pyrtransit/releases/download/app/PyrTransit.apk",
+  "releasesUrl": "https://github.com/gomania6/pyrtransit/releases/tag/app",
+  "scheduleUpdated": "23.12.2026",
+  "scheduleSha256": "7def1c29a2eb35e44ecbc651d59dacfe0fa0faa29dea00bb781258debbb48759",
+  "stopsCount": 3435,
+  "tripsCount": 18954,
   "changelog": [
-    "Połączenie słupków przystankowych o tej samej nazwie w jeden czytelny znacznik na mapie na żywo",
-    "Uproszczona, bardziej czytelna tablica wirtualna przystanku z kompaktowym znacznikiem strefy (A–D)",
-    "Nowa opcja automatycznych aktualizacji rozkładu i mapy przez Wi-Fi lub dane komórkowe",
-    "Dokładniejszy dobór najbliższego przystanku pieszego i szersze okno wyszukiwania połączeń"
+    "Jeśli ZTM przeniesie katalog GTFS, system aktualizacji wyszuka jego nowy adres.",
+    "Przed publikacją system sprawdza ciągłość rozkładu i blokuje aktualizacje skracające okres ważności danych."
   ],
   "changelogI18n": {
     "pl": [
-      "Połączenie słupków przystankowych o tej samej nazwie w jeden czytelny znacznik na mapie na żywo",
-      "Uproszczona, bardziej czytelna tablica wirtualna przystanku z kompaktowym znacznikiem strefy (A–D)",
-      "Nowa opcja automatycznych aktualizacji rozkładu i mapy przez Wi-Fi lub dane komórkowe",
-      "Dokładniejszy dobór najbliższego przystanku pieszego i szersze okno wyszukiwania połączeń"
+      "Jeśli ZTM przeniesie katalog GTFS, system aktualizacji wyszuka jego nowy adres.",
+      "Przed publikacją system sprawdza ciągłość rozkładu i blokuje aktualizacje skracające okres ważności danych."
     ],
     "en": [
-      "Combined same-name stop platforms into a single clear marker on the live map",
-      "Simplified virtual departure board with a compact tariff zone badge (A–D)",
-      "Added Wi-Fi-only or mobile data toggle for automatic schedule and map updates",
-      "Improved nearest-stop pedestrian selection and wider departure search window"
+      "If ZTM moves its GTFS directory, the schedule updater looks for the new address.",
+      "Before publishing, the updater checks for gaps and rejects schedules that end earlier than the previous one."
     ],
     "ru": [
-      "Объединение платформ одноимённых остановок в один понятный маркер на живой карте",
-      "Упрощённое виртуальное табло остановки с компактным значком тарифной зоны (A–D)",
-      "Переключатель автообновления расписания и карты только по Wi-Fi или через мобильную сеть",
-      "Точнее подбор ближайшей остановки пешком и расширенное окно поиска маршрутов"
+      "Если ZTM перенесёт каталог GTFS, система обновления расписаний найдёт новый адрес.",
+      "Перед публикацией система проверяет расписание на пропуски и отклоняет обновления, которые сокращают срок его действия."
     ],
     "uk": [
-      "Об'єднання платформ однойменних зупинок в один зручний маркер на живій карті",
-      "Спрощене віртуальне табло зупинки з компактним значком тарифної зони (A–D)",
-      "Перемикач автооновлення розкладу та карти лише через Wi-Fi або мобільну мережу",
-      "Точніший підбір найближчої зупинки пішки та ширше вікно пошуку маршрутів"
+      "Якщо ZTM перемістить каталог GTFS, система оновлення розкладів знайде нову адресу.",
+      "Перед публікацією система перевіряє розклад на пропуски й відхиляє оновлення, які скорочують строк його дії."
     ]
   }
 }
