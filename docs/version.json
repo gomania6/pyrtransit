@@ -7,9 +7,9 @@
   "apkUrl": "https://github.com/gomania6/pyrtransit/releases/download/app/PyrTransit.apk",
   "releasesUrl": "https://github.com/gomania6/pyrtransit/releases/tag/app",
   "scheduleUpdated": "23.12.2026",
-  "scheduleSha256": "7def1c29a2eb35e44ecbc651d59dacfe0fa0faa29dea00bb781258debbb48759",
-  "stopsCount": 3435,
-  "tripsCount": 18954,
+  "scheduleSha256": "135017a212ce321058e58f2c464e74b064238083c7408e3616e6a2c68f8aa75e",
+  "stopsCount": 3436,
+  "tripsCount": 25867,
   "changelog": [
     "Jeśli ZTM przeniesie katalog GTFS, system aktualizacji wyszuka jego nowy adres.",
     "Przed publikacją system sprawdza ciągłość rozkładu i blokuje aktualizacje skracające okres ważności danych."
