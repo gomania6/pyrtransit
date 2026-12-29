@@ -140,7 +140,7 @@ import pl.poznan.pyrtransit.domain.routing.ScheduleSlotKind
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
-import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
+import pl.poznan.pyrtransit.ui.components.GlassScreen
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.designsystem.PyrButton
 import pl.poznan.pyrtransit.ui.designsystem.PyrButtonVariant
@@ -264,8 +264,7 @@ fun SettingsScreen(
     val showNavBack = showBackButton || currentSubpage != SettingsSubpage.ROOT
     val isGlass = isLiquidGlassTheme
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LiquidGlassScreenBackdrop()
+    GlassScreen {
 
         Scaffold(
             containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -18,7 +19,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -34,6 +34,11 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
+import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 
 @Immutable
 data class PyrDropdownOption<T>(
@@ -56,14 +61,19 @@ fun <T> PyrDropdownMenu(
     modifier: Modifier = Modifier
 ) {
     val tokens = PyrTokens.current
+    val isGlass = isLiquidGlassTheme
+    val glassPalette = LocalLiquidGlassPalette.current
     val haptic = LocalHapticFeedback.current
 
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        shape = PyrRadius.CardShape,
-        containerColor = tokens.surfaceElevated,
-        border = BorderStroke(PyrSpacing.BorderWidth, tokens.borderSubtle),
+        shape = if (isGlass) RoundedCornerShape(22.dp) else PyrRadius.CardShape,
+        containerColor = if (isGlass) adaptiveDialogContainerColor() else tokens.surfaceElevated,
+        border = BorderStroke(
+            PyrSpacing.BorderWidth,
+            if (isGlass) glassPalette.specularTop.copy(alpha = 0.65f) else tokens.borderSubtle
+        ),
         modifier = modifier
     ) {
         options.forEach { option ->
@@ -133,14 +143,17 @@ fun <T> PyrDropdownSelector(
     var expanded by remember { mutableStateOf(false) }
 
     Box(modifier = modifier) {
-        Surface(
+        GlassSurface(
             onClick = { expanded = true },
-            shape = PyrRadius.InputShape,
-            color = tokens.surfaceInput,
-            border = BorderStroke(
+            originalShape = PyrRadius.InputShape,
+            glassShape = RoundedCornerShape(20.dp),
+            originalColor = tokens.surfaceInput,
+            originalBorder = BorderStroke(
                 PyrSpacing.BorderWidth,
                 if (expanded) tokens.accentPrimary else tokens.borderSubtle
             ),
+            variant = if (expanded) GlassSurfaceVariant.ELEVATED else GlassSurfaceVariant.SUBTLE,
+            glassAccentColor = if (expanded) tokens.accentPrimary else null,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = PyrSpacing.InputHeight)

@@ -479,20 +479,37 @@ class MapDownloader(
 }
 
 // PMTiles v3: проверяем границы секций до передачи файла нативному движку.
-internal fun hasMapHeader(file: File): Boolean = try {
+internal fun hasMapHeader(file: File): Boolean = readMapHeader(file) != null
+
+internal data class MapCoverage(val west: Double, val south: Double, val east: Double, val north: Double) {
+    fun contains(lat: Double, lon: Double): Boolean = lat in south..north && lon in west..east
+}
+
+internal fun readMapCoverage(file: File): MapCoverage? {
+    val data = readMapHeader(file) ?: return null
+    // Координаты PMTiles v3 хранятся как знаковые целые в десятимиллионных долях градуса.
+    fun degrees(offset: Int) = data.getInt(offset) / 10_000_000.0
+    return MapCoverage(degrees(102), degrees(106), degrees(110), degrees(114)).takeIf {
+        it.west >= -180 && it.east <= 180 && it.south >= -90 && it.north <= 90 &&
+            it.west < it.east && it.south < it.north
+    }
+}
+
+private fun readMapHeader(file: File): ByteBuffer? = try {
     val size = file.length()
     val header = ByteArray(127)
     java.io.DataInputStream(file.inputStream()).use { it.readFully(header) }
     val data = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
-    String(header, 0, 7, Charsets.US_ASCII) == "PMTiles" && header[7].toInt() == 3 &&
+    val valid = String(header, 0, 7, Charsets.US_ASCII) == "PMTiles" && header[7].toInt() == 3 &&
         data.getLong(16) > 0 && data.getLong(64) > 0 &&
         listOf(8, 24, 40, 56).all { start ->
             val offset = data.getLong(start)
             val length = data.getLong(start + 8)
             length == 0L || (offset in 127L..size && length in 1L..(size - offset))
         }
+    data.takeIf { valid }
 } catch (_: IOException) {
-    false
+    null
 }
 
 @Serializable

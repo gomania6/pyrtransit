@@ -91,12 +91,13 @@ fun PyrTextField(
     GlassSurface(
         onClick = { runCatching { activeFocusRequester.requestFocus() } },
         originalShape = PyrRadius.InputShape,
-        glassShape = RoundedCornerShape(16.dp),
+        glassShape = RoundedCornerShape(22.dp),
         originalColor = bgColor,
         originalBorder = BorderStroke(if (isFocused) 1.4.dp else PyrSpacing.BorderWidth, borderColor),
         originalShadowElevation = if (elevated) 6.dp else 0.dp,
-        variant = if (elevated) GlassSurfaceVariant.ELEVATED else GlassSurfaceVariant.SUBTLE,
+        variant = if (elevated || isFocused) GlassSurfaceVariant.ELEVATED else GlassSurfaceVariant.SUBTLE,
         glassAccentColor = if (isFocused) tokens.accentPrimary else null,
+        glassBorderWidth = if (isFocused) 1.3.dp else 1.dp,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = minHeight)

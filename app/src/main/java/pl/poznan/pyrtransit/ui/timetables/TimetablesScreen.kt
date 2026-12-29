@@ -119,7 +119,7 @@ import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LineBadge
-import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
+import pl.poznan.pyrtransit.ui.components.GlassScreen
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.components.TimetableStopsMapView
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
@@ -193,8 +193,7 @@ fun TimetablesScreen(
     val isGlass = isLiquidGlassTheme
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LiquidGlassScreenBackdrop()
+    GlassScreen {
 
         Scaffold(
             containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
@@ -500,34 +499,8 @@ private fun LinesBrowserView(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     matchingRoutes.take(24).forEach { route ->
-                                        val isNightBus = TransportMode.isNightLine(route.shortName)
-                                        Surface(
-                                            onClick = { onSelectRoute(route) },
-                                            modifier = Modifier.defaultMinSize(minWidth = 54.dp, minHeight = 36.dp),
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isNightBus) NightBusWhite else MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(
-                                                width = 1.dp,
-                                                color = if (isNightBus) {
-                                                    NightBusWhite
-                                                } else {
-                                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                                                }
-                                            )
-                                        ) {
-                                            Box(
-                                                contentAlignment = Alignment.Center,
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                            ) {
-                                                Text(
-                                                    text = route.shortName,
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = if (isNightBus) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
+                                        TimetableLineButton(route.shortName, inGrid = false) {
+                                            onSelectRoute(route)
                                         }
                                     }
                                 }
@@ -577,41 +550,46 @@ private fun LinesBrowserView(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(matchingRoutes, key = { it.routeId }) { route ->
-                        val isNightBus = TransportMode.isNightLine(route.shortName)
-                        Surface(
-                            onClick = { onSelectRoute(route) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 38.dp),
-                            shape = RoundedCornerShape(7.dp),
-                            color = if (isNightBus) NightBusWhite else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                width = 1.dp,
-                                color = if (isNightBus) {
-                                    NightBusWhite
-                                } else {
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                                }
-                            )
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-                            ) {
-                                Text(
-                                    text = route.shortName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isNightBus) NightBusOnWhite else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        TimetableLineButton(route.shortName, inGrid = true) { onSelectRoute(route) }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TimetableLineButton(number: String, inGrid: Boolean, onClick: () -> Unit) {
+    val night = TransportMode.isNightLine(number)
+    val colors = MaterialTheme.colorScheme
+    GlassSurface(
+        onClick = onClick,
+        originalShape = RoundedCornerShape(if (inGrid) 7.dp else 8.dp),
+        glassShape = RoundedCornerShape(50),
+        glassTintOverride = if (night) NightBusWhite else null,
+        originalColor = if (night) NightBusWhite else colors.surface,
+        originalBorder = BorderStroke(1.dp, if (night) NightBusWhite else colors.outline.copy(alpha = 0.5f))
+    ) {
+        // Размер задаём самому контейнеру текста. Внешняя стеклянная поверхность
+        // не передаёт минимальные ограничения ячейки вложенному Box.
+        val cell = if (inGrid) {
+            Modifier.fillMaxWidth().defaultMinSize(minHeight = 38.dp)
+        } else {
+            Modifier.defaultMinSize(minWidth = 54.dp, minHeight = 36.dp)
+        }
+        Box(
+            modifier = cell.padding(horizontal = if (inGrid) 4.dp else 10.dp, vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = number,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = if (night) NightBusOnWhite else colors.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

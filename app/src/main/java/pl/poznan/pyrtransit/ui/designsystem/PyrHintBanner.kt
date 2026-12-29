@@ -1,13 +1,13 @@
 package pl.poznan.pyrtransit.ui.designsystem
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -17,17 +17,18 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 
 enum class PyrHintTone {
     Info,
@@ -55,6 +56,7 @@ fun PyrHintBanner(
 ) {
     val tokens = PyrTokens.current
     val s = LocalStrings.current
+    val isGlass = isLiquidGlassTheme
 
     val accent = when (tone) {
         PyrHintTone.Info -> tokens.accentInfo
@@ -74,21 +76,16 @@ fun PyrHintBanner(
         PyrHintTone.Warning, PyrHintTone.Danger -> Icons.Default.Warning
     }
 
-    Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(PyrRadius.InputShape)
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = PyrRadius.InputShape,
-        color = container,
-        border = BorderStroke(PyrSpacing.BorderWidth, accent.copy(alpha = 0.42f))
-    ) {
+    val bannerContent: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .padding(
+                    horizontal = if (isGlass) 14.dp else 10.dp,
+                    vertical = if (isGlass) 12.dp else 8.dp
+                ),
             verticalAlignment = if (title != null) Alignment.Top else Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isGlass) 10.dp else 8.dp)
         ) {
             Icon(
                 imageVector = resolvedIcon,
@@ -96,7 +93,7 @@ fun PyrHintBanner(
                 tint = accent,
                 modifier = Modifier
                     .padding(top = if (title != null) 1.dp else 0.dp)
-                    .size(16.dp)
+                    .size(if (isGlass) 18.dp else 16.dp)
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -143,6 +140,35 @@ fun PyrHintBanner(
             }
         }
     }
+
+    if (onClick != null) {
+        GlassSurface(
+            onClick = onClick,
+            modifier = modifier.fillMaxWidth(),
+            originalShape = PyrRadius.InputShape,
+            glassShape = RoundedCornerShape(20.dp),
+            originalColor = container,
+            originalBorder = BorderStroke(PyrSpacing.BorderWidth, accent.copy(alpha = 0.42f)),
+            variant = if (isGlass) GlassSurfaceVariant.STANDARD else GlassSurfaceVariant.SUBTLE,
+            glassAccentColor = accent,
+            glassBorderWidth = if (isGlass) 1.15.dp else 1.dp,
+            glassTintOverride = container,
+            content = bannerContent
+        )
+    } else {
+        GlassSurface(
+            modifier = modifier.fillMaxWidth(),
+            originalShape = PyrRadius.InputShape,
+            glassShape = RoundedCornerShape(20.dp),
+            originalColor = container,
+            originalBorder = BorderStroke(PyrSpacing.BorderWidth, accent.copy(alpha = 0.42f)),
+            variant = if (isGlass) GlassSurfaceVariant.STANDARD else GlassSurfaceVariant.SUBTLE,
+            glassAccentColor = accent,
+            glassBorderWidth = if (isGlass) 1.15.dp else 1.dp,
+            glassTintOverride = container,
+            content = bannerContent
+        )
+    }
 }
 
 /**
@@ -165,12 +191,15 @@ fun PyrTooltip(
         null -> tokens.textSecondary
     }
 
-    Surface(
+    GlassSurface(
         modifier = modifier,
-        shape = PyrRadius.PillShape,
-        color = tokens.surfaceElevated.copy(alpha = 0.94f),
-        border = BorderStroke(PyrSpacing.BorderWidth, if (tone != null) accent.copy(alpha = 0.45f) else tokens.borderSubtle),
-        shadowElevation = 4.dp
+        originalShape = PyrRadius.PillShape,
+        glassShape = PyrRadius.PillShape,
+        originalColor = tokens.surfaceElevated.copy(alpha = 0.94f),
+        originalBorder = BorderStroke(PyrSpacing.BorderWidth, if (tone != null) accent.copy(alpha = 0.45f) else tokens.borderSubtle),
+        originalShadowElevation = 4.dp,
+        variant = GlassSurfaceVariant.ELEVATED,
+        glassAccentColor = if (tone != null) accent else null
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),

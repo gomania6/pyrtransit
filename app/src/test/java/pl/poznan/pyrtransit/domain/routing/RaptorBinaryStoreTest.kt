@@ -163,6 +163,18 @@ class RaptorBinaryStoreTest {
     }
 
     @Test
+    fun scheduleSnapshotRemainsReadableAfterFileClose() {
+        val file = createSamplePyrtFile(20000, reuseId = true)
+        val store = RaptorBinaryStore.open(file, verifyCrc = true, todayEpochDay = 20000L)
+        store.close()
+
+        // Проверка дат могла получить ссылку до смены расписания, но впервые прочитать маски уже после.
+        assertEquals(3L, store.effectiveActiveDaysMask)
+        assertEquals(1L, store.overnightActiveDaysMask)
+        assertEquals(2, store.findTripIndexByGtfsId("T_DAY", 1))
+    }
+
+    @Test
     fun repeatedTripIdUsesServiceDate() {
         val file = createSamplePyrtFile(20000, reuseId = true)
         RaptorBinaryStore.open(file, verifyCrc = true, todayEpochDay = 20000L).use { store ->

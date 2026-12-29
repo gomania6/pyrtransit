@@ -23,7 +23,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -34,7 +33,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import kotlinx.coroutines.delay
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
 
 enum class PyrToastTone {
@@ -130,12 +132,15 @@ private fun PyrSnackbarCard(
         PyrToastTone.Warning, PyrToastTone.Error -> Icons.Default.ErrorOutline
     }
 
-    Surface(
+    GlassSurface(
         modifier = Modifier.fillMaxWidth(),
-        shape = PyrRadius.CardShape,
-        color = tokens.surfaceElevated.copy(alpha = 0.98f),
-        border = BorderStroke(PyrSpacing.BorderWidth, accent.copy(alpha = 0.55f)),
-        shadowElevation = 8.dp
+        originalShape = PyrRadius.CardShape,
+        glassShape = RoundedCornerShape(22.dp),
+        originalColor = tokens.surfaceElevated.copy(alpha = 0.98f),
+        originalBorder = BorderStroke(PyrSpacing.BorderWidth, accent.copy(alpha = 0.55f)),
+        originalShadowElevation = 8.dp,
+        variant = GlassSurfaceVariant.ELEVATED,
+        glassAccentColor = accent
     ) {
         Row(
             modifier = Modifier

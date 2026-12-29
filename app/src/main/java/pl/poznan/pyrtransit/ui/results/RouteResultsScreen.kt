@@ -1,13 +1,11 @@
 package pl.poznan.pyrtransit.ui.results
 
-import pl.poznan.pyrtransit.ui.components.rememberOfflineMap
 import pl.poznan.pyrtransit.ui.localization.removeFavoriteRoute
 import pl.poznan.pyrtransit.ui.localization.addFavoriteRoute
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Favorite
 import android.Manifest
 import android.content.Intent
-import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -35,7 +33,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -51,18 +48,14 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.DirectionsBus
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -70,7 +63,6 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Train
 import androidx.compose.material.icons.filled.Tram
@@ -79,7 +71,6 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowDown
 import androidx.compose.material.icons.rounded.KeyboardDoubleArrowUp
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -94,11 +85,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.withFrameNanos
@@ -108,7 +99,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -124,9 +114,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -150,14 +140,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import pl.poznan.pyrtransit.di.appViewModel
 import pl.poznan.pyrtransit.R
-import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.data.location.GpsReadiness
 import pl.poznan.pyrtransit.data.realtime.DepartureStatus
 import pl.poznan.pyrtransit.data.realtime.DepartureStatusResolver
 import pl.poznan.pyrtransit.data.realtime.LiveVehicle
 import pl.poznan.pyrtransit.data.realtime.RealtimeStatus
 import pl.poznan.pyrtransit.domain.model.CheapestTicketChoice
-import pl.poznan.pyrtransit.domain.model.JourneyLeg
 import pl.poznan.pyrtransit.domain.model.TransitJourney
 import pl.poznan.pyrtransit.domain.model.TransportMode
 import pl.poznan.pyrtransit.domain.routing.GeneralizedCostRanker
@@ -177,7 +165,7 @@ import pl.poznan.pyrtransit.ui.components.AnimatedLiveSignal
 import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
-import pl.poznan.pyrtransit.ui.components.LiquidGlassAmbientMapBackdrop
+import pl.poznan.pyrtransit.ui.components.GlassScreen
 import pl.poznan.pyrtransit.ui.components.TimeFormatUtils
 import pl.poznan.pyrtransit.ui.components.earlyWarningAccentColor
 import pl.poznan.pyrtransit.ui.localization.LocalStrings
@@ -204,6 +192,7 @@ fun RouteResultsScreen(
     onBack: () -> Unit,
     onOpenDetails: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenSync: () -> Unit,
     viewModel: RouteResultsViewModel = appViewModel()
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -301,33 +290,15 @@ fun RouteResultsScreen(
 
     val isGlass = isLiquidGlassTheme
     val isZtm = isZtmPoznanTheme
-    val isDarkMap = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val ambientMapFile = if (isGlass) rememberOfflineMap() else null
-    val mapFocusCoords = remember(state.journeys) {
-        val firstTransit = state.journeys.firstOrNull()?.transitLegs?.firstOrNull()
-        val firstWalk = state.journeys.firstOrNull()?.legs?.firstOrNull() as? JourneyLeg.WalkLeg
-        when {
-            firstTransit != null -> firstTransit.boardingStop.latitude to firstTransit.boardingStop.longitude
-            firstWalk != null -> firstWalk.fromLat to firstWalk.fromLon
-            else -> AppConfig.POZNAN_CENTER_LAT to AppConfig.POZNAN_CENTER_LON
-        }
-    }
+    val isDarkBackground = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (isGlass) {
-            LiquidGlassAmbientMapBackdrop(
-                localMapFile = ambientMapFile,
-                isDarkTheme = isDarkMap,
-                focusLat = mapFocusCoords.first,
-                focusLon = mapFocusCoords.second,
-                zoom = 13.0
-            )
-        }
+    GlassScreen {
 
         Scaffold(
             containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
             topBar = {
+                Column(modifier = Modifier.fillMaxWidth()) {
                 GlassTopBarSurface(
                     originalColor = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
@@ -442,10 +413,9 @@ fun RouteResultsScreen(
                 val fromLabel = state.fromStopName ?: s.myLocation
                 val viaLabel = state.viaStopName?.takeIf { it.isNotBlank() }
                 val toLabel = state.targetStopName.ifBlank { s.routeSearchTitle }
+                val routeHeaderRow: @Composable (Modifier) -> Unit = { rowModifier ->
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 18.dp, end = 12.dp, top = 2.dp, bottom = 14.dp),
+                    modifier = rowModifier,
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -468,12 +438,17 @@ fun RouteResultsScreen(
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary)
                             )
+                            val connectorColor = if (isGlass) {
+                                LocalLiquidGlassPalette.current.divider
+                            } else {
+                                MaterialTheme.colorScheme.outline
+                            }
                             if (viaLabel != null) {
                                 Box(
                                     modifier = Modifier
                                         .width(2.5.dp)
                                         .height(10.dp)
-                                        .background(MaterialTheme.colorScheme.outline)
+                                        .background(connectorColor)
                                 )
                                 Box(
                                     modifier = Modifier
@@ -485,14 +460,14 @@ fun RouteResultsScreen(
                                     modifier = Modifier
                                         .width(2.5.dp)
                                         .height(10.dp)
-                                        .background(MaterialTheme.colorScheme.outline)
+                                        .background(connectorColor)
                                 )
                             } else {
                                 Box(
                                     modifier = Modifier
                                         .width(2.5.dp)
                                         .height(18.dp)
-                                        .background(MaterialTheme.colorScheme.outline)
+                                        .background(connectorColor)
                                 )
                             }
                             Box(
@@ -555,15 +530,37 @@ fun RouteResultsScreen(
                             Icon(
                                 imageVector = Icons.Default.SwapVert,
                                 contentDescription = s.swapTooltip,
-                                tint = if (state.isLoading) {
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                                } else {
-                                    MaterialTheme.colorScheme.primary
+                                tint = when {
+                                    state.isLoading -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    isGlass && isDarkBackground -> Color(0xFFF0F5FF)
+                                    else -> MaterialTheme.colorScheme.primary
                                 },
                                 modifier = Modifier.size(20.dp)
                             )
                         }
                     }
+                }
+                }
+                if (isGlass) {
+                    GlassSurface(
+                        glassShape = RoundedCornerShape(20.dp),
+                        variant = GlassSurfaceVariant.SUBTLE,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp)
+                    ) {
+                        routeHeaderRow(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                    }
+                } else {
+                    routeHeaderRow(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 12.dp, top = 2.dp, bottom = 14.dp)
+                    )
                 }
                 if (!isGlass && !isZtm) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -581,39 +578,76 @@ fun RouteResultsScreen(
                         trackColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                     )
                 }
-                AnimatedVisibility(
-                    visible = realtimeStatus is RealtimeStatus.Offline && !offlineBannerDismissed,
-                    enter = expandVertically(tween(220)) + fadeIn(tween(180)),
-                    exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
-                ) {
-                    PyrHintBanner(
-                        text = s.offlineNoticeBanner,
-                        tone = PyrHintTone.Warning,
-                        icon = Icons.Default.CloudOff,
-                        onDismiss = { offlineBannerDismissed = true },
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
-                }
-                val devSnapshot = state.timelineSnapshot
-                if (isDeveloperModeEnabled && devSnapshot != null) {
-                    DeveloperRouteTimelineCard(
-                        snapshot = devSnapshot,
-                        expanded = devCardExpanded,
-                        onToggleExpanded = { devCardExpanded = !devCardExpanded },
-                        copyButtonLabel = s.devModeCopyLogButton(),
-                        onCopy = {
-                            clipboardManager.setText(AnnotatedString(devSnapshot.fullReport))
-                            toastMessage = PyrToastMessage(
-                                text = s.devModeCopiedToClipboard(),
-                                tone = PyrToastTone.Success
-                            )
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                    )
+                if (!isGlass) {
+                    AnimatedVisibility(
+                        visible = realtimeStatus is RealtimeStatus.Offline && !offlineBannerDismissed,
+                        enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                    ) {
+                        PyrHintBanner(
+                            text = s.offlineNoticeBanner,
+                            tone = PyrHintTone.Warning,
+                            icon = Icons.Default.CloudOff,
+                            onDismiss = { offlineBannerDismissed = true },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                    val devSnapshot = state.timelineSnapshot
+                    if (isDeveloperModeEnabled && devSnapshot != null) {
+                        DeveloperRouteTimelineCard(
+                            snapshot = devSnapshot,
+                            expanded = devCardExpanded,
+                            onToggleExpanded = { devCardExpanded = !devCardExpanded },
+                            copyButtonLabel = s.devModeCopyLogButton(),
+                            onCopy = {
+                                clipboardManager.setText(AnnotatedString(devSnapshot.fullReport))
+                                toastMessage = PyrToastMessage(
+                                    text = s.devModeCopiedToClipboard(),
+                                    tone = PyrToastTone.Success
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                 }
                     }
+                }
+                if (isGlass) {
+                    AnimatedVisibility(
+                        visible = realtimeStatus is RealtimeStatus.Offline && !offlineBannerDismissed,
+                        enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                        exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+                    ) {
+                        PyrHintBanner(
+                            text = s.offlineNoticeBanner,
+                            tone = PyrHintTone.Warning,
+                            icon = Icons.Default.Warning,
+                            onDismiss = { offlineBannerDismissed = true },
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 2.dp)
+                        )
+                    }
+                    val devSnapshot = state.timelineSnapshot
+                    if (isDeveloperModeEnabled && devSnapshot != null) {
+                        DeveloperRouteTimelineCard(
+                            snapshot = devSnapshot,
+                            expanded = devCardExpanded,
+                            onToggleExpanded = { devCardExpanded = !devCardExpanded },
+                            copyButtonLabel = s.devModeCopyLogButton(),
+                            onCopy = {
+                                clipboardManager.setText(AnnotatedString(devSnapshot.fullReport))
+                                toastMessage = PyrToastMessage(
+                                    text = s.devModeCopiedToClipboard(),
+                                    tone = PyrToastTone.Success
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
                 }
             }
         ) { padding ->
@@ -734,6 +768,10 @@ fun RouteResultsScreen(
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
                                     Text(s.enterStartStopManually)
+                                }
+                            } else if (state.error == RouteSearchError.SCHEDULE_NOT_LOADED) {
+                                Button(onClick = onOpenSync) {
+                                    Text(s.openSync)
                                 }
                             } else if (state.hasActiveFilters && state.error != RouteSearchError.TOO_CLOSE_WALK) {
                                 OutlinedButton(onClick = onOpenSettings) {
@@ -1006,6 +1044,44 @@ fun RouteResultsScreen(
                                             .fillMaxWidth()
                                             .padding(vertical = 4.dp)
                                     )
+                                } else if (isGlass) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        GlassSurface(
+                                            onClick = viewModel::loadEarlierJourneys,
+                                            enabled = !state.isLoadingEarlier,
+                                            glassShape = RoundedCornerShape(50),
+                                            variant = GlassSurfaceVariant.SUBTLE
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                if (!state.isLoadingEarlier) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.KeyboardDoubleArrowUp,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (state.isLoadingEarlier) s.loadingEarlier else s.loadEarlierDeparted,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                 } else {
                                     Row(
                                         modifier = Modifier
@@ -1068,20 +1144,50 @@ fun RouteResultsScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            HorizontalDivider(
-                                                modifier = Modifier.weight(1f),
-                                                color = MaterialTheme.colorScheme.outlineVariant
-                                            )
-                                            Text(
-                                                text = dividerTitle,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                            HorizontalDivider(
-                                                modifier = Modifier.weight(1f),
-                                                color = MaterialTheme.colorScheme.outlineVariant
-                                            )
+                                            if (isGlass) {
+                                                val fadeLineColor = LocalLiquidGlassPalette.current.divider
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(1.dp)
+                                                        .background(
+                                                            Brush.horizontalGradient(
+                                                                listOf(Color.Transparent, fadeLineColor)
+                                                            )
+                                                        )
+                                                )
+                                                Text(
+                                                    text = dividerTitle,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.92f)
+                                                )
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .height(1.dp)
+                                                        .background(
+                                                            Brush.horizontalGradient(
+                                                                listOf(fadeLineColor, Color.Transparent)
+                                                            )
+                                                        )
+                                                )
+                                            } else {
+                                                HorizontalDivider(
+                                                    modifier = Modifier.weight(1f),
+                                                    color = MaterialTheme.colorScheme.outlineVariant
+                                                )
+                                                Text(
+                                                    text = dividerTitle,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                HorizontalDivider(
+                                                    modifier = Modifier.weight(1f),
+                                                    color = MaterialTheme.colorScheme.outlineVariant
+                                                )
+                                            }
                                         }
                                     }
 
@@ -1138,6 +1244,44 @@ fun RouteResultsScreen(
                                             .fillMaxWidth()
                                             .padding(vertical = 4.dp)
                                     )
+                                } else if (isGlass) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 2.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        GlassSurface(
+                                            onClick = viewModel::loadLaterJourneys,
+                                            enabled = !state.isLoadingLater,
+                                            glassShape = RoundedCornerShape(50),
+                                            variant = GlassSurfaceVariant.SUBTLE
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                if (!state.isLoadingLater) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.KeyboardDoubleArrowDown,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = if (state.isLoadingLater) s.loadingLater else s.loadLaterRoutes,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                                                    textAlign = TextAlign.Center,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                 } else {
                                     Row(
                                         modifier = Modifier
@@ -1833,15 +1977,17 @@ private fun MinimalLineChip(
     val railAccent = if (isDark) Color(0xFFFF6B6B) else Color(0xFFD32F2F)
 
     val containerColor = when {
-        isRail -> railAccent.copy(alpha = if (isGlass) 0.22f else 0.16f)
+        isRail -> railAccent.copy(alpha = if (isGlass) 0.24f else 0.16f)
+        isGlass && isNightLine -> if (isDark) Color(0x52DCEBFF) else Color(0xE8FFFFFF)
+        isGlass -> glassPalette.badgeFill
         isNightLine -> NightBusWhite
         isZtm && isTram -> ZtmPoznanGreenLight
         isZtm -> ZtmPoznanYellow
-        isGlass -> glassPalette.badgeFill
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val contentColor = when {
         isRail -> railAccent
+        isGlass -> if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
         isNightLine -> NightBusOnWhite
         isZtm && isTram -> Color.White
         isZtm -> ZtmPoznanOnYellow
@@ -1849,16 +1995,18 @@ private fun MinimalLineChip(
     }
     val borderStroke = when {
         isRail -> BorderStroke(1.2.dp, railAccent)
+        isGlass && isNightLine -> BorderStroke(1.dp, if (isDark) Color(0x94FFFFFF) else Color(0xFF9EB4CC))
+        isGlass -> BorderStroke(1.dp, if (isDark) Color(0x6BE4EEFF) else Color(0xB8C7D6EA))
         isNightLine && isZtm -> BorderStroke(1.25.dp, ZtmPoznanYellow)
         isNightLine -> null
         isZtm && isTram -> BorderStroke(1.25.dp, ZtmPoznanYellow)
         isZtm -> BorderStroke(1.25.dp, ZtmPoznanGreenLight.copy(alpha = 0.65f))
-        isGlass -> BorderStroke(1.1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f))
         else -> BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
     }
 
     val iconTint = when {
         isRail -> railAccent
+        isGlass -> if (isDark) Color(0xDCE6F0FF) else MaterialTheme.colorScheme.onSurfaceVariant
         isZtm && isTram -> if (isDark) ZtmPoznanGreenDark else ZtmPoznanGreenLight
         isZtm && isDark -> ZtmPoznanYellow
         else -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -1881,7 +2029,7 @@ private fun MinimalLineChip(
             )
         }
         Surface(
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(if (isGlass) 12.dp else 10.dp),
             color = containerColor,
             border = borderStroke
         ) {

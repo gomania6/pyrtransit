@@ -6,7 +6,7 @@
 **PyrTransit** — нативное Android-приложение на **Kotlin 2.0.21 + Jetpack Compose (Material 3)** — сверхбыстрый офлайн-навигатор общественного транспорта для Познани и агломерации (**ZTM Poznań**, зоны **A / B / C / D**, **Swarzędz SKA**, региональные поезда **KW / Polregio**) без рекламы и собственного бэкенд-сервера.
 
 - **Репозиторий GitHub:** `https://github.com/gomania6/pyrtransit`
-- **Package / Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`, отображаемое имя — **PyrTransit**, `versionCode = 80`, `versionName = "1.0.79.231226"`)
+- **Package / Application ID:** `com.gomania.pyrtransit` (Kotlin namespace: `pl.poznan.pyrtransit`, отображаемое имя — **PyrTransit**, `versionCode = 87`, `versionName = "1.0.86.301226"`)
 - **Changelog:** история изменений по версиям и датам ведётся в [changelog.md](changelog.md) — при каждом значимом изменении или обновлении версии ИИ обязан добавлять туда запись и обновлять `versionCode`/`versionName`.
 - **SDK:** `minSdk = 26`, `targetSdk = 36`, `compileSdk = 36`
 - **Сборка и среда (ВАЖНО):**
@@ -93,13 +93,12 @@
 
 ---
 
-## 3. Текущий статус (2026-12-23)
+## 3. Текущий статус (2026-12-29)
 - **Расписание ZTM:** `scripts/ztm_source.py` проверяет каталог `https://www.ztm.poznan.pl/otwarte-dane/gtfsfiles/` и при необходимости ищет его в меню, разделе открытых данных и карте сайта ZTM. Загрузка ZIP разрешена по HTTPS только с `www.ztm.poznan.pl` и `ztm.poznan.pl`. Сборщик выбирает для каждой даты архив с наиболее поздним началом. При разрыве между периодами или сокращении срока покрытия относительно имён ZIP в предыдущем `feed_version` публикация блокируется. Повторные `trip_id` в RT-индексе различаются по календарным маскам.
-- **Юнит-тесты:** **317/317 passed** (`.\gradlew.bat :app:testDebugUnitTest`).
+- **Юнит-тесты:** **324/324 passed** (`.\gradlew.bat :app:testDebugUnitTest`).
 - **Android Lint (2026-12-19):** 0 ошибок (`lintDebug`).
 - **Python-сборщики (2026-12-19):** `python -m py_compile scripts/*.py` + `python scripts/build_gtfs_db.py --self-test` + `python scripts/build_osm_offline_data.py --self-test` + `python -m unittest discover -s scripts -p "test_*.py"` прошли.
-- **Релизная сборка:** подписанные APK и AAB версии `1.0.79.231226` (`versionCode = 80`) сохранены в `dist/PyrTransit-1.0.79.231226-v80/`. Проверены подпись APK v2 и выравнивание zipalign.
-- **Google Play:** AAB v80 прошёл проверку jarsigner и bundletool validate. Сертификат обоих файлов совпадает с предыдущим релизом `app/build/outputs/bundle/release/PyrTransit-1.0.77.221226-v78.aab`.
+- **Релизная сборка:** APK и AAB v82 (`1.0.81.281226`) и карта R8 сохранены в `dist/PyrTransit-1.0.81.281226-v82/`. Проверены подпись v2, zipalign, jarsigner и совпадение сертификата с v81. Предыдущие подписанные APK и AAB версии `1.0.80.241226` (`versionCode = 81`) сохранены в `dist/PyrTransit-1.0.80.241226-v81/`.
 
 ---
 

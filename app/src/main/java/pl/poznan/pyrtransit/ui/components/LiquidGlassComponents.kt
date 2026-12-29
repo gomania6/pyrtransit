@@ -1,8 +1,5 @@
 package pl.poznan.pyrtransit.ui.components
 
-import android.graphics.RenderEffect as AndroidRenderEffect
-import android.graphics.Shader
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -10,14 +7,13 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,7 +28,11 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -42,58 +42,39 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import org.maplibre.android.camera.CameraPosition
-import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.maps.MapLibreMapOptions
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
-import pl.poznan.pyrtransit.R
-import pl.poznan.pyrtransit.config.AppConfig
 import pl.poznan.pyrtransit.domain.model.AppVisualStyle
-import pl.poznan.pyrtransit.ui.map.BindMapViewLifecycle
-import pl.poznan.pyrtransit.ui.theme.LocalAppVisualStyle
 import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenDark
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanGreenLight
 import pl.poznan.pyrtransit.ui.theme.ZtmPoznanYellow
 import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 import pl.poznan.pyrtransit.ui.theme.isZtmPoznanTheme
-import java.io.File
 
 /**
  * Дополнительный нижний отступ для контента, когда поверх экрана в теме Liquid Glass
@@ -113,36 +94,50 @@ enum class GlassSurfaceVariant {
     SUBTLE
 }
 
-/**
- * Аппаратное размытие через Android 12+ (`API 31+`) `RenderEffect` с кэшированием экземпляра
- * для 60 FPS без аллокаций при скролле. На API 26–30 безопасно работает как no-op
- * (используется плавный градиентно-морозный фолбэк).
- */
-fun Modifier.liquidGlassBlur(radius: Dp): Modifier = composed {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || radius <= 0.dp) {
-        return@composed this
-    }
-    val density = LocalDensity.current
-    val radiusPx = remember(radius, density) { with(density) { radius.toPx() } }
-    if (radiusPx <= 0.5f) return@composed this
 
-    val renderEffect = remember(radiusPx) {
-        AndroidRenderEffect.createBlurEffect(
-            radiusPx,
-            radiusPx,
-            Shader.TileMode.CLAMP
-        ).asComposeRenderEffect()
-    }
-    this.graphicsLayer {
-        this.renderEffect = renderEffect
-        clip = false
-    }
+/**
+ * Тактильная физика нажатия для стеклянных элементов Liquid Glass:
+ * плавное spring-сжатие и мягкая глянцевая вспышка по поверхности при касании.
+ */
+fun Modifier.liquidGlassTactilePress(
+    interactionSource: MutableInteractionSource,
+    pressedScale: Float = 0.974f
+): Modifier = composed {
+    if (!isLiquidGlassTheme) return@composed this
+    val palette = LocalLiquidGlassPalette.current
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(
+            dampingRatio = 0.72f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "liquidGlassTactileScale"
+    )
+    val pressSheenAlpha by animateFloatAsState(
+        targetValue = if (isPressed) (if (palette.isDark) 0.14f else 0.24f) else 0f,
+        animationSpec = tween(140),
+        label = "liquidGlassTactileSheen"
+    )
+    this
+        .graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        }
+        .drawWithContent {
+            drawContent()
+            if (pressSheenAlpha > 0.005f) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0.0f to Color.White.copy(alpha = pressSheenAlpha),
+                        1.0f to Color.Transparent
+                    )
+                )
+            }
+        }
 }
 
-/**
- * Модификатор стеклянной поверхности в стиле Android 17 Liquid Glass.
- * В режиме [AppVisualStyle.ORIGINAL] возвращает модификатор без изменений.
- */
+/** Мягкий блик вдоль верхнего края, без повторного контура у вложенных элементов. */
 fun Modifier.liquidGlassBorderAndSheen(
     shape: Shape = RoundedCornerShape(24.dp),
     variant: GlassSurfaceVariant = GlassSurfaceVariant.STANDARD,
@@ -157,53 +152,67 @@ fun Modifier.liquidGlassBorderAndSheen(
         GlassSurfaceVariant.ELEVATED -> palette.glassSurfaceElevated
         GlassSurfaceVariant.SUBTLE -> palette.glassSurfaceSubtle
     }
-    val bottomBorder = accentBorderColor?.copy(alpha = 0.72f) ?: palette.specularBottom
-    val borderBrush = remember(palette, bottomBorder) {
+    val rim = remember(palette, accentBorderColor) {
         Brush.linearGradient(
-            colors = listOf(
-                palette.specularTop,
-                palette.specularMid,
-                bottomBorder
-            )
+            0f to palette.specularTop,
+            0.38f to (accentBorderColor ?: palette.specularMid),
+            0.68f to (accentBorderColor ?: palette.specularBottom),
+            1f to palette.specularTop
         )
     }
-    val sheenBrush = remember(palette) {
+    val sheen = remember(palette) {
         Brush.verticalGradient(
-            colors = listOf(
-                palette.sheenTop,
-                Color.Transparent,
-                palette.sheenBottom
-            )
+            0f to palette.sheenTop,
+            0.18f to palette.sheenTop.copy(alpha = palette.sheenTop.alpha * 0.32f),
+            0.55f to Color.Transparent,
+            0.88f to palette.sheenBottom,
+            1f to palette.specularMid.copy(alpha = 0.045f)
         )
     }
-    val shadowElev = when (variant) {
-        GlassSurfaceVariant.ELEVATED -> 10.dp
-        GlassSurfaceVariant.STANDARD -> 3.dp
+    val depth = when (variant) {
         GlassSurfaceVariant.SUBTLE -> 0.dp
+        GlassSurfaceVariant.STANDARD -> 3.dp
+        GlassSurfaceVariant.ELEVATED -> 6.dp
     }
-    val shadowTint = if (palette.isDark) Color(0xAA020B08) else Color(0x380E402D)
-
-    this
-        .then(
-            if (shadowElev > 0.dp) {
-                Modifier.shadow(
-                    elevation = shadowElev,
-                    shape = shape,
-                    ambientColor = shadowTint,
-                    spotColor = shadowTint,
-                    clip = false
-                )
-            } else {
-                Modifier
-            }
-        )
+    val frost = if (variant != GlassSurfaceVariant.SUBTLE &&
+        (tintOverride == null || tintOverride == palette.glassTopBar || tintOverride == palette.glassNavCapsule)
+    ) Modifier.frostedWallpaper() else Modifier
+    this.shadow(depth, shape, clip = false, ambientColor = palette.shadowAmbient, spotColor = palette.shadowAmbient)
         .clip(shape)
-        .background(fillColor, shape)
-        .drawWithContent {
-            drawRect(brush = sheenBrush)
-            drawContent()
+        .then(frost)
+        .background(fillColor)
+        .background(sheen)
+        .drawWithCache {
+            val radius = minOf(size.width * 0.62f, size.height * 1.65f).coerceAtLeast(1f)
+            val glint = Brush.radialGradient(
+                listOf(Color.White.copy(alpha = if (palette.isDark) 0.055f else 0.19f), Color.Transparent),
+                center = Offset(size.width * 0.13f, -radius * 0.3f),
+                radius = radius
+            )
+            val reflection = Brush.radialGradient(
+                listOf(Color(0x1974CCFF), Color.Transparent),
+                center = Offset(size.width * 0.9f, size.height + radius * 0.25f),
+                radius = radius
+            )
+            onDrawBehind {
+                drawRect(glint)
+                drawRect(reflection)
+            }
         }
-        .border(BorderStroke(borderWidth, borderBrush), shape)
+        .border(borderWidth, rim, shape)
+}
+
+fun Modifier.liquidGlassHaloRing(
+    shape: Shape = CircleShape,
+    elevated: Boolean = false
+): Modifier = composed {
+    if (!isLiquidGlassTheme) return@composed this
+    val palette = LocalLiquidGlassPalette.current
+    liquidGlassBorderAndSheen(
+        shape = shape,
+        variant = if (elevated) GlassSurfaceVariant.STANDARD else GlassSurfaceVariant.SUBTLE,
+        tintOverride = palette.haloRingFill
+    )
 }
 
 /**
@@ -297,8 +306,10 @@ fun GlassSurface(
             content = content
         )
     } else {
+        val interactionSource = remember { MutableInteractionSource() }
         Box(
             modifier = modifier
+                .liquidGlassTactilePress(interactionSource = interactionSource, pressedScale = 0.978f)
                 .liquidGlassBorderAndSheen(
                     shape = glassShape,
                     variant = variant,
@@ -306,7 +317,13 @@ fun GlassSurface(
                     borderWidth = glassBorderWidth,
                     tintOverride = glassTintOverride
                 )
-                .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    enabled = enabled,
+                    role = Role.Button,
+                    onClick = onClick
+                )
         ) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                 content()
@@ -346,14 +363,18 @@ fun GlassCombinedClickableSurface(
             content = content
         )
     } else {
+        val interactionSource = remember { MutableInteractionSource() }
         Box(
             modifier = modifier
+                .liquidGlassTactilePress(interactionSource = interactionSource, pressedScale = 0.968f)
                 .liquidGlassBorderAndSheen(
                     shape = glassShape,
                     variant = variant,
                     accentBorderColor = glassAccentColor
                 )
                 .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
                     onClick = onClick,
                     onLongClick = onLongClick
                 )
@@ -404,6 +425,7 @@ fun GlassTopBarSurface(
     modifier: Modifier = Modifier,
     originalColor: Color = MaterialTheme.colorScheme.surface,
     glassTintOverride: Color? = null,
+    roundedBottom: Boolean = true,
     content: @Composable () -> Unit
 ) {
     if (!isLiquidGlassTheme) {
@@ -425,40 +447,18 @@ fun GlassTopBarSurface(
     } else {
         val palette = LocalLiquidGlassPalette.current
         val fillColor = glassTintOverride ?: palette.glassTopBar
-        val sheenBrush = remember(palette) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    palette.sheenTop.copy(alpha = if (palette.isDark) 0.12f else 0.42f),
-                    Color.Transparent,
-                    palette.sheenBottom
-                )
-            )
-        }
-        val bottomSpecularBrush = remember(palette) {
-            Brush.horizontalGradient(
-                colors = listOf(
-                    palette.specularMid,
-                    palette.specularTop,
-                    palette.specularBottom,
-                    palette.specularMid
-                )
-            )
+        val bottomCornerDp = if (roundedBottom) 26.dp else 0.dp
+        val headerShape = if (roundedBottom) {
+            RoundedCornerShape(bottomStart = bottomCornerDp, bottomEnd = bottomCornerDp)
+        } else {
+            RectangleShape
         }
         Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .background(fillColor)
-                .drawWithContent {
-                    drawRect(brush = sheenBrush)
-                    drawContent()
-                    val strokePx = 1.dp.toPx()
-                    drawLine(
-                        brush = bottomSpecularBrush,
-                        start = Offset(0f, size.height - strokePx * 0.5f),
-                        end = Offset(size.width, size.height - strokePx * 0.5f),
-                        strokeWidth = strokePx
-                    )
-                }
+            modifier = modifier.fillMaxWidth().liquidGlassBorderAndSheen(
+                shape = headerShape,
+                variant = GlassSurfaceVariant.STANDARD,
+                tintOverride = fillColor
+            )
         ) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
                 content()
@@ -467,295 +467,6 @@ fun GlassTopBarSurface(
     }
 }
 
-/**
- * Фирменный атмосферный фон главного экрана в теме [AppVisualStyle.LIQUID_GLASS]:
- * глубокий графитово-изумрудный градиент со световыми бликами и крупным полупрозрачным
- * водяным знаком оригинального логотипа PyrTransit (без зелёного фона и без нагрузки карты на GPU).
- */
-@Composable
-fun LiquidGlassHomeBackdrop(
-    modifier: Modifier = Modifier
-) {
-    if (!isLiquidGlassTheme) return
-    val palette = LocalLiquidGlassPalette.current
-    val baseGradient = remember(palette.isDark) {
-        if (palette.isDark) {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFF070F0D),
-                    Color(0xFF061612),
-                    Color(0xFF030B09)
-                )
-            )
-        } else {
-            Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xFFE2EFE9),
-                    Color(0xFFECF5F1),
-                    Color(0xFFDCEBE4)
-                )
-            )
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(baseGradient)
-    ) {
-        // Мягкие размытые графитово-изумрудные и серебристые световые блики
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .liquidGlassBlur(42.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            // Верхне-левое графитово-изумрудное свечение
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        if (palette.isDark) Color(0x3610B981) else Color(0x526EE7B7),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.16f, h * 0.18f),
-                    radius = w * 0.85f
-                ),
-                radius = w * 0.85f,
-                center = Offset(w * 0.16f, h * 0.18f)
-            )
-            // Право-средний холодный световой блик (эффект преломления стекла)
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        if (palette.isDark) Color(0x2294D2C4) else Color(0x5CFFFFFF),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.86f, h * 0.44f),
-                    radius = w * 0.72f
-                ),
-                radius = w * 0.72f,
-                center = Offset(w * 0.86f, h * 0.44f)
-            )
-            // Нижнее глубокое хвойно-изумрудное свечение за плавающей капсулой
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        if (palette.isDark) Color(0x45065F46) else Color(0x4AA7F3D0),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.46f, h * 0.88f),
-                    radius = w * 0.92f
-                ),
-                radius = w * 0.92f,
-                center = Offset(w * 0.46f, h * 0.88f)
-            )
-        }
-
-        // Тонкий диагональный стеклянный световой луч для глубины
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            drawRect(
-                brush = Brush.linearGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        if (palette.isDark) Color(0x0DFFFFFF) else Color(0x38FFFFFF),
-                        Color.Transparent
-                    ),
-                    start = Offset(w * 0.05f, h * 0.15f),
-                    end = Offset(w * 0.95f, h * 0.78f)
-                )
-            )
-        }
-
-        // Крупный полупрозрачный водяной знак оригинального логотипа PyrTransit (жёлтая картошка + белый пин без зелёного фона)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 140.dp, bottom = 56.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.ic_pyrtransit_logo),
-                contentDescription = null,
-                modifier = Modifier
-                    .size(280.dp)
-                    .graphicsLayer {
-                        alpha = if (palette.isDark) 0.14f else 0.17f
-                    }
-            )
-        }
-    }
-}
-
-/**
- * Фоновый атмосферный градиентный слой с мягким `RenderEffect`-размытием на Android 12+
- * (и гладким радиальным фолбэком на Android 8–11).
- * Используется на экранах без карты и в качестве подложки под векторную карту.
- */
-@Composable
-fun LiquidGlassScreenBackdrop(
-    modifier: Modifier = Modifier
-) {
-    if (!isLiquidGlassTheme) return
-    val palette = LocalLiquidGlassPalette.current
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.backdropBase)
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .liquidGlassBlur(36.dp)
-        ) {
-            val w = size.width
-            val h = size.height
-            // Верхне-левое изумрудное свечение
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.backdropOrbPrimary.copy(alpha = if (palette.isDark) 0.34f else 0.44f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.14f, h * 0.14f),
-                    radius = w * 0.82f
-                ),
-                radius = w * 0.82f,
-                center = Offset(w * 0.14f, h * 0.14f)
-            )
-            // Право-среднее небесно-бирюзовое свечение
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.backdropOrbSecondary.copy(alpha = if (palette.isDark) 0.24f else 0.36f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.88f, h * 0.42f),
-                    radius = w * 0.78f
-                ),
-                radius = w * 0.78f,
-                center = Offset(w * 0.88f, h * 0.42f)
-            )
-            // Нижнее глубокое хвойно-изумрудное свечение за плавающей капсулой навигации
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        palette.backdropOrbTertiary.copy(alpha = if (palette.isDark) 0.46f else 0.48f),
-                        Color.Transparent
-                    ),
-                    center = Offset(w * 0.42f, h * 0.90f),
-                    radius = w * 0.90f
-                ),
-                radius = w * 0.90f,
-                center = Offset(w * 0.42f, h * 0.90f)
-            )
-        }
-    }
-}
-
-/**
- * Подложка с векторной офлайн-картой города (`poznan.pmtiles`) для экранов маршрутов в теме [AppVisualStyle.LIQUID_GLASS].
- * - Использует `TextureView` (`textureMode(true)`), чтобы на Android 12+ (`API 31+`) реальное GPU-размытие
- *   `RenderEffect` мягко размывало карту города прямо за стеклянными карточками без просадок FPS при скролле.
- * - Отключает жесты и ограничивает частоту отрисовки (`15 FPS`) для минимального расхода батареи.
- * - На API < 31 и при отсутствии загруженного файла карты плавно деградирует к морозной градиентной вуали.
- */
-@Composable
-fun LiquidGlassAmbientMapBackdrop(
-    localMapFile: File?,
-    isDarkTheme: Boolean,
-    focusLat: Double = AppConfig.POZNAN_CENTER_LAT,
-    focusLon: Double = AppConfig.POZNAN_CENTER_LON,
-    zoom: Double = 13.0,
-    blurRadius: Dp = 7.dp,
-    modifier: Modifier = Modifier
-) {
-    if (!isLiquidGlassTheme) return
-    val palette = LocalLiquidGlassPalette.current
-    val hasLocalMap = localMapFile != null && localMapFile.exists() && localMapFile.length() > 0L
-
-    Box(modifier = modifier.fillMaxSize()) {
-        LiquidGlassScreenBackdrop(modifier = Modifier.fillMaxSize())
-
-        if (hasLocalMap) {
-            val context = LocalContext.current
-            val lifecycleOwner = LocalLifecycleOwner.current
-            val styleJson = remember(localMapFile?.absolutePath, isDarkTheme) {
-                OfflineMapStyleHelper.buildOfflineMapStyleJson(localMapFile, isDarkTheme)
-            }
-            var appliedStyle by remember { mutableStateOf<String?>(null) }
-            var appliedTarget by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-
-            val mapView = remember {
-                val options = MapLibreMapOptions.createFromAttributes(context)
-                    .textureMode(true)
-                    .compassEnabled(false)
-                    .logoEnabled(false)
-                    .attributionEnabled(false)
-                MapView(context, options).apply {
-                    onCreate(null)
-                    setMaximumFps(15)
-                }
-            }
-
-            BindMapViewLifecycle(mapView = mapView, lifecycleOwner = lifecycleOwner)
-
-            val latestLat by rememberUpdatedState(focusLat)
-            val latestLon by rememberUpdatedState(focusLon)
-            val latestZoom by rememberUpdatedState(zoom)
-
-            AndroidView(
-                factory = { mapView },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .liquidGlassBlur(blurRadius),
-                update = { mv ->
-                    mv.getMapAsync { map ->
-                        map.uiSettings.apply {
-                            setAllGesturesEnabled(false)
-                            isCompassEnabled = false
-                            isLogoEnabled = false
-                            isAttributionEnabled = false
-                        }
-                        val targetPair = latestLat to latestLon
-                        if (appliedTarget != targetPair) {
-                            appliedTarget = targetPair
-                            map.cameraPosition = CameraPosition.Builder()
-                                .target(LatLng(latestLat, latestLon))
-                                .zoom(latestZoom)
-                                .build()
-                        }
-                        if (appliedStyle != styleJson) {
-                            appliedStyle = styleJson
-                            map.setStyle(Style.Builder().fromJson(styleJson))
-                        }
-                    }
-                }
-            )
-
-            // Мягкая дымчато-изумрудная или морозная вуаль поверх карты:
-            // на API < 31 чуть плотнее для компенсации отсутствия RenderEffect, сохраняя идеальный контраст
-            val scrimBrush = remember(palette) {
-                val boost = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 1f else 1.18f
-                Brush.verticalGradient(
-                    colors = listOf(
-                        palette.mapScrimTop.copy(alpha = (palette.mapScrimTop.alpha * boost).coerceAtMost(0.92f)),
-                        palette.mapScrimBottom.copy(alpha = (palette.mapScrimBottom.alpha * boost).coerceAtMost(0.86f)),
-                        palette.mapScrimTop.copy(alpha = (palette.mapScrimTop.alpha * boost).coerceAtMost(0.92f))
-                    )
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(scrimBrush)
-            )
-        }
-    }
-}
 
 /**
  * Описание вкладки плавающей стеклянной капсулы навигации.
@@ -766,8 +477,49 @@ data class LiquidGlassNavItem(
     val icon: ImageVector
 )
 
+// Свет рисуется под подписями и перемещается вместе с выделенной вкладкой.
+@Composable
+internal fun Modifier.glassNavLens(shape: Shape): Modifier {
+    val palette = LocalLiquidGlassPalette.current
+    val edge = remember(palette) {
+        Brush.linearGradient(
+            0f to Color.White.copy(alpha = if (palette.isDark) 0.52f else 0.9f),
+            0.32f to palette.specularMid,
+            0.68f to palette.specularBottom,
+            1f to Color(0x7394F7E5)
+        )
+    }
+    return clip(shape)
+        .background(palette.glassNavDroplet)
+        .drawWithCache {
+            val radius = size.height.coerceAtLeast(1f)
+            val upperLight = Brush.radialGradient(
+                listOf(Color.White.copy(alpha = if (palette.isDark) 0.28f else 0.72f), Color.Transparent),
+                center = Offset(size.width * 0.19f, -radius * 0.21f),
+                radius = radius * 0.83f
+            )
+            val lowerLight = Brush.radialGradient(
+                listOf(if (palette.isDark) Color(0x665AF0CF) else Color(0x4211AC96), Color.Transparent),
+                center = Offset(size.width * 0.82f, radius * 1.15f),
+                radius = radius * 0.82f
+            )
+            val depth = Brush.verticalGradient(
+                0f to palette.sheenTop,
+                0.35f to Color.Transparent,
+                0.79f to Color(0x14032937),
+                1f to Color(0x297AEDDC)
+            )
+            onDrawBehind {
+                drawRect(depth)
+                drawRect(upperLight)
+                drawRect(lowerLight)
+            }
+        }
+        .border(1.dp, edge, shape)
+}
+
 /**
- * Плавающая стеклянная капсула нижней навигации (`Android 17 Liquid Glass`)
+ * Плавающая стеклянная капсула нижней навигации
  * с отступами от краёв экрана, градиентным бликом и плавной `spring`-анимацией «капли» активной вкладки.
  */
 @Composable
@@ -780,36 +532,8 @@ fun LiquidGlassFloatingNavBar(
     if (items.isEmpty()) return
     val safeIndex = selectedIndex.coerceIn(0, items.lastIndex)
     val palette = LocalLiquidGlassPalette.current
-    val capsuleShape = RoundedCornerShape(30.dp)
-    val dropletShape = RoundedCornerShape(24.dp)
-
-    val capsuleBorderBrush = remember(palette) {
-        Brush.linearGradient(
-            colors = listOf(
-                palette.specularTop,
-                palette.specularMid,
-                palette.specularBottom
-            )
-        )
-    }
-    val capsuleSheenBrush = remember(palette) {
-        Brush.verticalGradient(
-            colors = listOf(
-                palette.sheenTop,
-                Color.Transparent,
-                palette.sheenBottom
-            )
-        )
-    }
-    val dropletBrush = remember(palette) {
-        Brush.verticalGradient(
-            colors = listOf(
-                palette.glassNavDropletHighlight,
-                palette.glassNavDroplet
-            )
-        )
-    }
-    val shadowTint = if (palette.isDark) Color(0xCC010806) else Color(0x450B3B28)
+    val capsuleShape = RoundedCornerShape(50)
+    val dropletShape = RoundedCornerShape(50)
 
     Box(
         modifier = modifier
@@ -821,21 +545,12 @@ fun LiquidGlassFloatingNavBar(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(66.dp)
-                .shadow(
-                    elevation = 16.dp,
+                .height(64.dp)
+                .liquidGlassBorderAndSheen(
                     shape = capsuleShape,
-                    ambientColor = shadowTint,
-                    spotColor = shadowTint,
-                    clip = false
+                    variant = GlassSurfaceVariant.ELEVATED,
+                    tintOverride = palette.glassNavCapsule
                 )
-                .clip(capsuleShape)
-                .background(palette.glassNavCapsule, capsuleShape)
-                .drawWithContent {
-                    drawRect(brush = capsuleSheenBrush)
-                    drawContent()
-                }
-                .border(BorderStroke(1.dp, capsuleBorderBrush), capsuleShape)
                 .padding(horizontal = 6.dp, vertical = 5.dp)
         ) {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -849,27 +564,14 @@ fun LiquidGlassFloatingNavBar(
                     label = "liquidGlassNavDropletOffset"
                 )
 
-                // «Капля» подсветки активной вкладки, перетекающая с spring-физикой
+                // Подсветка активной вкладки перемещается под иконками.
                 Box(
                     modifier = Modifier
                         .offset(x = dropletOffset)
                         .width(itemWidth)
                         .fillMaxHeight()
                         .padding(horizontal = 2.dp, vertical = 1.dp)
-                        .clip(dropletShape)
-                        .background(dropletBrush, dropletShape)
-                        .border(
-                            BorderStroke(
-                                width = 1.dp,
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(
-                                        palette.specularTop,
-                                        palette.glassNavDropletBorder
-                                    )
-                                )
-                            ),
-                            dropletShape
-                        )
+                        .glassNavLens(dropletShape)
                 )
 
                 Row(modifier = Modifier.fillMaxSize()) {
@@ -928,6 +630,106 @@ fun LiquidGlassFloatingNavBar(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Переключатель с плавным растяжением ползунка при смене состояния. */
+@Composable
+fun LiquidGlassLensSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true
+) {
+    val palette = LocalLiquidGlassPalette.current
+    val haptic = LocalHapticFeedback.current
+    val accent = MaterialTheme.colorScheme.primary
+
+    val progress by animateFloatAsState(
+        targetValue = if (checked) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = 0.70f,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "liquidGlassSwitchProgress"
+    )
+    val trackFill by animateColorAsState(
+        targetValue = if (checked) palette.switchTrackOn else palette.switchTrackOff,
+        animationSpec = tween(220),
+        label = "liquidGlassSwitchTrackFill"
+    )
+    val trackBorderBrush = remember(palette, checked, accent) {
+        Brush.linearGradient(
+            0.0f to palette.specularTop,
+            0.45f to palette.specularMid,
+            1.0f to if (checked) accent.copy(alpha = 0.72f) else palette.specularBottom
+        )
+    }
+
+    val trackWidth = 58.dp
+    val trackHeight = 32.dp
+    val trackShape = RoundedCornerShape(50)
+    // В середине хода линза слегка вытягивается по горизонтали, имитируя поверхностное натяжение жидкости
+    val midMotionStretch = (1f - kotlin.math.abs(progress * 2f - 1f)).coerceIn(0f, 1f)
+    val thumbHeight = 26.dp
+    val thumbWidth = 26.dp + (5.dp * midMotionStretch)
+    val maxTravel = trackWidth - thumbWidth - 6.dp
+    val thumbOffsetX = 3.dp + (maxTravel * progress)
+
+    val interactionModifier = if (onCheckedChange != null) {
+        Modifier.toggleable(
+            value = checked,
+            enabled = enabled,
+            role = Role.Switch,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onValueChange = { next ->
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(next)
+            }
+        )
+    } else {
+        Modifier
+    }
+
+    Box(
+        modifier = modifier
+            .size(width = trackWidth, height = trackHeight)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .clip(trackShape)
+            .background(trackFill, trackShape)
+            .border(BorderStroke(1.dp, trackBorderBrush), trackShape)
+            .then(interactionModifier),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        val lensShape = RoundedCornerShape(50)
+        Box(
+            modifier = Modifier
+                .offset(x = thumbOffsetX)
+                .size(width = thumbWidth, height = thumbHeight)
+                .shadow(
+                    elevation = 2.dp,
+                    shape = lensShape,
+                    ambientColor = palette.shadowAmbient,
+                    spotColor = palette.shadowAmbient,
+                    clip = false
+                )
+                .clip(lensShape)
+                .background(palette.switchLensCenter)
+                .border(1.dp, palette.switchLensRim, lensShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (progress > 0.35f) {
+                Icon(
+                    imageVector = Icons.Default.Check,
+                    contentDescription = null,
+                    tint = Color(0xFF075C50),
+                    modifier = Modifier
+                        .size(14.dp)
+                        .graphicsLayer { alpha = ((progress - 0.35f) / 0.65f).coerceIn(0f, 1f) }
+                )
             }
         }
     }

@@ -42,7 +42,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import pl.poznan.pyrtransit.R
 import pl.poznan.pyrtransit.di.appViewModel
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
-import pl.poznan.pyrtransit.ui.components.LiquidGlassScreenBackdrop
+import pl.poznan.pyrtransit.ui.components.GlassScreen
 import pl.poznan.pyrtransit.ui.components.MapInstallControls
 import pl.poznan.pyrtransit.ui.components.rememberMapInstallStatus
 import pl.poznan.pyrtransit.ui.designsystem.PyrButton
@@ -94,8 +94,7 @@ fun OnboardingScreen(
     }
 
     val isGlass = isLiquidGlassTheme
-    Box(Modifier.fillMaxSize()) {
-        LiquidGlassScreenBackdrop()
+    GlassScreen {
         Scaffold(
             containerColor = if (isGlass) Color.Transparent else MaterialTheme.colorScheme.background,
             topBar = {

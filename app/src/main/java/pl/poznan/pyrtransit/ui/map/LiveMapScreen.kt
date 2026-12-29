@@ -1,7 +1,8 @@
 package pl.poznan.pyrtransit.ui.map
 
 import pl.poznan.pyrtransit.ui.components.MapInstallPanel
-import pl.poznan.pyrtransit.ui.components.rememberOfflineMap
+import pl.poznan.pyrtransit.ui.components.rememberInstalledMap
+import pl.poznan.pyrtransit.ui.localization.outsideOfflineMap
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -164,8 +165,8 @@ import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 fun LiveMapScreen(
     viewModel: LiveMapViewModel = appViewModel()
 ) {
-    val localMapFile = rememberOfflineMap()
-    if (localMapFile == null) {
+    val installedMap = rememberInstalledMap(includeCoverage = true)
+    if (installedMap == null) {
         MapInstallPanel(
             Modifier.fillMaxSize()
                 .statusBarsPadding()
@@ -244,7 +245,7 @@ fun LiveMapScreen(
     Box(modifier = Modifier.fillMaxSize()) {
         // 1. Полноэкранная оффлайн-карта со всем живым транспортом, объединёнными остановками и полупрозрачной линией маршрута
         LiveVehiclesMapView(
-            localMapFile = localMapFile,
+            localMapFile = installedMap.file,
             isDarkTheme = isDarkTheme,
             vehicles = mapVehicles,
             filterKey = "${state.filter.name}|${state.lineQuery.trim()}",
@@ -253,7 +254,7 @@ fun LiveMapScreen(
             selectedStopClusterId = state.selectedStopClusterId,
             salesPoints = state.salesPoints,
             selectedSalesPointId = state.selectedSalesPoint?.id,
-            userLocation = state.userLocation,
+            userLocation = state.userLocation?.takeIf { installedMap.coverage?.contains(it.latitude, it.longitude) != false },
             onMapReady = { map -> mapRef = map },
             onVehicleTapped = { vehicleId -> viewModel.selectVehicleById(vehicleId) },
             onStopTapped = { stopOrClusterId -> viewModel.selectStopById(stopOrClusterId) },
@@ -390,11 +391,18 @@ fun LiveMapScreen(
                 contentDescription = s.myLocation,
                 onClick = {
                     viewModel.refreshUserLocation { loc ->
+                        val outside = installedMap.coverage?.contains(loc.latitude, loc.longitude) == false
+                        if (outside) {
+                            toastMessage = PyrToastMessage(text = s.outsideOfflineMap, tone = PyrToastTone.Info)
+                        }
+                        val target = if (outside) {
+                            LatLng(AppConfig.POZNAN_CENTER_LAT, AppConfig.POZNAN_CENTER_LON)
+                        } else LatLng(loc.latitude, loc.longitude)
                         mapRef?.animateCamera(
                             CameraUpdateFactory.newCameraPosition(
                                 CameraPosition.Builder()
-                                    .target(LatLng(loc.latitude, loc.longitude))
-                                    .zoom(14.5)
+                                    .target(target)
+                                    .zoom(if (outside) 13.2 else 14.5)
                                     .build()
                             ),
                             450

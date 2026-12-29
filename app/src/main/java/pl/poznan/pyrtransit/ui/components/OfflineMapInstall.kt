@@ -23,19 +23,29 @@ import kotlinx.coroutines.withContext
 import pl.poznan.pyrtransit.core.coroutines.suspendRunCatching
 import pl.poznan.pyrtransit.data.notifications.PyrTransitNotifications
 import pl.poznan.pyrtransit.data.map.MapDownloadStats
+import pl.poznan.pyrtransit.data.map.MapCoverage
+import pl.poznan.pyrtransit.data.map.readMapCoverage
 import pl.poznan.pyrtransit.data.worker.MapDownloadWorker
 import pl.poznan.pyrtransit.data.worker.MapDownloadControl
 import pl.poznan.pyrtransit.di.appContainer
 import pl.poznan.pyrtransit.ui.localization.*
 import java.io.File
 
+internal data class InstalledMap(val file: File, val coverage: MapCoverage?)
+
 @Composable
-internal fun rememberOfflineMap(): File? {
+internal fun rememberOfflineMap(): File? = rememberInstalledMap()?.file
+
+@Composable
+internal fun rememberInstalledMap(includeCoverage: Boolean = false): InstalledMap? {
     val downloader = LocalContext.current.appContainer.mapDownloader
     val revision by downloader.revision.collectAsStateWithLifecycle()
-    val file by produceState<File?>(null, revision) {
+    val file by produceState<InstalledMap?>(null, revision, includeCoverage) {
         value = downloader.getLocalMapFile().takeIf {
             suspendRunCatching { downloader.isMapDownloaded() }.getOrDefault(false)
+        }?.let { map ->
+            val bounds = if (includeCoverage) withContext(Dispatchers.IO) { readMapCoverage(map) } else null
+            InstalledMap(map, bounds)
         }
     }
     return file

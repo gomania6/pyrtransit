@@ -161,7 +161,7 @@ import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.GlassTopBarSurface
 import pl.poznan.pyrtransit.ui.components.LineBadge
-import pl.poznan.pyrtransit.ui.components.LiquidGlassHomeBackdrop
+import pl.poznan.pyrtransit.ui.components.GlassScreen
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
 import pl.poznan.pyrtransit.ui.components.MapLocationPickerDialog
 import pl.poznan.pyrtransit.ui.components.MapPinPickerDialog
@@ -374,10 +374,7 @@ fun HomeScreen(
     val glassPalette = LocalLiquidGlassPalette.current
     val floatingBottom = LocalFloatingNavBarBottomPadding.current
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        if (isGlass) {
-            LiquidGlassHomeBackdrop()
-        }
+    GlassScreen {
 
         Column(
             modifier = Modifier
@@ -389,6 +386,7 @@ fun HomeScreen(
             // Верхний единый блок поиска с компактной шапкой PyrTransit (прямоугольный во всю ширину)
             GlassTopBarSurface(
                 originalColor = MaterialTheme.colorScheme.surface,
+                roundedBottom = !isSearchMode,
                 modifier = Modifier.fillMaxWidth()
             ) {
             Column(
@@ -857,7 +855,7 @@ fun HomeScreen(
 
         // Основное содержимое ниже поиска:
         // в режиме поиска — чистый плоский список с первой позиции (без карточек и лишних отступов),
-        // в режиме покоя — Быстрые маршруты и История поездок поверх монохромного водяного знака логотипа (или карты в Liquid Glass).
+        // в режиме покоя — Быстрые маршруты и История поездок поверх монохромного водяного знака логотипа (в Liquid Glass подложка общая для всего экрана).
         Box(
             modifier = Modifier
                 .weight(1f)

@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -21,6 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import pl.poznan.pyrtransit.ui.components.GlassSurface
+import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
 
 /**
@@ -49,12 +50,15 @@ fun PyrDialog(
         onDismissRequest = onDismissRequest,
         properties = properties
     ) {
-        Surface(
+        GlassSurface(
             modifier = modifier.fillMaxWidth(),
-            shape = PyrRadius.DialogShape,
-            color = adaptiveDialogContainerColor(),
-            border = BorderStroke(PyrSpacing.BorderWidth, tokens.borderSubtle),
-            shadowElevation = 12.dp
+            originalShape = PyrRadius.DialogShape,
+            glassShape = PyrRadius.DialogShape,
+            originalColor = adaptiveDialogContainerColor(),
+            originalBorder = BorderStroke(PyrSpacing.BorderWidth, tokens.borderSubtle),
+            originalShadowElevation = 12.dp,
+            variant = GlassSurfaceVariant.ELEVATED,
+            glassTintOverride = adaptiveDialogContainerColor()
         ) {
             Column(
                 modifier = Modifier

@@ -24,6 +24,8 @@ import pl.poznan.pyrtransit.ui.components.GlassSurface
 import pl.poznan.pyrtransit.ui.components.GlassSurfaceVariant
 import pl.poznan.pyrtransit.ui.components.adaptiveDialogContainerColor
 import pl.poznan.pyrtransit.ui.components.adaptiveModalScrimColor
+import pl.poznan.pyrtransit.ui.theme.LocalLiquidGlassPalette
+import pl.poznan.pyrtransit.ui.theme.isLiquidGlassTheme
 
 /**
  * Единая верхняя «пилюля»-хвататель (`DragHandle`) для всех Bottom Sheet и нижних карточек PyrTransit.
@@ -33,6 +35,12 @@ fun PyrDragHandle(
     modifier: Modifier = Modifier
 ) {
     val tokens = PyrTokens.current
+    val isGlass = isLiquidGlassTheme
+    val handleColor = if (isGlass) {
+        LocalLiquidGlassPalette.current.specularTop.copy(alpha = if (tokens.isDark) 0.55f else 0.85f)
+    } else {
+        tokens.borderSubtle.copy(alpha = if (tokens.isDark) 0.95f else 0.85f)
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -41,10 +49,10 @@ fun PyrDragHandle(
     ) {
         Box(
             modifier = Modifier
-                .width(PyrSpacing.DragHandleWidth)
+                .width(if (isGlass) 42.dp else PyrSpacing.DragHandleWidth)
                 .height(PyrSpacing.DragHandleHeight)
                 .clip(PyrRadius.PillShape)
-                .background(tokens.borderSubtle.copy(alpha = if (tokens.isDark) 0.95f else 0.85f))
+                .background(handleColor)
         )
     }
 }

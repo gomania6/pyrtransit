@@ -213,3 +213,12 @@ val AppStrings.setupPending: String
         "de" -> "Warten"
         else -> "Waiting"
     }
+
+val AppStrings.outsideOfflineMap: String
+    get() = when (localeTag) {
+        "ru" -> "Вы за пределами офлайн-карты. Показываем центр Познани."
+        "uk" -> "Ви за межами офлайн-карти. Показуємо центр Познані."
+        "pl" -> "Jesteś poza zasięgiem mapy offline. Pokazujemy centrum Poznania."
+        "de" -> "Du bist außerhalb der Offline-Karte. Wir zeigen das Zentrum von Posen."
+        else -> "You're outside the offline map. Showing central Poznań."
+    }

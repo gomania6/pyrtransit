@@ -106,6 +106,7 @@ import pl.poznan.pyrtransit.data.worker.GtfsSyncWorker
 import pl.poznan.pyrtransit.domain.model.AppSettings
 import pl.poznan.pyrtransit.domain.model.ThemeMode
 import pl.poznan.pyrtransit.domain.routing.TransitGraphRepository
+import pl.poznan.pyrtransit.ui.components.GlassScreen
 import pl.poznan.pyrtransit.ui.components.LiquidGlassFloatingNavBar
 import pl.poznan.pyrtransit.ui.components.LiquidGlassNavItem
 import pl.poznan.pyrtransit.ui.components.LocalFloatingNavBarBottomPadding
@@ -551,11 +552,7 @@ private fun PyrTransitNavGraph(
     }
 
     if (isGlass && !compactNav) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-        ) {
+        GlassScreen(provideFrost = showBottomBar && currentRoute != Routes.LIVE_MAP) {
             CompositionLocalProvider(
                 LocalFloatingNavBarBottomPadding provides if (showBottomBar) 96.dp else 0.dp,
                 LocalContentColor provides MaterialTheme.colorScheme.onBackground
@@ -756,6 +753,7 @@ private fun PyrTransitNavHost(
                     RouteResultsScreen(
                         onBack = { navController.popBackStack() },
                         onOpenDetails = { navController.navigate(Routes.DETAILS) },
+                        onOpenSync = { navController.navigate(Routes.ONBOARDING) },
                         onOpenSettings = { navController.navigate(Routes.SETTINGS_PUSH) }
                     )
                 }

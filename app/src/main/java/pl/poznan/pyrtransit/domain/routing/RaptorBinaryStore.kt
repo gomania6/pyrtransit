@@ -96,7 +96,7 @@ class RaptorBinaryStore private constructor(
      * Вычисляется один раз за ~0.2 мс, после чего проверки покрытия работают за O(1).
      */
     val activeDaysMask: Long by lazy {
-        if (closed || numTrips <= 0) {
+        if (numTrips <= 0) {
             0L
         } else {
             var mask = 0L
@@ -113,7 +113,7 @@ class RaptorBinaryStore private constructor(
      * с завтрашнего дня, но `base_epoch_day == today` и внутри файла уже лежат ж/д рейсы KW/PR на сегодня.
      */
     val nonRailActiveDaysMask: Long by lazy {
-        if (closed || numTrips <= 0 || numPatterns <= 0 || numStops <= 0) {
+        if (numTrips <= 0 || numPatterns <= 0 || numStops <= 0) {
             0L
         } else {
             val patternIsNonRail = BooleanArray(numPatterns)
@@ -152,7 +152,7 @@ class RaptorBinaryStore private constructor(
      * выходящие за полночь (`>= 24:00:00`, т.е. `prev_`-рейсы для окна `00:00–04:00` следующего дня).
      */
     val overnightActiveDaysMask: Long by lazy {
-        if (closed || numTrips <= 0) {
+        if (numTrips <= 0) {
             0L
         } else {
             var allMask = 0L
@@ -200,7 +200,7 @@ class RaptorBinaryStore private constructor(
      * Быстрая проверка (O(1)) покрытия конкретной календарной даты [targetDate] активными рейсами.
      */
     fun hasServiceForDate(targetDate: LocalDate): Boolean {
-        if (closed || numTrips <= 0) return false
+        if (numTrips <= 0) return false
         val offset = dayOffsetFor(targetDate)
         if (offset !in 0..VALIDITY_WINDOW_DAYS.toInt().coerceAtMost(63)) return false
         return (effectiveActiveDaysMask and (1L shl offset)) != 0L
@@ -218,7 +218,7 @@ class RaptorBinaryStore private constructor(
      * (которые обслуживают окно `00:00–04:00` следующего календарного дня).
      */
     fun hasOvernightServiceForDate(targetDate: LocalDate): Boolean {
-        if (closed || numTrips <= 0) return false
+        if (numTrips <= 0) return false
         val offset = dayOffsetFor(targetDate)
         if (offset !in 0..VALIDITY_WINDOW_DAYS.toInt().coerceAtMost(63)) return false
         return (overnightActiveDaysMask and (1L shl offset)) != 0L
@@ -328,7 +328,7 @@ class RaptorBinaryStore private constructor(
 
     // --- GTFS-RT Fast Hash Lookup ---
     fun findTripIndexByGtfsId(gtfsTripId: String, serviceDayOffset: Int? = null): Int {
-        if (closed || numTrips == 0 || gtfsTripId.isBlank()) return -1
+        if (numTrips == 0 || gtfsTripId.isBlank()) return -1
         val exact = findTripIndexByExactHash(fnv1a64(gtfsTripId), serviceDayOffset)
         if (exact >= 0) return exact
         // Поддержка склеенного расписания переходных дней (префиксы cur_ / next_ в build_gtfs_db.py)
@@ -458,7 +458,8 @@ class RaptorBinaryStore private constructor(
     override fun close() {
         if (closed) return
         closed = true
-        runCatching { unmapBuffer(mappedBuffer) }
+        // После замены расписания старые запросы ещё читают IntBuffer и LongBuffer.
+        // Закрываем только файл. Отображение освободит GC, когда исчезнут все ссылки на буферы.
         runCatching { raf.close() }
     }
 
@@ -958,19 +959,6 @@ class RaptorBinaryStore private constructor(
                 offset += toRead
             }
             return crc.value
-        }
-
-        private fun unmapBuffer(buffer: MappedByteBuffer) {
-            try {
-                val cleanerMethod = buffer.javaClass.getMethod("cleaner")
-                cleanerMethod.isAccessible = true
-                val cleaner = cleanerMethod.invoke(buffer)
-                if (cleaner != null) {
-                    cleaner.javaClass.getMethod("clean").invoke(cleaner)
-                }
-            } catch (_: Throwable) {
-                // Fallback: GC will release mapping on Android ART
-            }
         }
     }
 }

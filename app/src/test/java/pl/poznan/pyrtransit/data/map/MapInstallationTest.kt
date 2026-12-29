@@ -36,6 +36,38 @@ class MapInstallationTest {
     }
 
     @Test
+    fun mapCoverageUsesSignedE7CoordinatesAndIncludesEdges() {
+        val file = folder.newFile()
+        val header = ByteBuffer.allocate(140).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("PMTiles".toByteArray()).put(3)
+        header.putLong(8, 127).putLong(16, 3).putLong(56, 130).putLong(64, 10)
+        header.putInt(102, 166000000).putInt(106, 522000000)
+        header.putInt(110, 171000000).putInt(114, 526000000)
+        file.writeBytes(header.array())
+        val bounds = requireNotNull(readMapCoverage(file))
+        assertTrue(bounds.contains(52.4, 16.9))
+        assertTrue(bounds.contains(52.2, 17.1))
+        assertFalse(bounds.contains(52.4, 18.0))
+        assertFalse(bounds.contains(53.0, 16.9))
+        file.writeBytes(header.putInt(102, -10000000).array())
+        assertTrue(requireNotNull(readMapCoverage(file)).contains(52.4, -0.5))
+    }
+
+    @Test
+    fun absentOrInvalidBoundsDoNotRejectAnOtherwiseValidMap() {
+        val file = folder.newFile()
+        assertNull(readMapCoverage(file))
+        val header = ByteBuffer.allocate(140).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("PMTiles".toByteArray()).put(3)
+        header.putLong(8, 127).putLong(16, 3).putLong(56, 130).putLong(64, 10)
+        file.writeBytes(header.array())
+        assertTrue(hasMapHeader(file))
+        assertNull(readMapCoverage(file))
+        file.writeBytes(header.putInt(110, 171000000).putInt(114, 910000000).array())
+        assertNull(readMapCoverage(file))
+    }
+
+    @Test
     fun rejectTruncatedInvalidAndOverflowingArchives() {
         val file = folder.newFile()
         val header = ByteBuffer.allocate(140).order(ByteOrder.LITTLE_ENDIAN)
